@@ -683,17 +683,8 @@ async function boot() {
   });
   const upgrade = document.getElementById("btn-upgrade").querySelector("img");
   const sell = document.getElementById("btn-sell").querySelector("img");
-  upgrade.dataset.fallback = upgrade.src;
-  sell.dataset.fallback = sell.src;
-}
-
-async function boot() {
-  bindUi();
-  bindCamera();
-  await board.ready;
-  document.body.classList.add("title-on");
-  startDiorama(document.getElementById("diorama")).catch(() => {});
-  paintTowerButtons().catch(() => {});
+  if (upgrade) upgrade.dataset.fallback = upgrade.src;
+  if (sell) sell.dataset.fallback = sell.src;
   if (new URLSearchParams(location.search).has("carve")) {
     board.goal.pitch = 0.52;
     board.pitch = 0.52;
