@@ -36,7 +36,11 @@ function cloneScene(gltf, shadows = true) {
     if (o.isMesh) {
       o.castShadow = shadows;
       o.receiveShadow = true;
-      if (o.material) o.material = o.material.clone();
+      if (o.material) {
+        o.material = o.material.clone();
+        if ("metalness" in o.material) o.material.metalness = 0.05;
+        if ("roughness" in o.material) o.material.roughness = 0.86;
+      }
     }
   });
   return root;
@@ -137,7 +141,7 @@ function healthSprite() {
   const tex = new THREE.CanvasTexture(canvas);
   const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(1.15, 0.18, 1);
+  sprite.scale.set(0.72, 0.1, 1);
   sprite.renderOrder = 4;
   sprite.userData.canvas = canvas;
   sprite.userData.tex = tex;
@@ -322,7 +326,7 @@ export class Board {
     const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
     const distH = (spanW * 0.72) / Math.tan(hFov / 2);
     const distV = (spanD * 0.92) / Math.tan(vFov / 2);
-    const fit = Math.max(distH, distV) * (aspect < 0.75 ? 1.05 : aspect > 1.7 ? 0.7 : 0.88);
+    const fit = Math.max(distH, distV) * (aspect < 0.75 ? 0.92 : aspect > 1.7 ? 0.62 : 0.74);
     return Math.max(14, Math.min(40, fit));
   }
 
@@ -342,7 +346,9 @@ export class Board {
     const mesh = firstMesh(gltf);
     if (!mesh) return;
     const geo = mesh.geometry;
-    const mat = mesh.material;
+    const mat = mesh.material.clone();
+    if ("metalness" in mat) mat.metalness = 0.05;
+    if ("roughness" in mat) mat.roughness = 0.86;
     const inst = new THREE.InstancedMesh(geo, mat, cells.length);
     inst.castShadow = false;
     inst.receiveShadow = true;
@@ -477,7 +483,8 @@ export class Board {
       const rock = cloneScene(cliff);
       rock.position.set(cell.x, cell.y, cell.z);
       rock.rotation.y = cell.rot;
-      rock.scale.set(1.2, 1.9, 1.2);
+      const h = 1.5 + ((cell.x * 3 + cell.z * 5) % 4) * 0.25;
+      rock.scale.set(1.15, h, 1.15);
       this.board.add(rock);
     }
 
@@ -535,7 +542,7 @@ export class Board {
         const clipName = e.kind === 5 ? "Dragon_Flying" : e.kind === 2 ? "Bat_Flying" : "Walk";
         const clip = THREE.AnimationClip.findByName(gltf.animations, clipName) || gltf.animations[0];
         if (clip) mixer.clipAction(clip).play();
-        const scale = e.kind === 5 ? 2.1 : e.kind === 1 ? 1.7 : 1.45;
+        const scale = e.kind === 5 ? 1.9 : e.kind === 1 ? 1.45 : 1.2;
         root.scale.setScalar(scale);
         const tint = ["#3f8f3a", "#8a5a3a", "#6a4a78", "#7dcc62", "#d7e7f2", "#8d3d32"][e.kind] || "#ffffff";
         root.traverse((o) => {
@@ -550,7 +557,7 @@ export class Board {
         sil.traverse((o) => {
           if (o.isMesh) {
             o.material = new THREE.MeshBasicMaterial({
-              color: "#ffe7b0", transparent: true, opacity: 0, depthTest: false, depthWrite: false,
+              color: "#fff4d2", transparent: true, opacity: 0, depthTest: false, depthWrite: false,
             });
             o.renderOrder = 3;
           }
@@ -570,7 +577,7 @@ export class Board {
       const y = actor.flying ? 0.85 : 0.06;
       actor.root.position.set(nx, y, nz);
       actor.sil.position.copy(actor.root.position);
-      actor.bar.position.set(nx, y + (e.kind === 5 ? 2.1 : 1.35), nz);
+      actor.bar.position.set(nx, y + (e.kind === 5 ? 2.6 : 1.7), nz);
       paintHealth(actor.bar, e.hp, e.max);
       actor.sil.rotation.y = actor.root.rotation.y;
       actor.mixer.update(dt * (e.slow > 0 ? 0.55 : 1));
@@ -727,7 +734,7 @@ export class Board {
     if (u < 0.08 || u > 0.96) return false;
     const px = cam.x + vx * u;
     const pz = cam.z + vz * u;
-    return (px - ox) ** 2 + (pz - oz) ** 2 < 0.62;
+    return (px - ox) ** 2 + (pz - oz) ** 2 < 0.38;
   }
 
   fadeOccluders(world) {
@@ -761,7 +768,7 @@ export class Board {
         if (this.blocks(cam, e.x * SPAN, e.y * SPAN, obj.position.x, obj.position.z)) covered = true;
       }
       actor.sil.traverse((o) => {
-        if (o.isMesh) o.material.opacity = covered ? 0.55 : 0;
+        if (o.isMesh) o.material.opacity = covered ? 0.28 : 0;
       });
     });
     return hidden;
