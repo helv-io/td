@@ -274,22 +274,32 @@ function refreshHud() {
       board.rangeKey = rangeKey;
       board.showRange(hud.hoverCol, hud.hoverRow, hud.sel.range, world.tiles);
     }
-    document.getElementById("inspect-title").textContent = `${TOWERS[hud.sel.kind].name} · tier ${hud.sel.tier + 1}`;
+    document.getElementById("inspect-name").textContent = TOWERS[hud.sel.kind].name;
+    const tier = document.getElementById("inspect-tier");
+    tier.setAttribute("aria-label", `Tier ${hud.sel.tier + 1}`);
+    tier.innerHTML = [0, 1, 2].map((i) => `<i class="${i <= hud.sel.tier ? "on" : ""}"></i>`).join("");
     const modes = ["First", "Last", "Strong", "Close", "Weak"];
-    document.getElementById("inspect-stats").textContent = `Damage ${hud.sel.damage.toFixed(0)} · Range ${hud.sel.range.toFixed(0)}`;
+    document.getElementById("inspect-stats").textContent = inspectStats(hud.sel);
     const aim = document.getElementById("btn-aim");
-    if (aim) aim.querySelector("span").textContent = modes[hud.sel.mode] || "First";
+    if (aim) aim.querySelector("span").textContent = `Target: ${modes[hud.sel.mode] || "First"}`;
     const upgradeBtn = document.getElementById("btn-upgrade");
     const sellBtn = document.getElementById("btn-sell");
     const upgradeCost = upgradeBtn.querySelector("small");
     const sellCost = sellBtn.querySelector("small");
     const maxed = !hud.sel.upgrade;
     const poor = hud.sel.upgrade > hud.gold;
+    if (maxed && armed === "upgrade") armed = null;
     upgradeBtn.classList.toggle("locked", maxed || poor);
     upgradeBtn.querySelector("img").src = maxed || poor ? "/ui/icon-lock.png" : "/ui/icon-upgrade.png";
-    if (armed !== "upgrade" && upgradeCost) upgradeCost.textContent = maxed ? "Max" : `${hud.sel.upgrade}`;
+    if (upgradeCost) {
+      upgradeCost.hidden = maxed;
+      upgradeCost.textContent = maxed ? "" : `${hud.sel.upgrade}`;
+    }
+    upgradeBtn.querySelector("span").textContent = maxed ? "Max" : armed === "upgrade" ? "OK" : "Upgrade";
     if (armed !== "sell" && sellCost) sellCost.textContent = `${hud.sel.sell}`;
+    sellBtn.querySelector("span").textContent = armed === "sell" ? "OK" : "Sell";
     sellBtn.querySelector("img").src = "/ui/icon-sell.png";
+    placeInspect(hud);
   } else {
     sheet.hidden = true;
     armed = null;
@@ -1021,6 +1031,7 @@ function bindUi() {
   };
   document.getElementById("btn-wave").onclick = () => { wasm.td_action(handle, 5, 0); noteTutorial("wave"); };
   document.getElementById("btn-upgrade").onclick = () => {
+    if (document.getElementById("btn-upgrade").classList.contains("locked") && document.getElementById("btn-upgrade").querySelector("span").textContent === "Max") return;
     if (armed !== "upgrade") {
       armed = "upgrade";
       document.getElementById("btn-upgrade").querySelector("span").textContent = "OK";
@@ -1100,6 +1111,86 @@ function paintShakeToggle() {
   box.classList.toggle("on", on);
   board.shakeEnabled = on;
   if (!on) board.setShake(0);
+}
+
+function inspectStats(sel) {
+  const range = sel.range.toFixed(0);
+  if (sel.kind === 4) {
+    const buff = Math.round((0.18 + sel.tier * 0.08) * 100);
+    return `+${buff}% tower damage · Range ${range}`;
+  }
+  if (sel.kind === 1) return `Damage ${sel.damage.toFixed(0)} · Splash · Range ${range}`;
+  if (sel.kind === 2) {
+    const slow = Math.round(Math.min(0.75, 0.45 + sel.tier * 0.1) * 100);
+    return `Damage ${sel.damage.toFixed(0)} · Slow ${slow}% · Range ${range}`;
+  }
+  return `Damage ${sel.damage.toFixed(0)} · Range ${range}`;
+}
+
+function rectsOverlap(a, b, gap = 8) {
+  return !(a.right + gap <= b.left || a.left >= b.right + gap || a.bottom + gap <= b.top || a.top >= b.bottom + gap);
+}
+
+function placeInspect(hud) {
+  const sheet = document.getElementById("inspect");
+  if (!sheet || sheet.hidden || !world || !hud?.hasSel) return;
+  const tower = world.towers.find((t) => t.id === hud.selectedTower);
+  if (!tower) return;
+  const safe = {
+    top: 8 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--safe-top")) || 0),
+    right: 8,
+    bottom: 8,
+    left: 8,
+  };
+  const topbar = document.querySelector(".topbar")?.getBoundingClientRect();
+  const dock = document.getElementById("dock");
+  const dockBox = dock && getComputedStyle(dock).display !== "none" ? dock.getBoundingClientRect() : null;
+  const actions = document.getElementById("actions")?.getBoundingClientRect();
+  const build = document.getElementById("btn-build");
+  const buildBox = build && getComputedStyle(build).display !== "none" ? build.getBoundingClientRect() : null;
+  const confirm = document.getElementById("place-confirm");
+  const confirmBox = confirm && !confirm.hidden ? confirm.getBoundingClientRect() : null;
+  sheet.style.visibility = "hidden";
+  sheet.hidden = false;
+  const box = sheet.getBoundingClientRect();
+  const w = box.width;
+  const h = box.height;
+  const viewW = window.innerWidth;
+  const viewH = window.innerHeight;
+  const minTop = Math.max(safe.top, topbar ? topbar.bottom + 8 : safe.top);
+  const floor = Math.min(
+    dockBox ? dockBox.top - 10 : viewH - safe.bottom,
+    buildBox ? buildBox.top - 10 : viewH - safe.bottom,
+    confirmBox ? confirmBox.top - 10 : viewH - safe.bottom,
+    viewH - safe.bottom
+  );
+  const portrait = viewW <= 820 && viewH >= viewW;
+  let left;
+  let top;
+  if (portrait) {
+    left = Math.max(safe.left, (viewW - w) / 2);
+    top = Math.max(minTop, floor - h);
+  } else {
+    const at = board.screenOf(tower.col, tower.row);
+    const candidates = [
+      { left: at.x - w / 2, top: at.y - h - 18 },
+      { left: at.x - w / 2, top: at.y + 28 },
+      { left: at.x + 28, top: at.y - h / 2 },
+      { left: at.x - w - 28, top: at.y - h / 2 },
+    ];
+    const blockers = [topbar, dockBox, actions, buildBox, confirmBox].filter(Boolean);
+    const fits = (cand) => {
+      const r = { left: cand.left, top: cand.top, right: cand.left + w, bottom: cand.top + h };
+      if (r.left < safe.left || r.top < minTop || r.right > viewW - safe.right || r.bottom > floor) return false;
+      return blockers.every((b) => !rectsOverlap(r, b));
+    };
+    const pick = candidates.find(fits) || candidates[0];
+    left = Math.max(safe.left, Math.min(viewW - safe.right - w, pick.left));
+    top = Math.max(minTop, Math.min(floor - h, pick.top));
+  }
+  sheet.style.left = `${Math.round(left)}px`;
+  sheet.style.top = `${Math.round(top)}px`;
+  sheet.style.visibility = "visible";
 }
 
 function buzz(ms) {
