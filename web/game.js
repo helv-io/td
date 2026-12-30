@@ -493,7 +493,7 @@ function paintMapDifficulty() {
   });
   document.querySelectorAll(".map-stars").forEach((el) => {
     const n = Number(localStorage.getItem(`td.stars.${el.dataset.stars}.${diff}`) || 0);
-    el.textContent = n ? "★".repeat(n) + "☆".repeat(3 - n) : "☆☆☆";
+    el.innerHTML = [0, 1, 2].map((i) => `<span class="${i < n ? "star-on" : "star-off"}">★</span>`).join("");
   });
 }
 
@@ -525,7 +525,7 @@ function syncMapCarousel() {
     stars.dataset.stars = String(map);
     const diff = +document.getElementById("diff").value;
     const n = Number(localStorage.getItem(`td.stars.${map}.${diff}`) || 0);
-    stars.textContent = n ? "★".repeat(n) + "☆".repeat(3 - n) : "☆☆☆";
+    stars.innerHTML = [0, 1, 2].map((i) => `<span class="${i < n ? "star-on" : "star-off"}">★</span>`).join("");
   }
 }
 

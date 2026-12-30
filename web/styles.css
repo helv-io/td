@@ -59,9 +59,17 @@ h1, h2, .play, .logo, .tagline, .map-card strong, .entry strong, #inspect-title,
   display: flex; flex-direction: column; gap: 6px; pointer-events: auto;
 }
 .tower-card.active, .tower-card.on {
-  filter: brightness(1.16) drop-shadow(0 0 10px #f0d36a);
-  transform: scale(1.08);
-  box-shadow: 0 0 0 2px #f0d36a, 0 0 14px rgba(240, 211, 106, .8);
+  transform: scale(1.06);
+  filter: brightness(1.08);
+  box-shadow: none;
+}
+.tower-card.active img, .tower-card.on img {
+  filter: drop-shadow(0 0 5px #f0d36a) drop-shadow(0 0 12px rgba(240, 211, 106, .9));
+}
+button:focus { outline: none; }
+button:focus-visible {
+  outline: none;
+  filter: drop-shadow(0 0 5px #f0d36a) drop-shadow(0 0 12px rgba(240, 211, 106, .85));
 }
 .dock .tower-card, .max-bar .tower-card { transition: transform 140ms ease, opacity 140ms ease, filter 140ms ease; }
 .dock:has(.tower-card.active) .tower-card:not(.active),
@@ -377,17 +385,33 @@ select { font: inherit; padding: 6px 10px; border: 0; border-radius: 8px; backgr
   -webkit-text-stroke: 0.6px #2a160c;
   text-shadow: 0 2px 0 #1a1008, 0 3px 8px rgba(0,0,0,.5);
 }
-.map-stars { color: #f0d27a; font-size: 16px; letter-spacing: 1px; }
+.map-stars {
+  display: inline-flex;
+  gap: 2px;
+  font-size: 18px;
+  letter-spacing: 1px;
+  opacity: 1;
+  line-height: 1;
+}
+.map-stars .star-on {
+  color: #ffe58a;
+  text-shadow: 0 1px 0 #1a1008, 0 0 8px rgba(255, 220, 120, .95);
+}
+.map-stars .star-off {
+  color: #f0d48a;
+  opacity: .72;
+  text-shadow: 0 1px 0 #1a1008;
+}
 .map-dots { display: flex; gap: 8px; }
 .map-dots button {
   width: 12px; height: 12px; border-radius: 50%; border: 1px solid #f0d7a2;
   background: rgba(255,246,228,.28); padding: 0;
 }
 .map-dots button.on { background: #f0d27a; }
-.diff-toggles, .toggle-group { display: flex; gap: 8px; }
+.diff-toggles, .toggle-group { display: flex; gap: 8px; overflow: visible; }
 .diff-toggles button {
   position: relative;
-  min-width: 92px; min-height: 48px; color: #fff6e4; font: inherit;
+  min-width: 96px; min-height: 48px; color: #fff6e4; font: inherit;
   border: 12px solid transparent;
   border-image: url("/ui/navy-plate.png") 48 fill / 12px stretch;
   background: transparent;
@@ -395,20 +419,27 @@ select { font: inherit; padding: 6px 10px; border: 0; border-radius: 8px; backgr
   opacity: .55;
   filter: grayscale(.25) brightness(.82);
   transform: scale(.96);
-  transition: transform 140ms ease, opacity 140ms ease, filter 140ms ease, box-shadow 140ms ease;
+  overflow: visible;
+  white-space: nowrap;
+  transition: transform 140ms ease, opacity 140ms ease, filter 140ms ease;
 }
 .toggle-mark {
   display: none;
-  position: absolute; right: 4px; top: 2px;
-  width: 16px; height: 16px;
+  position: absolute; right: -6px; top: -8px;
+  width: 18px; height: 18px;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2px rgba(0,0,0,.55));
 }
 .diff-toggles button.on, .toggle-group > button.on {
   opacity: 1;
-  filter: brightness(1.18) drop-shadow(0 0 10px #f0d36a);
+  filter: brightness(1.2) drop-shadow(0 0 6px #f0d36a) drop-shadow(0 0 14px rgba(240, 211, 106, .8));
   transform: scale(1.08);
-  box-shadow: 0 0 0 2px #f0d36a, 0 0 16px rgba(240, 211, 106, .85);
+  box-shadow: none;
 }
 .diff-toggles button.on .toggle-mark { display: block; }
+.diff-toggles button:focus-visible {
+  filter: brightness(1.12) drop-shadow(0 0 6px #f0d36a) drop-shadow(0 0 14px rgba(240, 211, 106, .85));
+}
 .map-play { min-width: 180px; }
 @media (min-width: 821px) {
   .map-slide { flex-basis: min(46vw, 520px); }
@@ -489,7 +520,13 @@ select { font: inherit; padding: 6px 10px; border: 0; border-radius: 8px; backgr
   }
   .map-ribbon .iconbtn { min-width: 40px; min-height: 40px; padding: 2px; }
   .map-ribbon .iconbtn span { display: none; }
-  .map-nameplate { display: none; }
+  .map-nameplate {
+    display: flex;
+    bottom: 7%;
+    height: 14%;
+  }
+  .map-nameplate strong { font-size: clamp(14px, 2.4vw, 20px); }
+  .map-nameplate .map-stars { font-size: 16px; color: #fff6d0; }
   .map-side {
     grid-area: side;
     align-self: stretch;
@@ -498,17 +535,9 @@ select { font: inherit; padding: 6px 10px; border: 0; border-radius: 8px; backgr
     padding: 4px;
     gap: 8px;
   }
-  .map-focus-meta {
-    display: flex; align-items: center; justify-content: center; gap: 8px;
-    min-height: 28px;
-  }
-  .map-focus-meta strong {
-    color: #fff6e4; font-size: 20px;
-    -webkit-text-stroke: 0.6px #2a160c;
-    text-shadow: 0 2px 0 #1a1008, 0 3px 8px rgba(0,0,0,.5);
-  }
+  .map-focus-meta { display: none; }
   .diff-toggles { flex-wrap: wrap; justify-content: center; }
-  .diff-toggles button { min-width: 68px; min-height: 36px; font-size: 13px; }
+  .diff-toggles button { min-width: 84px; min-height: 36px; font-size: 13px; }
   .map-play { min-width: 110px; min-height: 48px; font-size: 16px; }
   .max-bar .tower-card { min-width: 52px; min-height: 56px; }
   .range-hint { font-size: 13px; padding: 6px 10px; }
