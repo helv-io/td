@@ -172,6 +172,8 @@ function refreshHud() {
   if (lastGold != null && hud.gold > lastGold) flyCoin();
   lastGold = hud.gold;
   document.getElementById("wave").textContent = hud.maxWave ? `${hud.wave}/${hud.maxWave}` : `${hud.wave}`;
+  const speedBtn = document.getElementById("btn-speed").querySelector("span");
+  if (speedBtn) speedBtn.textContent = `${hud.speed || 1}x`;
   board.setShake(hud.shake);
   const fps = document.getElementById("fps");
   if (new URLSearchParams(location.search).has("debug")) {
@@ -256,7 +258,8 @@ async function frame(ts) {
   }
   board.render(dt, world);
   tickPreview(ts);
-  if (ghost) placeConfirmAt(ghost.col, ghost.row);
+  if (ghost && confirmBuilds()) placeConfirmAt(ghost.col, ghost.row);
+  else if (!ghost) document.getElementById("place-confirm").hidden = true;
   requestAnimationFrame(frame);
 }
 
@@ -351,8 +354,10 @@ function bindCamera() {
       if (!moved) {
         const hit = board.groundHit(ev.clientX, ev.clientY);
         const info = document.getElementById("info");
-        info.hidden = false;
-        info.textContent = hit && hit.col >= 0 ? `Tile ${hit.col}, ${hit.row}` : "Drag the ground to pan.";
+        if (new URLSearchParams(location.search).has("debug")) {
+          info.hidden = false;
+          info.textContent = hit && hit.col >= 0 ? `Tile ${hit.col}, ${hit.row}` : "Drag the ground to pan.";
+        }
       }
     }, 480);
   });

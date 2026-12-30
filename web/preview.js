@@ -113,8 +113,8 @@ export class MapPreview {
       root.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(root);
       const size = box.getSize(new THREE.Vector3());
-      const scale = 0.72 / Math.max(0.01, size.y);
-      root.scale.setScalar(scale);
+      const footprint = Math.max(size.x, size.z, 0.001);
+      root.scale.setScalar((0.5 * SPAN) / footprint);
       root.updateMatrixWorld(true);
       const grounded = new THREE.Box3().setFromObject(root);
       const mixer = new THREE.AnimationMixer(root);
