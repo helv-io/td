@@ -80,25 +80,109 @@ export function pulseRange(group, time) {
   edge.scale.set(s, s, 1);
 }
 
-export function makeBuildGrid(span, cols, rows) {
-  const pts = [];
-  const w = cols * span;
-  const d = rows * span;
-  for (let c = 0; c <= cols; c++) {
-    pts.push(c * span, 0.04, 0, c * span, 0.04, d);
+export function makeBuildGrid(span, cols, rows, heightAt) {
+  const geo = new THREE.PlaneGeometry(cols * span, rows * span, cols * 2, rows * 2);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i) + cols * span * 0.5;
+    const z = pos.getY(i) + rows * span * 0.5;
+    pos.setZ(i, (heightAt ? heightAt(x, z) : 0.02) + 0.018);
   }
-  for (let r = 0; r <= rows; r++) {
-    pts.push(0, 0.04, r * span, w, 0.04, r * span);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
-  const grid = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
-    color: "#f4e2b0",
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  const mask = new THREE.DataTexture(new Uint8Array(cols * rows * 4), cols, rows);
+  mask.needsUpdate = true;
+  mask.magFilter = THREE.NearestFilter;
+  mask.minFilter = THREE.NearestFilter;
+  const mat = new THREE.ShaderMaterial({
     transparent: true,
-    opacity: 0.28,
-    depthTest: false,
-  }));
-  grid.renderOrder = 18;
+    depthTest: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+    uniforms: {
+      uMask: { value: mask },
+      uOpacity: { value: 0 },
+      uCols: { value: cols },
+      uRows: { value: rows },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMask;
+      uniform float uOpacity;
+      uniform float uCols;
+      uniform float uRows;
+      varying vec2 vUv;
+      void main() {
+        vec2 cell = vec2(vUv.x * uCols, vUv.y * uRows);
+        vec2 id = floor(cell);
+        vec2 f = fract(cell);
+        float line = step(f.x, 0.045) + step(f.y, 0.045) + step(0.955, f.x) + step(0.955, f.y);
+        line = clamp(line, 0.0, 1.0);
+        float build = texture2D(uMask, (id + 0.5) / vec2(uCols, uRows)).r;
+        vec3 ok = vec3(0.95, 0.86, 0.52);
+        vec3 bad = vec3(0.72, 0.22, 0.18);
+        vec3 col = mix(bad, ok, build);
+        float fill = mix(0.10, 0.16, build);
+        float alpha = (fill + line * 0.42) * uOpacity;
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+  const grid = new THREE.Mesh(geo, mat);
+  grid.rotation.x = -Math.PI / 2;
+  grid.position.set(cols * span * 0.5, 0, rows * span * 0.5);
+  grid.renderOrder = 4;
   grid.visible = false;
+  grid.frustumCulled = false;
+  grid.userData.fade = 0;
+  grid.userData.target = 0;
+  grid.userData.mask = mask;
+  grid.userData.cols = cols;
+  grid.userData.rows = rows;
   return grid;
+}
+
+export function paintBuildGrid(grid, tiles, towers) {
+  if (!grid?.userData?.mask) return;
+  const cols = grid.userData.cols;
+  const rows = grid.userData.rows;
+  const data = grid.userData.mask.image.data;
+  const occupied = new Set((towers || []).map((t) => t.row * cols + t.col));
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
+      const tile = tiles ? tiles[i] : 0;
+      const open = (tile === 0 || tile === 6) && !occupied.has(i);
+      const o = i * 4;
+      data[o] = open ? 255 : 0;
+      data[o + 1] = 0;
+      data[o + 2] = 0;
+      data[o + 3] = 255;
+    }
+  }
+  grid.userData.mask.needsUpdate = true;
+}
+
+export function setBuildGridTarget(grid, on) {
+  if (!grid) return;
+  grid.userData.target = on ? 1 : 0;
+}
+
+export function fadeBuildGrid(grid, dt) {
+  if (!grid) return;
+  const target = grid.userData.target || 0;
+  const fade = grid.userData.fade || 0;
+  const next = fade + (target - fade) * Math.min(1, dt * 8);
+  grid.userData.fade = next;
+  grid.material.uniforms.uOpacity.value = next;
+  grid.visible = next > 0.02;
 }

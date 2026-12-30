@@ -32,6 +32,7 @@ let menuMusic, battleMusic, audioUnlocked = false;
 let world = null, builtMap = -1;
 let portraitStop = null;
 const seen = loadJSON("td.compendium.v2", { towers: [], enemies: [] });
+let seenDirty = false;
 
 function loadJSON(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
@@ -85,14 +86,33 @@ async function loadWasm() {
   if (wasm.__wasm_call_ctors) wasm.__wasm_call_ctors();
 }
 
-function copyOut(lenFn, copyFn) {
+let worldPtr = 0;
+let worldCap = 0;
+let hudPtr = 0;
+let hudCap = 0;
+let sfxPtr = 0;
+let sfxCap = 0;
+
+function ensureBuf(kind, len) {
+  const capName = kind === "world" ? "worldCap" : kind === "hud" ? "hudCap" : "sfxCap";
+  let ptr = kind === "world" ? worldPtr : kind === "hud" ? hudPtr : sfxPtr;
+  let cap = kind === "world" ? worldCap : kind === "hud" ? hudCap : sfxCap;
+  if (ptr && cap >= len) return ptr;
+  if (ptr) wasm.blood_free(ptr, cap);
+  cap = Math.max(len, 4096);
+  ptr = wasm.blood_alloc(cap, 16) >>> 0;
+  if (kind === "world") { worldPtr = ptr; worldCap = cap; }
+  else if (kind === "hud") { hudPtr = ptr; hudCap = cap; }
+  else { sfxPtr = ptr; sfxCap = cap; }
+  return ptr;
+}
+
+function copyOut(lenFn, copyFn, kind = "world") {
   const len = lenFn(handle);
   if (!len) return new Uint8Array();
-  const ptr = wasm.blood_alloc(len, 16) >>> 0;
+  const ptr = ensureBuf(kind, len);
   const n = copyFn(handle, ptr, len);
-  const out = new Uint8Array(wasm.memory.buffer, ptr, n).slice();
-  wasm.blood_free(ptr, len);
-  return out;
+  return new Uint8Array(wasm.memory.buffer, ptr, n);
 }
 
 function parseWorld(bytes) {
@@ -111,16 +131,19 @@ function parseWorld(bytes) {
   for (let i = 0; i < en; i++) {
     const enemy = { id: u8(), kind: u8(), x: f32(), y: f32(), dist: f32(), hp: f32(), max: f32(), flash: f32(), slow: f32() };
     enemies.push(enemy);
-    if (!seen.enemies.includes(enemy.kind)) seen.enemies.push(enemy.kind);
+    if (!seen.enemies.includes(enemy.kind)) { seen.enemies.push(enemy.kind); seenDirty = true; }
   }
   const towers = [];
   const tn = u16();
   for (let i = 0; i < tn; i++) {
     const tower = { id: u8(), kind: u8(), tier: u8(), col: u8(), row: u8(), x: f32(), y: f32(), angle: f32() };
     towers.push(tower);
-    if (!seen.towers.includes(tower.kind)) seen.towers.push(tower.kind);
+    if (!seen.towers.includes(tower.kind)) { seen.towers.push(tower.kind); seenDirty = true; }
   }
-  saveJSON("td.compendium.v2", seen);
+  if (seenDirty) {
+    saveJSON("td.compendium.v2", seen);
+    seenDirty = false;
+  }
   const shots = [];
   const sn = u16();
   for (let i = 0; i < sn; i++) shots.push({ kind: u8(), x: f32(), y: f32(), tx: f32(), ty: f32() });
@@ -156,7 +179,7 @@ function parseHud(bytes) {
 
 function refreshHud() {
   if (!wasm || !handle) return null;
-  const bytes = copyOut(wasm.td_hud_len, wasm.td_hud_copy);
+  const bytes = copyOut(wasm.td_hud_len, wasm.td_hud_copy, "hud");
   if (bytes.length < 16) return null;
   const hud = parseHud(bytes);
   document.getElementById("gold").textContent = hud.gold;
@@ -172,6 +195,8 @@ function refreshHud() {
   if (lastGold != null && hud.gold > lastGold) flyCoin();
   lastGold = hud.gold;
   document.getElementById("wave").textContent = hud.maxWave ? `${hud.wave}/${hud.maxWave}` : `${hud.wave}`;
+  const speedBtn = document.getElementById("btn-speed").querySelector("span");
+  if (speedBtn) speedBtn.textContent = `${hud.speed || 1}x`;
   board.setShake(hud.shake);
   const fps = document.getElementById("fps");
   if (new URLSearchParams(location.search).has("debug")) {
@@ -198,19 +223,23 @@ function refreshHud() {
     document.getElementById("inspect-stats").textContent = `Damage ${hud.sel.damage.toFixed(0)} · Range ${hud.sel.range.toFixed(0)}`;
     const aim = document.getElementById("btn-aim");
     if (aim) aim.querySelector("span").textContent = modes[hud.sel.mode] || "First";
-    if (armed !== "upgrade") document.getElementById("btn-upgrade").querySelector("span").textContent = hud.sel.upgrade ? `${hud.sel.upgrade}` : "Max";
-    if (armed !== "sell") document.getElementById("btn-sell").querySelector("span").textContent = `${hud.sel.sell}`;
-    const icon = document.querySelector(`.tower-card[data-kind="${hud.sel.kind}"] img`);
-    if (icon) {
-      document.getElementById("btn-upgrade").querySelector("img").src = icon.src;
-      document.getElementById("btn-sell").querySelector("img").src = icon.src;
-    }
+    const upgradeBtn = document.getElementById("btn-upgrade");
+    const sellBtn = document.getElementById("btn-sell");
+    const upgradeCost = upgradeBtn.querySelector("small");
+    const sellCost = sellBtn.querySelector("small");
+    const maxed = !hud.sel.upgrade;
+    const poor = hud.sel.upgrade > hud.gold;
+    upgradeBtn.classList.toggle("locked", maxed || poor);
+    upgradeBtn.querySelector("img").src = maxed || poor ? "/ui/icon-lock.png" : "/ui/icon-upgrade.png";
+    if (armed !== "upgrade" && upgradeCost) upgradeCost.textContent = maxed ? "Max" : `${hud.sel.upgrade}`;
+    if (armed !== "sell" && sellCost) sellCost.textContent = `${hud.sel.sell}`;
+    sellBtn.querySelector("img").src = "/ui/icon-sell.png";
   } else {
     sheet.hidden = true;
     armed = null;
     if (!ghost) board.clearMarks();
-    board.setBuildGrid(hud.selectedKind >= 0 || !!ghost);
   }
+  board.setBuildGrid(hud.selectedKind >= 0 || !!ghost);
   const banner = document.getElementById("banner");
   if (hud.phase === 1 || hud.phase === 2) {
     banner.hidden = false;
@@ -230,33 +259,62 @@ function refreshHud() {
 }
 
 function pumpSfx() {
-  const bytes = copyOut(wasm.td_sfx_len, wasm.td_sfx_copy);
+  const bytes = copyOut(wasm.td_sfx_len, wasm.td_sfx_copy, "sfx");
   const focus = world && world.enemies[0];
   for (const id of bytes) if (SFX[id]) playSfx(SFX[id], focus ? focus.x : null, focus ? focus.y : null);
   wasm.td_sfx_clear(handle);
 }
 
+const SIM_STEP = 1 / 60;
+let simAccum = 0;
+let prevWorld = null;
+
+function lerpWorld(a, b, t) {
+  if (!a || !b || a.enemies.length !== b.enemies.length) return b;
+  for (let i = 0; i < b.enemies.length; i++) {
+    const src = a.enemies[i];
+    const dst = b.enemies[i];
+    if (!src || src.id !== dst.id) continue;
+    dst.rx = src.x + (dst.x - src.x) * t;
+    dst.ry = src.y + (dst.y - src.y) * t;
+  }
+  return b;
+}
+
 async function frame(ts) {
   const dt = last ? Math.min(0.05, (ts - last) / 1000) : 0.016;
   last = ts;
+  const cpu0 = performance.now();
   if (world && world.enemies.some((e) => e.flash > 0.08)) hitStop = 0.05;
-  const simDt = hitStop > 0 ? dt * 0.25 : dt;
   if (hitStop > 0) hitStop -= dt;
-  if (handle && running) wasm.td_tick(handle, simDt * 1000);
+  if (handle && running) {
+    simAccum += hitStop > 0 ? dt * 0.25 : dt;
+    let steps = 0;
+    while (simAccum >= SIM_STEP && steps < 4) {
+      prevWorld = world;
+      wasm.td_tick(handle, SIM_STEP * 1000);
+      simAccum -= SIM_STEP;
+      steps++;
+    }
+  }
   if (handle) {
-    const bytes = copyOut(wasm.td_world_len, wasm.td_world_copy);
+    const bytes = copyOut(wasm.td_world_len, wasm.td_world_copy, "world");
     world = parseWorld(bytes);
     if (world && world.map !== builtMap) {
       builtMap = world.map;
       await board.buildMap(world.tiles, world.map);
     }
-    if (world) await board.sync(world, dt);
+    const alpha = Math.max(0, Math.min(1, simAccum / SIM_STEP));
+    if (world) await board.sync(lerpWorld(prevWorld, world, alpha), dt);
+    if (world) board.syncBuildGrid(world.tiles, world.towers);
     refreshHud();
     pumpSfx();
   }
   board.render(dt, world);
   tickPreview(ts);
   if (ghost) placeConfirmAt(ghost.col, ghost.row);
+  else document.getElementById("place-confirm").hidden = true;
+  window.__frameMs = performance.now() - cpu0;
   requestAnimationFrame(frame);
 }
 
@@ -320,6 +378,8 @@ function bindCamera() {
   let grab = null;
   let pinch = null;
   let moved = false;
+  let multi = false;
+  let downAt = null;
   let pressTimer = 0;
   let lastTap = 0;
   let rightDrag = null;
@@ -339,7 +399,14 @@ function bindCamera() {
   canvas.addEventListener("pointerdown", (ev) => {
     capturePointer(canvas, ev.pointerId);
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    moved = false;
+    if (pointers.size === 1) {
+      moved = false;
+      multi = false;
+      downAt = { x: ev.clientX, y: ev.clientY };
+    } else {
+      multi = true;
+      moved = true;
+    }
     board.dragging = true;
     board.vel.tx = 0;
     board.vel.tz = 0;
@@ -351,8 +418,10 @@ function bindCamera() {
       if (!moved) {
         const hit = board.groundHit(ev.clientX, ev.clientY);
         const info = document.getElementById("info");
-        info.hidden = false;
-        info.textContent = hit && hit.col >= 0 ? `Tile ${hit.col}, ${hit.row}` : "Drag the ground to pan.";
+        if (new URLSearchParams(location.search).has("debug")) {
+          info.hidden = false;
+          info.textContent = hit && hit.col >= 0 ? `Tile ${hit.col}, ${hit.row}` : "Drag the ground to pan.";
+        }
       }
     }, 480);
   });
@@ -378,13 +447,14 @@ function bindCamera() {
       holdGround(ev.clientX, ev.clientY);
       if (start) {
         const now = board.groundWorld(ev.clientX, ev.clientY);
-        if (now && Math.hypot(now.x - start.x, now.z - start.z) > 0.08) {
+        if (downAt && Math.hypot(ev.clientX - downAt.x, ev.clientY - downAt.y) > 8) {
           moved = true;
           clearTimeout(pressTimer);
         }
       }
     } else if (pts.length === 2) {
       moved = true;
+      multi = true;
       clearTimeout(pressTimer);
       grab = null;
       const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
@@ -421,7 +491,7 @@ function bindCamera() {
       if (moved && performance.now() - fling.t < 90) board.fling(fling.x, fling.z);
       grab = null;
     }
-    if (!moved && was === 1 && handle) {
+    if (!moved && !multi && was === 1 && handle) {
       const now = performance.now();
       const hit = board.groundHit(ev.clientX, ev.clientY);
       if (now - lastTap < 280 && hit) {
@@ -471,17 +541,7 @@ let previewLast = 0;
 const coarse = matchMedia("(pointer: coarse)").matches;
 
 function confirmBuilds() {
-  const box = document.getElementById("opt-confirm");
-  if (box) return box.getAttribute("aria-checked") === "true";
-  return coarse;
-}
-
-function setConfirmBuilds(on) {
-  const box = document.getElementById("opt-confirm");
-  if (!box) return;
-  box.setAttribute("aria-checked", on ? "true" : "false");
-  box.classList.toggle("on", on);
-  localStorage.setItem("td.confirm", on ? "1" : "0");
+  return true;
 }
 
 function paintMapDifficulty() {
@@ -493,7 +553,7 @@ function paintMapDifficulty() {
   });
   document.querySelectorAll(".map-stars").forEach((el) => {
     const n = Number(localStorage.getItem(`td.stars.${el.dataset.stars}.${diff}`) || 0);
-    el.textContent = n ? "★".repeat(n) + "☆".repeat(3 - n) : "☆☆☆";
+    el.innerHTML = [0, 1, 2].map((i) => `<span class="${i < n ? "star-on" : "star-off"}">★</span>`).join("");
   });
 }
 
@@ -525,7 +585,7 @@ function syncMapCarousel() {
     stars.dataset.stars = String(map);
     const diff = +document.getElementById("diff").value;
     const n = Number(localStorage.getItem(`td.stars.${map}.${diff}`) || 0);
-    stars.textContent = n ? "★".repeat(n) + "☆".repeat(3 - n) : "☆☆☆";
+    stars.innerHTML = [0, 1, 2].map((i) => `<span class="${i < n ? "star-on" : "star-off"}">★</span>`).join("");
   }
 }
 
@@ -596,8 +656,7 @@ async function showGhost(kind, col, row) {
   board.setBuildGrid(true);
   const valid = buildable(col, row);
   await board.setGhost(kind, col, row, valid, TOWERS[kind].range, world.tiles);
-  if (confirmBuilds()) placeConfirmAt(col, row);
-  else document.getElementById("place-confirm").hidden = true;
+  placeConfirmAt(col, row);
 }
 
 function clearGhost() {
@@ -620,12 +679,6 @@ function onBoardTap(hit) {
   const row = hit.row;
   const hud = refreshHud();
   if (hud && hud.selectedKind >= 0) {
-    if (!confirmBuilds() && buildable(col, row)) {
-      wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 0);
-      wasm.td_action(handle, 2, 0);
-      clearGhost();
-      return;
-    }
     showGhost(hud.selectedKind, col, row);
     return;
   }
@@ -813,9 +866,6 @@ function bindUi() {
   });
   document.querySelectorAll(".map-live").forEach((canvas) => bindPreviewCanvas(canvas, () => +canvas.dataset.map));
   bindPreviewCanvas(document.getElementById("map-max-canvas"), () => previewFocus);
-  const savedConfirm = localStorage.getItem("td.confirm");
-  setConfirmBuilds(savedConfirm == null ? coarse : savedConfirm === "1");
-  document.getElementById("opt-confirm").onclick = () => setConfirmBuilds(!confirmBuilds());
   document.getElementById("btn-settings").onclick = () => {
     paintAchievements();
     document.getElementById("settings").hidden = false;
@@ -1019,6 +1069,11 @@ async function boot() {
   bindUi();
   bindCamera();
   window.addEventListener("pointerdown", () => unlockAudio(), { once: true });
+  const blockChrome = (ev) => ev.preventDefault();
+  document.addEventListener("contextmenu", blockChrome);
+  document.addEventListener("selectstart", blockChrome);
+  document.addEventListener("dragstart", blockChrome);
+  document.querySelectorAll("img").forEach((img) => { img.draggable = false; });
   const diorama = document.getElementById("diorama");
   if (diorama) startDiorama(diorama).catch(() => {});
   await board.ready;

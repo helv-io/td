@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "./vendor/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./vendor/addons/utils/SkeletonUtils.js";
 import { buildRoadMesh } from "./road.js";
-import { makeRangeOverlay, pulseRange } from "./overlay.js";
+import { makeRangeOverlay, pulseRange, makeBuildGrid, paintBuildGrid, setBuildGridTarget, fadeBuildGrid } from "./overlay.js";
 
 const COLS = 16;
 const ROWS = 10;
@@ -32,23 +32,31 @@ export class MapPreview {
   async load(map, tiles) {
     if (this.maps[map]) return this.maps[map];
     const scene = new THREE.Scene();
-    const skyTop = map === 2 ? "#d7e6f4" : map === 1 ? "#f0c98a" : "#8ebfe0";
-    const skyBot = map === 2 ? "#f4f7fb" : map === 1 ? "#f6e2b8" : "#f0c48a";
+    const skyTop = map === 2 ? "#9ec4e4" : map === 1 ? "#8eb7d8" : "#7eb7e6";
+    const skyHorizon = map === 2 ? "#e8f0f6" : map === 1 ? "#f0c98a" : "#f0c27a";
+    const skyBot = map === 2 ? "#f4f7fb" : map === 1 ? "#f6e2b8" : "#f6d7a8";
     const skyCanvas = document.createElement("canvas");
-    skyCanvas.width = 8;
-    skyCanvas.height = 64;
+    skyCanvas.width = 4;
+    skyCanvas.height = 256;
     const skyCtx = skyCanvas.getContext("2d");
-    const grad = skyCtx.createLinearGradient(0, 0, 0, 64);
+    const grad = skyCtx.createLinearGradient(0, 0, 0, 256);
     grad.addColorStop(0, skyTop);
+    grad.addColorStop(0.48, skyHorizon);
     grad.addColorStop(1, skyBot);
     skyCtx.fillStyle = grad;
-    skyCtx.fillRect(0, 0, 8, 64);
+    skyCtx.fillRect(0, 0, 4, 256);
     const skyTex = new THREE.CanvasTexture(skyCanvas);
     skyTex.colorSpace = THREE.SRGBColorSpace;
-    scene.background = skyTex;
-    scene.fog = new THREE.Fog(skyBot, 16, 34);
+    scene.background = new THREE.Color(skyHorizon);
+    const sky = new THREE.Mesh(
+      new THREE.SphereGeometry(70, 24, 16),
+      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false })
+    );
+    scene.add(sky);
+    scene.userData.sky = sky;
+    scene.fog = new THREE.Fog(skyHorizon, 24, 62);
     scene.add(new THREE.HemisphereLight("#ffe6c2", "#3d5a40", 1.05));
-    const sun = new THREE.DirectionalLight("#ffd2a0", 1.35);
+    const sun = new THREE.DirectionalLight("#ffd2a0", 1.15);
     sun.position.set(-8, 12, 6);
     scene.add(sun);
     const grassColor = map === 2 ? "#e7eef4" : map === 1 ? "#d2ae6a" : "#6faf45";
@@ -61,18 +69,26 @@ export class MapPreview {
     scene.add(ground);
     const cliffColor = map === 2 ? "#c5d0da" : map === 1 ? "#b08968" : "#8d7a68";
     const cliff = new THREE.Mesh(
-      new THREE.CylinderGeometry(1, 0.62, 2.4, 28),
+      new THREE.CylinderGeometry(1, 0.58, 3.1, 28),
       new THREE.MeshStandardMaterial({ color: cliffColor, roughness: 0.96 })
     );
-    cliff.scale.set(COLS * SPAN * 0.52, 1, ROWS * SPAN * 0.58);
-    cliff.position.set(COLS * SPAN * 0.5, -1.35, ROWS * SPAN * 0.5);
+    cliff.scale.set(COLS * SPAN * 0.49, 1.15, ROWS * SPAN * 0.55);
+    cliff.position.set(COLS * SPAN * 0.5, -1.95, ROWS * SPAN * 0.5);
     scene.add(cliff);
+    const lip = new THREE.Mesh(
+      new THREE.RingGeometry(1, 1.06, 28),
+      new THREE.MeshStandardMaterial({ color: cliffColor, roughness: 1, side: THREE.DoubleSide })
+    );
+    lip.rotation.x = -Math.PI / 2;
+    lip.scale.set(COLS * SPAN * 0.5, ROWS * SPAN * 0.56, 1);
+    lip.position.set(COLS * SPAN * 0.5, -0.02, ROWS * SPAN * 0.5);
+    scene.add(lip);
     const water = new THREE.Mesh(
-      new THREE.CircleGeometry(22, 28),
-      new THREE.MeshStandardMaterial({ color: "#2c7eae", roughness: 0.25, metalness: 0.15 })
+      new THREE.CircleGeometry(56, 40),
+      new THREE.MeshLambertMaterial({ color: "#2c7eae" })
     );
     water.rotation.x = -Math.PI / 2;
-    water.position.set(COLS * SPAN * 0.5, -2.3, ROWS * SPAN * 0.5);
+    water.position.set(COLS * SPAN * 0.5, -2.35, ROWS * SPAN * 0.5);
     scene.add(water);
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
@@ -97,8 +113,8 @@ export class MapPreview {
       root.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(root);
       const size = box.getSize(new THREE.Vector3());
-      const scale = 0.72 / Math.max(0.01, size.y);
-      root.scale.setScalar(scale);
+      const footprint = Math.max(size.x, size.z, 0.001);
+      root.scale.setScalar((0.5 * SPAN) / footprint);
       root.updateMatrixWorld(true);
       const grounded = new THREE.Box3().setFromObject(root);
       const mixer = new THREE.AnimationMixer(root);
@@ -108,14 +124,17 @@ export class MapPreview {
       return { root, mixer, offset, foot: -grounded.min.y };
     });
     const camera = new THREE.PerspectiveCamera(38, 16 / 9, 0.1, 80);
-    const view = { yaw: 0.62, pitch: 0.78, dist: 15.4, tiles, route, cells, walkers, scene, camera, t: 0 };
+    const grid = makeBuildGrid(SPAN, COLS, ROWS, () => 0.02);
+    paintBuildGrid(grid, tiles, []);
+    scene.add(grid);
+    const view = { yaw: 0.62, pitch: 0.52, dist: 18.5, tiles, route, cells, walkers, scene, camera, sky, grid, t: 0 };
     this.maps[map] = view;
     return view;
   }
 
   placeCamera(view, aspect = 16 / 9) {
     const cp = Math.cos(view.pitch);
-    const fit = aspect < 1 ? 1.55 : aspect > 1.9 ? 1.08 : 1;
+    const fit = aspect < 1 ? 1.62 : aspect > 1.6 ? 1.18 : 1.08;
     const dist = view.dist * fit;
     view.camera.aspect = aspect;
     view.camera.position.set(
@@ -125,6 +144,7 @@ export class MapPreview {
     );
     view.camera.lookAt(8.16, 0.2, 5.1);
     view.camera.updateProjectionMatrix();
+    if (view.sky) view.sky.position.copy(view.camera.position);
   }
 
   draw(view, canvas) {
@@ -154,6 +174,10 @@ export class MapPreview {
       }
       pulseRange(view.mark, view.t);
       for (const sim of view.sims || []) pulseRange(sim.mark, view.t);
+      const ranging = !!(view.draft || (view.sims && view.sims.length));
+      setBuildGridTarget(view.grid, ranging);
+      fadeBuildGrid(view.grid, dt);
+      if (ranging) paintBuildGrid(view.grid, view.tiles, [...(view.sims || []), view.draft].filter(Boolean));
     }
   }
 
