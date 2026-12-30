@@ -52,12 +52,9 @@
   </div>
 
   <div id="menu" class="overlay">
-    <div class="card">
-      <h1>TD</h1>
+    <div class="card title-card">
+      <img class="logo" src="/assets/logo.png" alt="TD">
       <p>Hold the path. Build, upgrade, and call waves early for bonus gold.</p>
-      <label>Map
-        <select id="map"></select>
-      </label>
       <label>Difficulty
         <select id="diff">
           <option value="0">Easy</option>
@@ -65,11 +62,35 @@
           <option value="2">Hard</option>
         </select>
       </label>
-      <div id="records"></div>
+      <select id="map" hidden></select>
+      <div id="records">No runs yet. Clear a map to record stars.</div>
       <button id="btn-play" type="button">Play</button>
       <button id="btn-install" type="button" hidden>Install</button>
       <label class="row">Music <input id="vol-music" type="range" min="0" max="100" value="55"></label>
       <label class="row">Effects <input id="vol-sfx" type="range" min="0" max="100" value="80"></label>
+    </div>
+  </div>
+
+  <div id="maps" class="overlay" hidden>
+    <div class="card map-card-wrap">
+      <h2>Choose a map</h2>
+      <div class="map-grid">
+        <button class="map-card" type="button" data-map="0">
+          <img src="/assets/map-0.png" alt="">
+          <strong>Greenvale</strong>
+          <span>Meadow</span>
+        </button>
+        <button class="map-card" type="button" data-map="1">
+          <img src="/assets/map-1.png" alt="">
+          <strong>Ironridge</strong>
+          <span>Desert</span>
+        </button>
+        <button class="map-card" type="button" data-map="2">
+          <img src="/assets/map-2.png" alt="">
+          <strong>Frostmere</strong>
+          <span>Snow</span>
+        </button>
+      </div>
     </div>
   </div>
 

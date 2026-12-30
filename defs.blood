@@ -51,34 +51,20 @@ pub const SFX_HIT: u8 = 14
 pub const SFX_BOOM: u8 = 15
 pub const SFX_INVALID: u8 = 16
 
-pub const SPR_GRASS0: u16 = 0
-pub const SPR_GRASS1: u16 = 1
-pub const SPR_GRASS2: u16 = 2
-pub const SPR_PATH: u16 = 3
-pub const SPR_WATER: u16 = 4
-pub const SPR_ROCK: u16 = 5
-pub const SPR_SPAWN: u16 = 6
-pub const SPR_EXIT: u16 = 7
-pub const SPR_TREE: u16 = 8
-pub const SPR_BOLT0: u16 = 16
-pub const SPR_MORTAR0: u16 = 19
-pub const SPR_FROST0: u16 = 22
-pub const SPR_LANCE0: u16 = 25
-pub const SPR_BANNER0: u16 = 28
-pub const SPR_RUNNER0: u16 = 32
-pub const SPR_BRUTE0: u16 = 36
-pub const SPR_WISP0: u16 = 40
-pub const SPR_SPLIT0: u16 = 44
-pub const SPR_MENDER0: u16 = 48
-pub const SPR_BOSS0: u16 = 52
-pub const SPR_SHOT_BOLT: u16 = 56
-pub const SPR_SHOT_MORTAR: u16 = 57
-pub const SPR_SHOT_FROST: u16 = 58
-pub const SPR_SHOT_LANCE: u16 = 59
-pub const SPR_FX_HIT: u16 = 60
-pub const SPR_FX_BOOM: u16 = 61
-pub const SPR_FX_SLOW: u16 = 62
-pub const SPR_FX_HEAL: u16 = 63
+pub const SPR_BIOME: u16 = 32
+pub const SPR_TOWER: u16 = 96
+pub const SPR_ENEMY: u16 = 128
+pub const SPR_SHOT_BOLT: u16 = 164
+pub const SPR_SHOT_MORTAR: u16 = 165
+pub const SPR_SHOT_FROST: u16 = 166
+pub const SPR_SHOT_LANCE: u16 = 167
+pub const SPR_FX_HIT: u16 = 168
+pub const SPR_FX_BOOM: u16 = 169
+pub const SPR_FX_SLOW: u16 = 170
+pub const SPR_FX_HEAL: u16 = 171
+pub const SPR_FX_MUZZLE: u16 = 172
+pub const SPR_FX_SHADOW: u16 = 173
+pub const SPR_FX_BURST: u16 = 174
 
 @derive(Copy)
 pub struct TowerDef {
@@ -118,6 +104,7 @@ pub struct Enemy {
     pub slow_t: f32
     pub heal_cd: f32
     pub child: bool
+    pub flash: f32
 }
 
 @derive(Copy)
@@ -148,6 +135,10 @@ pub struct Shot {
     pub splash: f32
     pub slow: f32
     pub target: i32
+    pub sx: f32
+    pub sy: f32
+    pub age: f32
+    pub dur: f32
 }
 
 @derive(Copy)
@@ -161,6 +152,16 @@ pub struct Particle {
     pub life: f32
     pub max_life: f32
     pub size: f32
+}
+
+@derive(Copy)
+pub struct FloatNum {
+    pub alive: bool
+    pub x: f32
+    pub y: f32
+    pub value: i32
+    pub life: f32
+    pub kind: u8
 }
 
 @derive(Copy)
@@ -201,6 +202,8 @@ pub struct Game {
     pub enemies: Vec<Enemy>
     pub shots: Vec<Shot>
     pub particles: Vec<Particle>
+    pub floats: Vec<FloatNum>
+    pub shake: f32
     pub spawns: Vec<Spawn>
     pub spawn_i: u64
     pub rng: std.rand.Rng
