@@ -166,6 +166,7 @@ function parseWorld(bytes) {
   if (seenDirty) {
     saveJSON("td.compendium.v2", seen);
     seenDirty = false;
+    if (seen.towers.length >= 5 && seen.enemies.length >= 6) unlockAch("book");
   }
   const sn = u16();
   worldScratch.shots.length = sn;
@@ -242,6 +243,7 @@ function refreshHud() {
   if (lastGold != null && hud.gold > lastGold) flyCoin();
   lastGold = hud.gold;
   document.getElementById("wave").textContent = hud.maxWave ? `${hud.wave}/${hud.maxWave}` : `${hud.wave}`;
+  if (!hud.maxWave && hud.wave >= 25) unlockAch("endless");
   const speedBtn = document.getElementById("btn-speed").querySelector("span");
   if (speedBtn) speedBtn.textContent = `${hud.speed || 1}x`;
   board.setShake(hud.shake);
@@ -388,6 +390,7 @@ async function startGame(map, diff) {
   if (handle) wasm.td_destroy(handle);
   const endless = document.getElementById("opt-endless")?.getAttribute("aria-checked") === "true" ? 4 : 0;
   if (endless) localStorage.setItem("td.endless", "1");
+  else localStorage.setItem("td.endless", "0");
   handle = wasm.td_create(map, diff | endless, (Date.now() & 0xffffffff) >>> 0);
   window.__tdBoard = board;
   wasm.td_tick(handle, 0);
@@ -404,12 +407,7 @@ async function startGame(map, diff) {
   previewOn = false;
   clearGhost();
   document.getElementById("hud").hidden = false;
-  const hint = document.getElementById("hint");
-  if (hint && !localStorage.getItem("td.hint.v1")) {
-    hint.hidden = false;
-    document.getElementById("hint-text").textContent = "Drag the ground. Pinch to zoom.";
-    document.getElementById("btn-hint").textContent = "Next";
-  }
+  startTutorial();
 }
 
 async function showPortrait(kind, isEnemy) {
@@ -564,7 +562,16 @@ function bindCamera() {
         board.goal.dist = Math.max(9, board.goal.dist * 0.72);
         board.clampTarget();
       } else if (hit) {
-        onBoardTap(hit);
+        if (aimingMeteor && handle) {
+          wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 0);
+          wasm.td_action(handle, 12, 0);
+          aimingMeteor = false;
+          document.getElementById("btn-meteor").classList.remove("active");
+          board.clearMarks();
+          noteTutorial("meteor");
+          unlockAch("meteor");
+          buzz(20);
+        } else onBoardTap(hit);
       }
       lastTap = now;
     }
@@ -597,6 +604,15 @@ function bindCamera() {
 
 let ghost = null;
 let armed = null;
+let aimingMeteor = false;
+let hintStep = 0;
+const hintSteps = [
+  { text: "Drag the ground. Pinch to zoom.", wait: "next" },
+  { text: "Pick Bolt from the build bar.", wait: "tower" },
+  { text: "Tap grass, then confirm Place.", wait: "place" },
+  { text: "Call a wave when you are ready.", wait: "wave" },
+  { text: "Meteor costs 45 gold. Tap Meteor, then tap the road.", wait: "meteor" },
+];
 const preview = new MapPreview();
 let previewOn = false;
 let previewFocus = 0;
@@ -735,6 +751,8 @@ function commitPlace() {
   wasm.td_action(handle, 2, 0);
   buzz(12);
   clearGhost();
+  noteTutorial("place");
+  unlockAch("tower");
 }
 
 function onBoardTap(hit) {
@@ -933,6 +951,11 @@ function bindUi() {
     paintAchievements();
     document.getElementById("settings").hidden = false;
   };
+  if (localStorage.getItem("td.endless") === "1") {
+    const box = document.getElementById("opt-endless");
+    box.setAttribute("aria-checked", "true");
+    box.classList.add("on");
+  }
   document.getElementById("btn-settings-close").onclick = () => { document.getElementById("settings").hidden = true; };
   document.getElementById("opt-endless").onclick = () => {
     const box = document.getElementById("opt-endless");
@@ -942,12 +965,19 @@ function bindUi() {
   };
   document.getElementById("btn-aim").onclick = () => wasm.td_action(handle, 11, 0);
   document.getElementById("btn-meteor").onclick = () => {
-    const hit = board.groundHit(window.innerWidth / 2, window.innerHeight / 2);
-    if (hit) wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 0);
-    wasm.td_action(handle, 12, 0);
-    buzz(20);
+    aimingMeteor = !aimingMeteor;
+    document.getElementById("btn-meteor").classList.toggle("active", aimingMeteor);
+    if (aimingMeteor) {
+      document.getElementById("hint").hidden = false;
+      document.getElementById("hint-text").textContent = "Tap the road to drop the meteor.";
+    }
   };
-  document.getElementById("btn-guard").onclick = () => { wasm.td_action(handle, 13, 0); buzz(16); };
+  document.getElementById("btn-guard").onclick = () => {
+    wasm.td_action(handle, 13, 0);
+    buzz(16);
+    unlockAch("guard");
+    showToast("Guard restored lives");
+  };
   document.getElementById("btn-share").onclick = () => shareGame();
   document.getElementById("btn-share-title").onclick = () => shareGame();
   document.getElementById("btn-place-ok").onclick = () => commitPlace();
@@ -956,7 +986,7 @@ function bindUi() {
     if (handle) wasm.td_action(handle, 10, 0);
   };
   document.querySelectorAll(".dock .tower-card").forEach((btn) => {
-    btn.onclick = () => { unlockAudio(); if (handle) wasm.td_action(handle, 1, +btn.dataset.kind); };
+    btn.onclick = () => { unlockAudio(); if (handle) wasm.td_action(handle, 1, +btn.dataset.kind); noteTutorial("tower"); };
     btn.addEventListener("pointerdown", (ev) => {
       capturePointer(btn, ev.pointerId);
       btn.dataset.drag = "1";
@@ -975,7 +1005,7 @@ function bindUi() {
     const hud = refreshHud();
     wasm.td_action(handle, 6, hud ? (hud.speed % 3) + 1 : 1);
   };
-  document.getElementById("btn-wave").onclick = () => wasm.td_action(handle, 5, 0);
+  document.getElementById("btn-wave").onclick = () => { wasm.td_action(handle, 5, 0); noteTutorial("wave"); };
   document.getElementById("btn-upgrade").onclick = () => {
     if (armed !== "upgrade") {
       armed = "upgrade";
@@ -1018,22 +1048,10 @@ function bindUi() {
     document.getElementById("btn-quality").querySelector("span").textContent = next;
   };
   document.getElementById("btn-build").onclick = () => document.getElementById("dock").classList.toggle("open");
-  const hintSteps = [
-    "Drag the ground. Pinch to zoom.",
-    "Pick a tower, tap grass, then confirm.",
-    "Call a wave when you are ready.",
-  ];
-  let hintStep = 0;
   document.getElementById("btn-hint").onclick = () => {
-    hintStep += 1;
-    if (hintStep >= hintSteps.length) {
-      localStorage.setItem("td.hint.v1", "1");
-      document.getElementById("hint").hidden = true;
-      return;
-    }
-    document.getElementById("hint-text").textContent = hintSteps[hintStep];
-    document.getElementById("btn-hint").textContent = hintStep === hintSteps.length - 1 ? "Got it" : "Next";
+    if (hintSteps[hintStep]?.wait === "next") advanceTutorial();
   };
+  document.getElementById("btn-hint-skip").onclick = () => finishTutorial();
   document.getElementById("btn-banner-maps").onclick = () => {
     document.getElementById("banner").hidden = true;
     document.getElementById("hud").hidden = true;
@@ -1067,6 +1085,8 @@ function recordWin(hud) {
   paintMapDifficulty();
   const wins = Number(localStorage.getItem("td.wins") || 0) + 1;
   localStorage.setItem("td.wins", String(wins));
+  unlockAch("hold");
+  if (stars >= 3) unlockAch("stars");
   document.querySelectorAll(".map-card").forEach((card) => {
     const n = Number(localStorage.getItem(`td.stars.${card.dataset.map}.${hud.diff}`) || 0);
     let mark = card.querySelector(".stars");
@@ -1096,22 +1116,84 @@ function flyCoin() {
 }
 
 async function shareGame() {
-  const data = { title: "TD", text: "Tower defense on a floating island.", url: location.origin + "/" };
+  const wave = document.getElementById("wave")?.textContent || "";
+  const data = {
+    title: "TD",
+    text: wave ? `I held the island through wave ${wave}.` : "Tower defense on a floating island.",
+    url: location.origin + "/",
+  };
   try {
     if (navigator.share) await navigator.share(data);
-    else await navigator.clipboard.writeText(data.url);
+    else await navigator.clipboard.writeText(`${data.text} ${data.url}`);
   } catch {}
 }
 
+const ACHIEVEMENTS = [
+  { id: "tower", label: "First tower: place a tower" },
+  { id: "hold", label: "First hold: win a map" },
+  { id: "stars", label: "Three stars: earn 3 stars on a map" },
+  { id: "meteor", label: "Skyfall: cast Meteor" },
+  { id: "guard", label: "Second wind: call Guard" },
+  { id: "endless", label: "Endless: reach wave 25" },
+  { id: "book", label: "Field notes: unlock every compendium entry" },
+];
+
+function achDone(id) {
+  return localStorage.getItem(`td.ach.${id}`) === "1";
+}
+
+function unlockAch(id) {
+  if (achDone(id)) return;
+  localStorage.setItem(`td.ach.${id}`, "1");
+  const row = ACHIEVEMENTS.find((item) => item.id === id);
+  if (row) showToast(row.label.replace(/:.*$/, " unlocked"));
+}
+
+function showToast(text) {
+  const toast = document.getElementById("toast");
+  if (!toast) return;
+  toast.hidden = false;
+  toast.textContent = text;
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => { toast.hidden = true; }, 2200);
+}
+
 function paintAchievements() {
-  const wins = Number(localStorage.getItem("td.wins") || 0);
-  const stars = [0, 1, 2].reduce((sum, map) => sum + Number(localStorage.getItem(`td.stars.${map}.1`) || 0), 0);
-  const rows = [
-    wins > 0 ? "First hold: done" : "First hold: win a map",
-    stars >= 3 ? "Three stars: done" : "Three stars: earn stars on Normal",
-    localStorage.getItem("td.endless") === "1" ? "Endless: done" : "Endless: start an endless run",
-  ];
-  document.getElementById("achievements").innerHTML = rows.map((row) => `<div>${row}</div>`).join("");
+  document.getElementById("achievements").innerHTML = ACHIEVEMENTS.map((row) => (
+    `<div>${achDone(row.id) ? "Done · " : ""}${row.label}</div>`
+  )).join("");
+}
+
+function startTutorial() {
+  const hint = document.getElementById("hint");
+  if (!hint || localStorage.getItem("td.hint.v1")) return;
+  hintStep = 0;
+  hint.hidden = false;
+  paintTutorial();
+}
+
+function paintTutorial() {
+  const step = hintSteps[hintStep];
+  if (!step) return finishTutorial();
+  document.getElementById("hint-text").textContent = step.text;
+  document.getElementById("btn-hint").hidden = step.wait !== "next";
+  document.getElementById("btn-hint").textContent = "Next";
+}
+
+function noteTutorial(event) {
+  if (localStorage.getItem("td.hint.v1")) return;
+  if (hintSteps[hintStep]?.wait === event) advanceTutorial();
+}
+
+function advanceTutorial() {
+  hintStep += 1;
+  if (hintStep >= hintSteps.length) finishTutorial();
+  else paintTutorial();
+}
+
+function finishTutorial() {
+  localStorage.setItem("td.hint.v1", "1");
+  document.getElementById("hint").hidden = true;
 }
 
 function showStars() {

@@ -19,7 +19,7 @@ docker run --rm -p 8080:80 td
 
 ## Play
 
-Pick a map and difficulty. Place towers on grass, not on the path. Call a wave early for bonus gold. Upgrade or sell a selected tower. A selected tower cycles First, Last, Strong, Close, and Weak targeting. Meteor strikes the middle of the board. Guard restores three lives. Endless keeps the waves coming after wave 20. Keyboard: `Q W E R T` select towers, `U` upgrade, `S` sell, `Enter` call wave, `Space` pause, `1 2 3` speed, `Esc` cancel.
+Pick a map and difficulty. Place towers on grass, not on the path. Call a wave early for bonus gold. Upgrade or sell a selected tower. A selected tower cycles First, Last, Strong, Close, and Weak targeting. Meteor asks for a tap on the road, then strikes that spot. Guard restores three lives. Endless keeps the waves coming after wave 20. Keyboard: `Q W E R T` select towers, `U` upgrade, `S` sell, `Enter` call wave, `Space` pause, `1 2 3` speed, `Esc` cancel.
 
 Progress (best wave and stars per map and difficulty) and volume settings live in `localStorage`.
 

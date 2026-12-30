@@ -49,10 +49,12 @@ function cliffNoise(x, z) {
 }
 
 function buildCliffSkirt(map) {
-  const tint = new THREE.Color(map === 2 ? "#b7c4ce" : map === 1 ? "#a67c58" : "#8a7462");
+  const grass = new THREE.Color(map === 2 ? "#d5e2ea" : map === 1 ? "#c4a15c" : "#6faf45");
+  const tint = new THREE.Color(map === 2 ? "#b7c2ca" : map === 1 ? "#c49262" : "#a67b58");
+  const deep = new THREE.Color(map === 2 ? "#6a7882" : map === 1 ? "#6a4630" : "#5a3d2c");
   const w = COLS * SPAN;
   const d = ROWS * SPAN;
-  const inset = 0.06;
+  const inset = 0.0;
   const samples = [];
   const edge = (x0, z0, x1, z1, nx, nz, count) => {
     for (let i = 0; i < count; i++) {
@@ -60,11 +62,11 @@ function buildCliffSkirt(map) {
       samples.push({ x: x0 + (x1 - x0) * t, z: z0 + (z1 - z0) * t, nx, nz });
     }
   };
-  edge(inset, inset, w - inset, inset, 0, -1, 56);
-  edge(w - inset, inset, w - inset, d - inset, 1, 0, 36);
-  edge(w - inset, d - inset, inset, d - inset, 0, 1, 56);
-  edge(inset, d - inset, inset, inset, -1, 0, 36);
-  const rings = 8;
+  edge(inset, inset, w - inset, inset, 0, -1, 64);
+  edge(w - inset, inset, w - inset, d - inset, 1, 0, 40);
+  edge(w - inset, d - inset, inset, d - inset, 0, 1, 64);
+  edge(inset, d - inset, inset, inset, -1, 0, 40);
+  const rings = 10;
   const positions = [];
   const colors = [];
   const indices = [];
@@ -72,13 +74,18 @@ function buildCliffSkirt(map) {
     const v = r / rings;
     for (let i = 0; i < samples.length; i++) {
       const s = samples[i];
-      const n = cliffNoise(s.x * 1.9 + r * 0.7, s.z * 1.4);
-      const n2 = cliffNoise(s.z * 2.3, s.x * 1.1 + r);
-      const outward = 0.05 + v * (0.42 + n * 0.38);
-      const y = -0.06 - v * (2.85 + n2 * 0.4);
-      positions.push(s.x + s.nx * outward, y, s.z + s.nz * outward);
-      const shade = 0.7 + n * 0.3 - v * 0.16;
-      colors.push(tint.r * shade, tint.g * shade, tint.b * shade);
+      const n = cliffNoise(s.x * 1.7 + r * 0.4, s.z * 1.3);
+      const n2 = cliffNoise(s.z * 2.1, s.x * 1.2 + r);
+      const facet = Math.floor(n * 5) / 5;
+      const stack = r === 0 ? 0.18 : 0.08 + facet * 0.42 + (r % 2) * 0.08;
+      const y = r === 0 ? 0.04 : -0.12 - v * (3.35 + n2 * 0.25);
+      positions.push(s.x + s.nx * stack, y, s.z + s.nz * stack);
+      if (r === 0) colors.push(grass.r * 0.95, grass.g * 0.95, grass.b * 0.95);
+      else {
+        const shade = 0.78 + facet * 0.28 - v * 0.16;
+        const col = tint.clone().lerp(deep, Math.min(1, v * 0.75));
+        colors.push(col.r * shade, col.g * shade, col.b * shade);
+      }
     }
   }
   const cols = samples.length;
@@ -478,6 +485,31 @@ export class Board {
     this.board.add(inst);
   }
 
+  async addCliffBlocks(map) {
+    const rocks = [];
+    const w = COLS * SPAN;
+    const d = ROWS * SPAN;
+    const pushEdge = (x0, z0, x1, z1, nx, nz, count) => {
+      for (let i = 0; i < count; i++) {
+        const t = (i + 0.5) / count;
+        const n = cliffNoise(x0 + (x1 - x0) * t * 1.4, z0 + (z1 - z0) * t * 1.4);
+        rocks.push({
+          x: x0 + (x1 - x0) * t + nx * 0.08,
+          y: -1.15 - n * 0.45,
+          z: z0 + (z1 - z0) * t + nz * 0.08,
+          scale: 0.7 + n * 0.3,
+          rot: Math.atan2(nx, nz) + n,
+        });
+      }
+    };
+    pushEdge(0.4, -0.05, w - 0.4, -0.05, 0, -1, 10);
+    pushEdge(w + 0.05, 0.4, w + 0.05, d - 0.4, 1, 0, 6);
+    pushEdge(w - 0.4, d + 0.05, 0.4, d + 0.05, 0, 1, 10);
+    pushEdge(-0.05, d - 0.4, -0.05, 0.4, -1, 0, 6);
+    await this.addInstances("/models/nature/rock_largeA.glb", rocks.filter((_, i) => i % 2 === 0));
+    await this.addInstances("/models/nature/rock_largeB.glb", rocks.filter((_, i) => i % 2 === 1));
+  }
+
   heightAt(c, r, tiles) {
     const t = tiles[r * COLS + c];
     if (pathish(t)) return 0;
@@ -563,13 +595,19 @@ export class Board {
     for (const [file, cells] of bushBuckets) await this.addInstances(`/models/nature/${file}`, cells);
 
     this.board.add(buildCliffSkirt(map));
+    await this.addCliffBlocks(map);
     await this.addGates(tiles, map);
 
     const fallModel = cloneScene(await loadGLB("/models/kenney/tile-river-waterfall.glb"));
     fallModel.position.set(COLS * SPAN * 0.72, -2.05, ROWS * SPAN + 0.42);
     fallModel.rotation.y = Math.PI;
-    fallModel.scale.setScalar(1.15);
+    fallModel.scale.setScalar(1.35);
     this.board.add(fallModel);
+    const fallModel2 = cloneScene(await loadGLB("/models/kenney/tile-river-waterfall.glb"));
+    fallModel2.position.set(-0.38, -2.15, ROWS * SPAN * 0.38);
+    fallModel2.rotation.y = Math.PI / 2;
+    fallModel2.scale.setScalar(1.15);
+    this.board.add(fallModel2);
     this.waterfall = null;
     this.waterfall2 = null;
     this.mist = [];
@@ -685,11 +723,29 @@ export class Board {
         if (o.material.color && !o.material.map) o.material.color.set(e.slow > 0 ? "#cfefff" : "#ffffff");
       });
       if (flash) this.shake = Math.max(this.shake, e.kind === 5 ? 0.22 : 0.08);
+      let covered = false;
+      for (const obj of this.occluders) {
+        if (this.blocks(this.camera.position, nx, nz, obj.position.x, obj.position.z)) { covered = true; break; }
+      }
+      if (!actor.sil) {
+        actor.sil = new THREE.Sprite(new THREE.SpriteMaterial({
+          color: ["#7dff6a", "#e0b080", "#d7b6ff", "#b6f08a", "#e8f6ff", "#ff8a72"][e.kind] || "#ffffff",
+          transparent: true,
+          opacity: 0,
+          depthTest: false,
+        }));
+        actor.sil.scale.set(0.42, 0.55, 1);
+        this.scene.add(actor.sil);
+      }
+      actor.sil.position.set(nx, y + 0.45, nz);
+      actor.sil.material.opacity = covered ? 0.82 : 0;
+      actor.sil.visible = covered;
     }
     this.enemies.forEach((actor, id) => {
       if (!actor || seenE.has(id)) return;
       this.scene.remove(actor.root, actor.bar);
       if (actor.shadow) this.scene.remove(actor.shadow);
+      if (actor.sil) this.scene.remove(actor.sil);
       this.enemies[id] = null;
     });
 
@@ -757,7 +813,33 @@ export class Board {
     });
     if (this.shotMesh) this.shotMesh.instanceMatrix.needsUpdate = true;
     for (let i = shots.length; i < this.trails.length; i++) if (this.trails[i]) this.trails[i].visible = false;
+    this.syncParticles(world.particles || []);
     this.syncFloats(world.floats || []);
+  }
+
+  syncParticles(particles) {
+    if (!this.sparkGeo) {
+      this.sparkGeo = new THREE.SphereGeometry(0.07, 6, 5);
+      this.sparkMats = ["#ffe08a", "#f0c070", "#ff8a3a", "#9ad7ff", "#fff4c8", "#d8c3a0", "#c9a36a"].map((color) => (
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false })
+      ));
+      this.sparks = [];
+    }
+    while (this.sparks.length < particles.length) {
+      const mesh = new THREE.Mesh(this.sparkGeo, this.sparkMats[0]);
+      this.scene.add(mesh);
+      this.sparks.push(mesh);
+    }
+    this.sparks.forEach((mesh, i) => {
+      const p = particles[i];
+      mesh.visible = !!p;
+      if (!p) return;
+      mesh.material = this.sparkMats[p.kind] || this.sparkMats[0];
+      mesh.position.set(p.x * SPAN, 0.35 + p.life * 0.4, p.y * SPAN);
+      const s = Math.max(0.35, (p.size || 4) / 8) * Math.max(0.2, p.life * 2);
+      mesh.scale.setScalar(s);
+      mesh.material.opacity = Math.max(0.15, Math.min(0.95, p.life * 2));
+    });
   }
 
   syncFloats(floats) {

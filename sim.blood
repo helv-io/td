@@ -617,6 +617,8 @@ priv fn cast_meteor(mut g: Game) {
         }
     }
     g.shake = std.f32.max(g.shake, 0.55)
+    spawn_particle(mut g, 2, g.pointer_x, g.pointer_y, 16)
+    spawn_particle(mut g, 6, g.pointer_x, g.pointer_y, 10)
     push_sfx(mut g, SFX_BOOM)
 }
 
@@ -627,6 +629,7 @@ priv fn call_guard(mut g: Game) {
     }
     g.gold -= 35
     g.lives += 3
+    spawn_particle(mut g, 3, g.pointer_x, g.pointer_y, 8)
     push_sfx(mut g, SFX_UPGRADE)
 }
 
