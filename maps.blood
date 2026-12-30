@@ -1,0 +1,137 @@
+namespace td
+
+pub fn map_name_id(map_id: u32) -> u32 {
+    if map_id >= MAP_COUNT { 0 } else { map_id }
+}
+
+priv fn stamp_line(mut tiles: Vec<u8>, x0: i32, y0: i32, x1: i32, y1: i32) {
+    let dx = if x1 >= x0 { x1 - x0 } else { x0 - x1 }
+    let dy = if y1 >= y0 { y1 - y0 } else { y0 - y1 }
+    let sx = if x0 < x1 { 1 } else { -1 }
+    let sy = if y0 < y1 { 1 } else { -1 }
+    let err = dx - dy
+    loop (x: i32 = x0, y: i32 = y0, e: i32 = err) {
+        if in_grid(x, y) {
+            tiles[idx(x.to_u64(), y.to_u64())] = TILE_PATH
+        }
+        if x == x1 && y == y1 { break }
+        let e2 = e * 2
+        let nx = if e2 > -dy { x + sx } else { x }
+        let ny = if e2 < dx { y + sy } else { y }
+        let ne = if e2 > -dy { e - dy } else { e }
+        let ne2 = if e2 < dx { ne + dx } else { ne }
+        continue(nx, ny, ne2)
+    }
+}
+
+priv fn paint_path(mut tiles: Vec<u8>, pts: Vec<i32>) {
+    if pts.len() < 4 { return }
+    loop (i: u64 = 0) {
+        if i + 3 >= pts.len() { break }
+        stamp_line(mut tiles, pts[i], pts[i + 1], pts[i + 2], pts[i + 3])
+        continue(i + 2)
+    }
+}
+
+priv fn mark_ends(mut tiles: Vec<u8>, pts: Vec<i32>) {
+    if pts.len() < 4 { return }
+    let sx = pts[0]
+    let sy = pts[1]
+    let ex = pts[pts.len() - 2]
+    let ey = pts[pts.len() - 1]
+    if in_grid(sx, sy) { tiles[idx(sx.to_u64(), sy.to_u64())] = TILE_SPAWN }
+    if in_grid(ex, ey) { tiles[idx(ex.to_u64(), ey.to_u64())] = TILE_EXIT }
+}
+
+priv fn scatter(mut tiles: Vec<u8>, mut rng: std.rand.Rng, water: Vec<i32>, rocks: Vec<i32>) {
+    for i in 0..water.len() / 2 {
+        let x = water[i * 2]
+        let y = water[i * 2 + 1]
+        if in_grid(x, y) {
+            let id = idx(x.to_u64(), y.to_u64())
+            if tiles[id] == TILE_GRASS { tiles[id] = TILE_WATER }
+        }
+    }
+    for i in 0..rocks.len() / 2 {
+        let x = rocks[i * 2]
+        let y = rocks[i * 2 + 1]
+        if in_grid(x, y) {
+            let id = idx(x.to_u64(), y.to_u64())
+            if tiles[id] == TILE_GRASS { tiles[id] = TILE_ROCK }
+        }
+    }
+    for row in 0..ROWS {
+        for col in 0..COLS {
+            let id = idx(col, row)
+            if tiles[id] == TILE_GRASS && rng.below(11) == 0 {
+                tiles[id] = TILE_TREE
+            }
+        }
+    }
+}
+
+pub fn map_waypoints(map_id: u32) -> Vec<i32> {
+    match map_name_id(map_id) {
+        0 => [0, 4, 3, 4, 3, 1, 7, 1, 7, 7, 12, 7, 12, 3, 15, 3],
+        1 => [0, 1, 14, 1, 14, 3, 2, 3, 2, 5, 14, 5, 14, 7, 1, 7, 1, 9, 15, 9],
+        _ => [0, 8, 2, 8, 2, 2, 6, 2, 6, 6, 10, 6, 10, 1, 13, 1, 13, 8, 15, 8],
+    }
+}
+
+pub fn build_map(map_id: u32, mut rng: std.rand.Rng) -> Vec<u8> {
+    let tiles = Vec.filled<u8>(COLS * ROWS, TILE_GRASS)
+    let pts = map_waypoints(map_id)
+    paint_path(mut tiles, pts.clone())
+    match map_name_id(map_id) {
+        0 => scatter(mut tiles, mut rng, [10, 1, 11, 1, 10, 2, 14, 8, 15, 8, 1, 8], [5, 5, 9, 4, 14, 5]),
+        1 => scatter(mut tiles, mut rng, [8, 8, 9, 8, 8, 9], [4, 0, 5, 0, 11, 8, 12, 2, 6, 6]),
+        _ => scatter(mut tiles, mut rng, [4, 4, 5, 4, 4, 5, 8, 8, 9, 8, 8, 9, 14, 4], [0, 0, 15, 0, 7, 8, 11, 3]),
+    }
+    mark_ends(mut tiles, pts)
+    tiles
+}
+
+pub fn tile_buildable(tiles: Vec<u8>, col: i32, row: i32) -> bool {
+    if !in_grid(col, row) { return false }
+    let t = tiles[idx(col.to_u64(), row.to_u64())]
+    t == TILE_GRASS || t == TILE_TREE
+}
+
+pub fn path_points(map_id: u32) -> (Vec<f32>, Vec<f32>, f32) {
+    let pts = map_waypoints(map_id)
+    let xs: Vec<f32> = []
+    let ys: Vec<f32> = []
+    loop (i: u64 = 0) {
+        if i + 1 >= pts.len() { break }
+        xs.push(pts[i].to_f32() * TILE + TILE * 0.5)
+        ys.push(pts[i + 1].to_f32() * TILE + TILE * 0.5)
+        continue(i + 2)
+    }
+    let len = polyline_len(xs.clone(), ys.clone())
+    (xs, ys, len)
+}
+
+pub fn polyline_len(xs: Vec<f32>, ys: Vec<f32>) -> f32 {
+    if xs.len() < 2 { return 0.0 }
+    let acc: f32 = 0.0
+    loop (i: u64 = 1, acc: f32 = acc) {
+        if i >= xs.len() { break acc }
+        let d = std.f32.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
+        continue(i + 1, acc + d)
+    }
+}
+
+pub fn point_on_path(xs: Vec<f32>, ys: Vec<f32>, dist: f32) -> (f32, f32) {
+    if xs.len() == 0 { return (0.0, 0.0) }
+    if xs.len() == 1 { return (xs[0], ys[0]) }
+    let remain = dist
+    loop (i: u64 = 1, remain: f32 = remain) {
+        if i >= xs.len() { break (xs[xs.len() - 1], ys[ys.len() - 1]) }
+        let seg = std.f32.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
+        if remain <= seg || i + 1 == xs.len() {
+            let t = if seg <= 0.001 { 0.0 } else { std.f32.clamp(remain / seg, 0.0, 1.0) }
+            break (std.f32.lerp(xs[i - 1], xs[i], t), std.f32.lerp(ys[i - 1], ys[i], t))
+        }
+        continue(i + 1, remain - seg)
+    }
+}

@@ -1,0 +1,217 @@
+namespace td
+
+priv fn put_u8(mut b: Vec<u8>, v: u8) { b.push(v) }
+
+priv fn put_u16(mut b: Vec<u8>, v: u16) {
+    b.push((v & 255).to_u8())
+    b.push((v >> 8).to_u8())
+}
+
+priv fn put_u32(mut b: Vec<u8>, v: u32) {
+    b.push((v & 255).to_u8())
+    b.push(((v >> 8) & 255).to_u8())
+    b.push(((v >> 16) & 255).to_u8())
+    b.push(((v >> 24) & 255).to_u8())
+}
+
+priv fn put_f32(mut b: Vec<u8>, v: f32) {
+    put_u32(mut b, v.to_bits())
+}
+
+priv fn put_i32(mut b: Vec<u8>, v: i32) {
+    put_u32(mut b, v.to_u32())
+}
+
+priv fn cmd_sprite(mut b: Vec<u8>, spr: u16, x: f32, y: f32, w: f32, h: f32, rot: f32, alpha: u8) {
+    put_u8(mut b, 1)
+    put_u16(mut b, spr)
+    put_f32(mut b, x)
+    put_f32(mut b, y)
+    put_f32(mut b, w)
+    put_f32(mut b, h)
+    put_f32(mut b, rot)
+    put_u8(mut b, alpha)
+}
+
+priv fn cmd_circle(mut b: Vec<u8>, x: f32, y: f32, r: f32, rgba: u32, fill: u8) {
+    put_u8(mut b, 2)
+    put_f32(mut b, x)
+    put_f32(mut b, y)
+    put_f32(mut b, r)
+    put_u32(mut b, rgba)
+    put_u8(mut b, fill)
+}
+
+priv fn cmd_rect(mut b: Vec<u8>, x: f32, y: f32, w: f32, h: f32, rgba: u32) {
+    put_u8(mut b, 3)
+    put_f32(mut b, x)
+    put_f32(mut b, y)
+    put_f32(mut b, w)
+    put_f32(mut b, h)
+    put_u32(mut b, rgba)
+}
+
+priv fn cmd_bar(mut b: Vec<u8>, x: f32, y: f32, w: f32, h: f32, pct: f32, fg: u32, bg: u32) {
+    put_u8(mut b, 4)
+    put_f32(mut b, x)
+    put_f32(mut b, y)
+    put_f32(mut b, w)
+    put_f32(mut b, h)
+    put_f32(mut b, pct)
+    put_u32(mut b, fg)
+    put_u32(mut b, bg)
+}
+
+priv fn tile_sprite(tile: u8, col: u64, row: u64) -> u16 {
+    match tile {
+        1 => SPR_PATH,
+        2 => SPR_WATER,
+        3 => SPR_ROCK,
+        4 => SPR_SPAWN,
+        5 => SPR_EXIT,
+        6 => SPR_TREE,
+        _ => {
+            let v = (col * 3 + row * 7) % 3
+            if v == 0 { SPR_GRASS0 } else if v == 1 { SPR_GRASS1 } else { SPR_GRASS2 }
+        },
+    }
+}
+
+priv fn tower_sprite(kind: u8, tier: u8) -> u16 {
+    let base = match kind {
+        0 => SPR_BOLT0,
+        1 => SPR_MORTAR0,
+        2 => SPR_FROST0,
+        3 => SPR_LANCE0,
+        _ => SPR_BANNER0,
+    }
+    base + tier.to_u16()
+}
+
+priv fn enemy_sprite(kind: u8, dist: f32) -> u16 {
+    let frame = ((dist / 10.0).to_u16()) % 4
+    let base = match kind {
+        0 => SPR_RUNNER0,
+        1 => SPR_BRUTE0,
+        2 => SPR_WISP0,
+        3 => SPR_SPLIT0,
+        4 => SPR_MENDER0,
+        _ => SPR_BOSS0,
+    }
+    base + frame
+}
+
+priv fn shot_sprite(kind: u8) -> u16 {
+    match kind {
+        0 => SPR_SHOT_BOLT,
+        1 => SPR_SHOT_MORTAR,
+        2 => SPR_SHOT_FROST,
+        _ => SPR_SHOT_LANCE,
+    }
+}
+
+pub fn build_draw(mut g: Game) {
+    g.draw.clear()
+    for row in 0..ROWS {
+        for col in 0..COLS {
+            let tile = g.tiles[idx(col, row)]
+            let spr = tile_sprite(tile, col, row)
+            cmd_sprite(mut g.draw, spr, col.to_f32() * TILE, row.to_f32() * TILE, TILE, TILE, 0.0, 255)
+        }
+    }
+    if g.selected_kind >= 0 && in_grid(g.hover_col, g.hover_row) {
+        let ok = can_place(g, g.hover_col, g.hover_row) && g.gold >= tower_base(g.selected_kind.to_u8()).cost
+        let rgba = if ok { 0x6633cc66 } else { 0x66cc3333 }
+        cmd_rect(mut g.draw, g.hover_col.to_f32() * TILE, g.hover_row.to_f32() * TILE, TILE, TILE, rgba)
+        let def = tower_base(g.selected_kind.to_u8())
+        cmd_circle(mut g.draw, g.hover_col.to_f32() * TILE + TILE * 0.5, g.hover_row.to_f32() * TILE + TILE * 0.5, def.range, if ok { 0x8833ee88 } else { 0x88ee5555 }, 0)
+        cmd_sprite(mut g.draw, tower_sprite(g.selected_kind.to_u8(), 0), g.hover_col.to_f32() * TILE + 6.0, g.hover_row.to_f32() * TILE + 6.0, TILE - 12.0, TILE - 12.0, 0.0, 170)
+    }
+    if g.selected_tower >= 0 {
+        let i = g.selected_tower.to_u64()
+        if i < g.towers.len() && g.towers[i].alive {
+            let t = g.towers[i]
+            let def = tower_tier(t.kind, t.tier)
+            cmd_circle(mut g.draw, t.x, t.y, def.range, 0xaa88ddff, 0)
+            cmd_rect(mut g.draw, t.col.to_f32() * TILE + 2.0, t.row.to_f32() * TILE + 2.0, TILE - 4.0, TILE - 4.0, 0x3333aaff)
+        }
+    }
+    for t in g.towers {
+        if !t.alive { continue }
+        cmd_sprite(mut g.draw, tower_sprite(t.kind, t.tier), t.x - 26.0, t.y - 30.0, 52.0, 56.0, t.angle, 255)
+    }
+    for e in g.enemies {
+        if !e.alive { continue }
+        let def = enemy_base(e.kind)
+        let bob = std.f32.sin(g.time * 8.0 + e.dist * 0.05) * 2.0
+        cmd_sprite(mut g.draw, enemy_sprite(e.kind, e.dist), e.x - def.radius - 4.0, e.y - def.radius - 8.0 + bob, def.radius * 2.0 + 8.0, def.radius * 2.0 + 10.0, 0.0, 255)
+        if e.slow > 0.05 {
+            cmd_sprite(mut g.draw, SPR_FX_SLOW, e.x - 16.0, e.y - 16.0, 32.0, 32.0, g.time, 180)
+        }
+        let pct = std.f32.clamp(e.hp / e.max_hp, 0.0, 1.0)
+        cmd_bar(mut g.draw, e.x - 16.0, e.y - def.radius - 14.0, 32.0, 5.0, pct, 0xff3dcc6e, 0xff2a1a1a)
+    }
+    for s in g.shots {
+        if !s.alive { continue }
+        let ang = std.f32.atan2(s.ty - s.y, s.tx - s.x)
+        cmd_sprite(mut g.draw, shot_sprite(s.kind), s.x - 8.0, s.y - 8.0, 16.0, 16.0, ang, 255)
+    }
+    for p in g.particles {
+        if !p.alive { continue }
+        let a = (std.f32.clamp(p.life / p.max_life, 0.0, 1.0) * 255.0).to_u8()
+        let spr = match p.kind {
+            1 => SPR_FX_BOOM,
+            2 => SPR_FX_BOOM,
+            3 => SPR_FX_HEAL,
+            _ => SPR_FX_HIT,
+        }
+        cmd_sprite(mut g.draw, spr, p.x - p.size, p.y - p.size, p.size * 2.0, p.size * 2.0, p.life * 4.0, a)
+    }
+}
+
+pub fn build_hud(mut g: Game) {
+    g.hud.clear()
+    put_u32(mut g.hud, g.gold)
+    put_u32(mut g.hud, g.lives)
+    put_u32(mut g.hud, g.wave)
+    put_u32(mut g.hud, MAX_WAVES)
+    put_u8(mut g.hud, g.phase)
+    put_u8(mut g.hud, g.speed)
+    put_u8(mut g.hud, if g.paused { 1 } else { 0 })
+    put_u8(mut g.hud, if g.wave_active { 1 } else { 0 })
+    put_f32(mut g.hud, g.countdown)
+    put_i32(mut g.hud, g.selected_kind)
+    put_i32(mut g.hud, g.selected_tower)
+    put_i32(mut g.hud, g.hover_col)
+    put_i32(mut g.hud, g.hover_row)
+    put_u8(mut g.hud, if can_place(g, g.hover_col, g.hover_row) { 1 } else { 0 })
+    put_u32(mut g.hud, g.map_id)
+    put_u32(mut g.hud, g.difficulty)
+    put_u32(mut g.hud, g.kills)
+    put_u32(mut g.hud, g.leaked)
+    let preview = next_wave_preview(g)
+    for c in preview { put_u8(mut g.hud, c) }
+    if g.selected_tower >= 0 {
+        let i = g.selected_tower.to_u64()
+        if i < g.towers.len() && g.towers[i].alive {
+            let t = g.towers[i]
+            put_u8(mut g.hud, 1)
+            put_u8(mut g.hud, t.kind)
+            put_u8(mut g.hud, t.tier)
+            put_u8(mut g.hud, t.target_mode)
+            put_u32(mut g.hud, if t.tier >= 2 { 0 } else { upgrade_cost(t.kind, t.tier) })
+            put_u32(mut g.hud, t.invested * 70 / 100)
+            let def = tower_tier(t.kind, t.tier)
+            put_f32(mut g.hud, def.damage)
+            put_f32(mut g.hud, def.range)
+            put_f32(mut g.hud, def.cooldown)
+        } else {
+            put_u8(mut g.hud, 0)
+        }
+    } else {
+        put_u8(mut g.hud, 0)
+    }
+    for k in 0..5 {
+        put_u32(mut g.hud, tower_base(k.to_u8()).cost)
+    }
+}

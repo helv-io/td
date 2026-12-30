@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+  <title>TD</title>
+  <meta name="description" content="Tower defense written in Blood, compiled to WebAssembly.">
+  <meta name="theme-color" content="#1a4a3c">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="TD">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="apple-touch-startup-image" href="/assets/splash.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <div class="stat"><span>Gold</span><strong id="gold">0</strong></div>
+      <div class="stat"><span>Lives</span><strong id="lives">0</strong></div>
+      <div class="stat"><span>Wave</span><strong id="wave">0/20</strong></div>
+      <div class="stat grow"><span>Next</span><strong id="preview">-</strong></div>
+      <button id="btn-pause" type="button">Pause</button>
+      <button id="btn-speed" type="button">1x</button>
+      <button id="btn-mute" type="button">Sound</button>
+    </header>
+    <main id="stage">
+      <canvas id="view" width="1024" height="640"></canvas>
+      <div id="banner" hidden></div>
+    </main>
+    <footer id="dock">
+      <div id="shop"></div>
+      <div class="rowline">
+        <div id="inspect" hidden>
+          <div id="inspect-title">Tower</div>
+          <div id="inspect-stats"></div>
+          <button id="btn-upgrade" type="button">Upgrade</button>
+          <button id="btn-target" type="button">Target</button>
+          <button id="btn-sell" type="button">Sell</button>
+        </div>
+        <div class="actions">
+          <button id="btn-wave" type="button">Call wave</button>
+          <button id="btn-cancel" type="button">Cancel</button>
+          <button id="btn-menu" type="button">Menu</button>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <div id="menu" class="overlay">
+    <div class="card">
+      <h1>TD</h1>
+      <p>Hold the path. Build, upgrade, and call waves early for bonus gold.</p>
+      <label>Map
+        <select id="map"></select>
+      </label>
+      <label>Difficulty
+        <select id="diff">
+          <option value="0">Easy</option>
+          <option value="1" selected>Normal</option>
+          <option value="2">Hard</option>
+        </select>
+      </label>
+      <div id="records"></div>
+      <button id="btn-play" type="button">Play</button>
+      <button id="btn-install" type="button" hidden>Install</button>
+      <label class="row">Music <input id="vol-music" type="range" min="0" max="100" value="55"></label>
+      <label class="row">Effects <input id="vol-sfx" type="range" min="0" max="100" value="80"></label>
+    </div>
+  </div>
+
+  <div id="update" class="toast" hidden>
+    Update available
+    <button id="btn-update" type="button">Reload</button>
+  </div>
+
+  <script src="/host.js"></script>
+</body>
+</html>

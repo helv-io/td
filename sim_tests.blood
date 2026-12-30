@@ -1,0 +1,113 @@
+namespace td
+
+test "greenvale path is connected and long" {
+    let path = path_points(0)
+    assert path.0.len() >= 6
+    assert path.2 > 400.0
+    let start = point_on_path(path.0.clone(), path.1.clone(), 0.0)
+    let end = point_on_path(path.0.clone(), path.1.clone(), path.2)
+    assert start.0 < 80.0
+    assert end.0 > 900.0
+}
+
+test "three maps have distinct lengths" {
+    let a = path_points(0).2
+    let b = path_points(1).2
+    let c = path_points(2).2
+    assert a != b
+    assert b != c
+    assert a > 200.0 && b > 200.0 && c > 200.0
+}
+
+test "path tiles block building" {
+    let g = new_game(0, 1, 3)
+    assert !can_place(g, 0, 4)
+    assert !tile_buildable(g.tiles.clone(), 3, 4)
+}
+
+test "grass away from path is buildable" {
+    let g = new_game(0, 1, 3)
+    let n: u32 = 0
+    for row in 0..ROWS {
+        for col in 0..COLS {
+            if can_place(g, col.to_i32(), row.to_i32()) { n += 1 }
+        }
+    }
+    assert n > 20
+}
+
+test "targeting prefers furthest along path" {
+    let g = new_game(0, 1, 4)
+    place_enemy(mut g, 0, 1.0, false, 0.0)
+    place_enemy(mut g, 0, 1.0, false, 0.0)
+    g.enemies[0].dist = 40.0
+    g.enemies[1].dist = 180.0
+    let p0 = enemy_pos(g, false, 40.0)
+    let p1 = enemy_pos(g, false, 180.0)
+    g.enemies[0].x = p0.0
+    g.enemies[0].y = p0.1
+    g.enemies[1].x = p1.0
+    g.enemies[1].y = p1.1
+    let tower = Tower { alive: true, kind: 3, tier: 0, col: 4, row: 2, x: p1.0, y: p1.1 - 40.0, cd: 0.0, invested: 150, target_mode: 0, angle: 0.0 }
+    let pick = pick_target(g, tower)
+    assert pick == 1
+}
+
+test "armor reduces damage" {
+    let raw = 50.0
+    let soft = raw * armor_mul(0.0)
+    let hard = raw * armor_mul(18.0)
+    assert soft == 50.0
+    assert hard < soft
+    assert hard > 30.0
+}
+
+test "economy starts by difficulty and sell refunds" {
+    let easy = new_game(0, 0, 1)
+    let hard = new_game(0, 2, 1)
+    assert easy.gold > hard.gold
+    assert easy.lives > hard.lives
+    action_game(mut easy, 1, 0)
+    pointer_game(mut easy, 64.0 * 5.0 + 10.0, 64.0 * 5.0 + 10.0, 1)
+    let placed = easy.selected_tower >= 0
+    if placed {
+        let before = easy.gold
+        action_game(mut easy, 4, 0)
+        assert easy.gold > before
+        assert easy.gold < before + 70
+    }
+}
+
+test "waves ramp and bosses land on fives" {
+    let w1 = make_wave(1, 1)
+    let w5 = make_wave(5, 1)
+    let w10 = make_wave(10, 1)
+    assert w1.len() >= 6
+    assert w5.len() >= 1
+    assert w5[0].kind == 5
+    assert w10[0].kind == 5
+    assert make_wave(12, 1).len() > w1.len()
+}
+
+test "upgrade raises damage and costs gold" {
+    let d0 = tower_tier(0, 0)
+    let d2 = tower_tier(0, 2)
+    assert d2.damage > d0.damage
+    assert d2.range > d0.range
+    assert upgrade_cost(0, 0) > 0
+    assert upgrade_cost(0, 1) > upgrade_cost(0, 0)
+}
+
+test "tick advances enemies along the path" {
+    let g = new_game(1, 1, 9)
+    action_game(mut g, 5, 0)
+    for _ in 0..40 {
+        tick_game(mut g, 50.0)
+    }
+    let moved = false
+    for e in g.enemies {
+        if e.alive && e.dist > 1.0 { moved = true }
+    }
+    assert g.wave == 1
+    assert moved
+}
