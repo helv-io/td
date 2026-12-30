@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "./vendor/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./vendor/addons/utils/SkeletonUtils.js";
+import { mergeGeometries } from "./vendor/addons/utils/BufferGeometryUtils.js";
 import { EffectComposer } from "./vendor/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "./vendor/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "./vendor/addons/postprocessing/UnrealBloomPass.js";
@@ -36,7 +37,11 @@ function cloneScene(gltf, shadows = true) {
     if (o.isMesh) {
       o.castShadow = shadows;
       o.receiveShadow = true;
-      if (o.material) o.material = o.material.clone();
+      if (o.material) {
+        o.material = o.material.clone();
+        if ("metalness" in o.material) o.material.metalness = 0.05;
+        if ("roughness" in o.material) o.material.roughness = 0.86;
+      }
     }
   });
   return root;
@@ -77,6 +82,83 @@ function pathPiece(mask) {
   if (mask === 4) return { file: "tile-end-round.glb", rot: Math.PI };
   if (mask === 2) return { file: "tile-end-round.glb", rot: -Math.PI / 2 };
   return { file: "tile-straight.glb", rot: 0 };
+}
+
+function grassMaterial(map) {
+  const color = map === 2 ? "#e7eef4" : map === 1 ? "#d2ae6a" : "#6faf45";
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.94, metalness: 0 });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = "varying vec3 vWorld;\n" + shader.vertexShader.replace(
+      "#include <worldpos_vertex>",
+      "#include <worldpos_vertex>\nvWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;"
+    );
+    shader.fragmentShader = "varying vec3 vWorld;\n" + shader.fragmentShader.replace(
+      "#include <color_fragment>",
+      `#include <color_fragment>
+       float n = sin(vWorld.x * 2.7) * cos(vWorld.z * 2.2) + sin(vWorld.x * 6.4 + vWorld.z * 4.8) * 0.45;
+       diffuseColor.rgb *= 0.9 + n * 0.07;
+       diffuseColor.g += n * 0.015;`
+    );
+  };
+  return mat;
+}
+
+function ditherMaterial(material) {
+  material.transparent = true;
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <dithering_fragment>",
+      `#include <dithering_fragment>
+       if (opacity < 0.98) {
+         float d = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+         if (d > opacity) discard;
+       }`
+    );
+  };
+  material.customProgramCacheKey = () => "dither";
+  return material;
+}
+
+function makeSky() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 4;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  const g = ctx.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0, "#7eb7e6");
+  g.addColorStop(0.45, "#f0c27a");
+  g.addColorStop(1, "#f6d7a8");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 4, 256);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function healthSprite() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 10;
+  const tex = new THREE.CanvasTexture(canvas);
+  const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(0.72, 0.1, 1);
+  sprite.renderOrder = 4;
+  sprite.userData.canvas = canvas;
+  sprite.userData.tex = tex;
+  return sprite;
+}
+
+function paintHealth(sprite, hp, max) {
+  const canvas = sprite.userData.canvas;
+  const ctx = canvas.getContext("2d");
+  const t = Math.max(0, Math.min(1, hp / Math.max(1, max)));
+  ctx.clearRect(0, 0, 64, 10);
+  ctx.fillStyle = "#2a1a12";
+  ctx.fillRect(0, 0, 64, 10);
+  ctx.fillStyle = t > 0.45 ? "#6dcc62" : t > 0.2 ? "#e0b24a" : "#d4533e";
+  ctx.fillRect(1, 1, 62 * t, 8);
+  sprite.userData.tex.needsUpdate = true;
 }
 
 function disposeGroup(group) {
@@ -130,14 +212,20 @@ export class Board {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color("#e7a45a");
-    this.scene.fog = new THREE.Fog("#e7a45a", 26, 58);
+    this.scene.background = new THREE.Color("#8ebfe0");
+    const sky = new THREE.Mesh(
+      new THREE.SphereGeometry(70, 24, 16),
+      new THREE.MeshBasicMaterial({ map: makeSky(), side: THREE.BackSide, fog: false, depthWrite: false })
+    );
+    this.scene.add(sky);
+    this.sky = sky;
+    this.scene.fog = new THREE.Fog("#f0c48a", 28, 64);
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 140);
     this.target = new THREE.Vector3(8.16, 0.2, 5.1);
     this.yaw = 0.62;
-    this.pitch = 0.98;
-    this.dist = 22;
-    this.goal = { yaw: 0.62, pitch: 0.98, dist: 22, tx: 8.16, tz: 5.1 };
+    this.pitch = 0.78;
+    this.dist = 20;
+    this.goal = { yaw: 0.62, pitch: 0.78, dist: 20, tx: 8.16, tz: 5.1 };
     this.vel = { tx: 0, tz: 0 };
     this.dragging = false;
     this.userZoomed = false;
@@ -149,6 +237,8 @@ export class Board {
     this.enemies = [];
     this.towers = new Map();
     this.shots = [];
+    this.trails = [];
+    this.dust = [];
     this.fps = 60;
     this.frames = 0;
     this.fpsTime = 0;
@@ -160,7 +250,7 @@ export class Board {
     const sun = new THREE.DirectionalLight("#ffd2a0", 1.7);
     sun.position.set(-12, 18, 7);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.mapSize.set(512, 512);
     sun.shadow.camera.near = 2;
     sun.shadow.camera.far = 48;
     sun.shadow.camera.left = -14;
@@ -176,9 +266,19 @@ export class Board {
       new THREE.MeshStandardMaterial({ color: "#2c7eae", roughness: 0.22, metalness: 0.18, transparent: true, opacity: 0.94 })
     );
     water.rotation.x = -Math.PI / 2;
-    water.position.set(8.16, -1.55, 5.1);
+    water.position.set(8.16, -1.85, 5.1);
     this.water = water;
     this.scene.add(water);
+
+    this.clouds = new THREE.Group();
+    const cloudMat = new THREE.MeshBasicMaterial({ color: "#fff7ec", transparent: true, opacity: 0.62, depthWrite: false });
+    for (let i = 0; i < 7; i++) {
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(1.5, 8, 6), cloudMat);
+      puff.scale.set(1.5 + (i % 3) * 0.25, 0.45, 0.9);
+      puff.position.set(-10 + i * 6.4, 14 + (i % 2), -16 + (i % 3) * 4);
+      this.clouds.add(puff);
+    }
+    this.scene.add(this.clouds);
 
     const names = [
       "tile.glb", "tile-straight.glb", "tile-corner-round.glb", "tile-end-round.glb", "tile-crossing.glb", "tile-split.glb",
@@ -190,8 +290,10 @@ export class Board {
     ];
     await Promise.all(names.map((n) => loadGLB(`/models/kenney/${n}`)));
     await Promise.all([
-      "tree_oak.glb", "tree_default.glb", "tree_pineDefaultA.glb", "tree_pineTallA.glb", "tree_palmTall.glb",
-      "cactus_tall.glb", "rock_largeA.glb", "cliff_block_rock.glb", "plant_bush.glb",
+      "tree_oak.glb", "tree_default.glb", "tree_fat.glb", "tree_detailed.glb", "tree_pineDefaultA.glb", "tree_pineTallA.glb", "tree_pineRoundA.glb", "tree_palmTall.glb",
+      "cactus_tall.glb", "rock_largeA.glb", "rock_largeB.glb", "rock_smallA.glb", "rock_smallB.glb",
+      "cliff_block_rock.glb", "cliff_large_rock.glb", "plant_bush.glb", "plant_bushDetailed.glb",
+      "flower_redA.glb", "flower_yellowA.glb", "flower_purpleA.glb", "flower_purpleB.glb",
     ].map((n) => loadGLB(`/models/nature/${n}`)));
     this.enemyGltf = await Promise.all(
       ["runner", "brute", "wisp", "splitter", "mender", "boss"].map((n) => loadGLB(`/models/enemies/${n}.glb`))
@@ -217,11 +319,15 @@ export class Board {
   setQuality(q) {
     this.quality = q;
     const phone = matchMedia("(max-width: 820px)").matches;
-    const dpr = q === "low" ? 1 : q === "medium" ? Math.min(devicePixelRatio, phone ? 1.25 : 1.4) : Math.min(devicePixelRatio, 1.6);
+    const dpr = q === "low" ? 1 : q === "medium" ? Math.min(devicePixelRatio, phone ? 1.15 : 1.35) : Math.min(devicePixelRatio, 1.5);
     this.renderer.setPixelRatio(dpr);
     this.renderer.shadowMap.enabled = q !== "low";
     if (this.bloom) this.bloom.enabled = q === "high";
-    if (this.sun) this.sun.castShadow = q !== "low";
+    if (this.sun) {
+      this.sun.castShadow = q !== "low";
+      const size = q === "high" ? 1024 : 512;
+      this.sun.shadow.mapSize.set(size, size);
+    }
     this.resize();
   }
 
@@ -233,7 +339,7 @@ export class Board {
     const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
     const distH = (spanW * 0.72) / Math.tan(hFov / 2);
     const distV = (spanD * 0.92) / Math.tan(vFov / 2);
-    const fit = Math.max(distH, distV) * (aspect < 0.75 ? 1.18 : aspect > 1.7 ? 0.78 : 1.0);
+    const fit = Math.max(distH, distV) * (aspect < 0.75 ? 0.78 : aspect > 1.7 ? 0.52 : 0.64);
     return Math.max(14, Math.min(40, fit));
   }
 
@@ -253,7 +359,9 @@ export class Board {
     const mesh = firstMesh(gltf);
     if (!mesh) return;
     const geo = mesh.geometry;
-    const mat = mesh.material;
+    const mat = mesh.material.clone();
+    if ("metalness" in mat) mat.metalness = 0.05;
+    if ("roughness" in mat) mat.roughness = 0.86;
     const inst = new THREE.InstancedMesh(geo, mat, cells.length);
     inst.castShadow = false;
     inst.receiveShadow = true;
@@ -269,87 +377,171 @@ export class Board {
     this.board.add(inst);
   }
 
+  heightAt(c, r, tiles) {
+    const t = tiles[r * COLS + c];
+    if (pathish(t)) return 0;
+    return 0.02 + ((c * 5 + r * 3) % 5) * 0.012;
+  }
+
   async buildMap(tiles, map) {
     disposeGroup(this.board);
     this.occluders = [];
     this.pathPoints = [];
-    const pre = map === 2 ? "snow-" : "";
-    const grassCells = [];
-    const pathBuckets = new Map();
+    this.tiles = tiles;
+    const flowers = [];
+    const rocks = [];
+    const bushes = [];
+    const pathMat = new THREE.MeshStandardMaterial({
+      color: map === 2 ? "#d9c7a4" : map === 1 ? "#c49658" : "#b8884c",
+      roughness: 1,
+    });
+    const linkGeo = new THREE.BoxGeometry(SPAN * 1.04, 0.05, 0.7);
+    const padGeo = new THREE.CircleGeometry(0.36, 16);
+    const pathGeos = [];
+    const stamp = (geo, x, y, z, rotY = 0) => {
+      const g = geo.clone();
+      const m = new THREE.Matrix4();
+      const q = new THREE.Quaternion().setFromEuler(geo === padGeo ? new THREE.Euler(-Math.PI / 2, 0, 0) : new THREE.Euler(0, rotY, 0));
+      m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(1, 1, 1));
+      g.applyMatrix4(m);
+      pathGeos.push(g);
+    };
+
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(COLS * SPAN, ROWS * SPAN, COLS * 2, ROWS * 2), grassMaterial(map));
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(COLS * SPAN * 0.5, 0, ROWS * SPAN * 0.5);
+    ground.receiveShadow = true;
+    const pos = ground.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i) + COLS * SPAN * 0.5;
+      const z = pos.getY(i) + ROWS * SPAN * 0.5;
+      const c = Math.max(0, Math.min(COLS - 1, Math.floor(x / SPAN)));
+      const r = Math.max(0, Math.min(ROWS - 1, Math.floor(z / SPAN)));
+      pos.setZ(i, this.heightAt(c, r, tiles));
+    }
+    ground.geometry.computeVertexNormals();
+    this.board.add(ground);
+
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
         const t = tiles[r * COLS + c];
         const x = (c + 0.5) * SPAN;
         const z = (r + 0.5) * SPAN;
+        const y = this.heightAt(c, r, tiles);
         if (pathish(t)) {
           this.pathPoints.push({ x, z });
-          const piece = pathPiece(pathMask(tiles, c, r));
-          const file = `/models/kenney/${pre}${piece.file}`;
-          if (!pathBuckets.has(file)) pathBuckets.set(file, []);
-          pathBuckets.get(file).push({ x, z, rot: piece.rot });
-        } else {
-          grassCells.push({ x, z });
+          stamp(padGeo, x, 0.22, z);
+          const mask = pathMask(tiles, c, r);
+          if (mask & 2) stamp(linkGeo, x + SPAN * 0.5, 0.21, z, 0);
+          if (mask & 4) stamp(linkGeo, x, 0.21, z + SPAN * 0.5, Math.PI / 2);
+        } else if (t === 0) {
+          const n = (c * 7 + r * 11) % 9;
+          if (n === 0) flowers.push({ x: x + 0.22, y: y, z: z - 0.18, scale: 0.55, file: ["flower_redA.glb", "flower_yellowA.glb", "flower_purpleA.glb", "flower_purpleB.glb"][(c + r) % 4] });
+          if (n === 3) rocks.push({ x: x - 0.24, y: y, z: z + 0.16, scale: 0.45, file: (c + r) % 2 ? "rock_smallA.glb" : "rock_smallB.glb" });
+          if (n === 5) bushes.push({ x: x + 0.18, y: y, z: z + 0.2, scale: 0.5, file: (c % 2) ? "plant_bush.glb" : "plant_bushDetailed.glb" });
         }
         if (t === 6 || t === 3) {
           const decor = await this.makeDecor(t, map, c, r);
-          decor.position.set(x, 0.02, z);
+          decor.position.set(x, y, z);
           this.board.add(decor);
           this.occluders.push(decor);
-        } else if (t === 0 && ((c * 3 + r * 5) % 7 === 0)) {
-          const bush = cloneScene(await loadGLB("/models/nature/plant_bush.glb"), false);
-          bush.position.set(x + 0.28, 0.02, z - 0.22);
-          bush.scale.setScalar(0.45);
-          this.board.add(bush);
         }
       }
     }
-    const grassFile = map === 2 ? "/models/kenney/snow-tile.glb" : "/models/kenney/tile.glb";
-    await this.addInstances(grassFile, grassCells);
-    if (map === 1) {
-      this.board.traverse((o) => {
-        if (o.isInstancedMesh && o.material && o.material.color) {
-          o.material = o.material.clone();
-          o.material.color.offsetHSL(0.07, 0.08, 0.05);
-        }
-      });
+
+    if (pathGeos.length) {
+      const merged = mergeGeometries(pathGeos, false);
+      const pathMesh = new THREE.Mesh(merged, pathMat);
+      pathMesh.receiveShadow = true;
+      this.board.add(pathMesh);
     }
-    for (const [file, cells] of pathBuckets) await this.addInstances(file, cells);
 
-    const dirt = new THREE.Mesh(
-      new THREE.BoxGeometry(COLS * SPAN + 0.4, 1.15, ROWS * SPAN + 0.4),
-      new THREE.MeshStandardMaterial({ color: map === 2 ? "#d9e4ee" : map === 1 ? "#c4a06a" : "#8a6238", roughness: 0.9 })
+    const flowerBuckets = new Map();
+    for (const f of flowers) {
+      if (!flowerBuckets.has(f.file)) flowerBuckets.set(f.file, []);
+      flowerBuckets.get(f.file).push(f);
+    }
+    for (const [file, cells] of flowerBuckets) await this.addInstances(`/models/nature/${file}`, cells);
+    const rockBuckets = new Map();
+    for (const f of rocks) {
+      if (!rockBuckets.has(f.file)) rockBuckets.set(f.file, []);
+      rockBuckets.get(f.file).push(f);
+    }
+    for (const [file, cells] of rockBuckets) await this.addInstances(`/models/nature/${file}`, cells);
+    const bushBuckets = new Map();
+    for (const f of bushes) {
+      if (!bushBuckets.has(f.file)) bushBuckets.set(f.file, []);
+      bushBuckets.get(f.file).push(f);
+    }
+    for (const [file, cells] of bushBuckets) await this.addInstances(`/models/nature/${file}`, cells);
+
+    const cliffColor = map === 2 ? "#c5d0da" : map === 1 ? "#b08968" : "#8d7a68";
+    const body = new THREE.Mesh(
+      new THREE.CylinderGeometry(1, 0.62, 2.8, 36),
+      new THREE.MeshStandardMaterial({ color: cliffColor, roughness: 0.96 })
     );
-    dirt.position.set(8.16, -0.72, 5.1);
-    dirt.receiveShadow = true;
-    this.board.add(dirt);
-
-    const cliff = await loadGLB("/models/nature/cliff_block_rock.glb");
+    body.scale.set(COLS * SPAN * 0.56, 1, ROWS * SPAN * 0.62);
+    body.position.set(COLS * SPAN * 0.5, -1.7, ROWS * SPAN * 0.5);
+    body.receiveShadow = true;
+    body.castShadow = true;
+    this.board.add(body);
     const rim = [];
-    for (let c = -1; c <= COLS; c++) {
-      rim.push({ x: (c + 0.5) * SPAN, y: -1.15, z: -0.35, scale: 0.85 });
-      rim.push({ x: (c + 0.5) * SPAN, y: -1.15, z: ROWS * SPAN + 0.35, scale: 0.85 });
+    for (let c = 0; c < COLS; c++) {
+      rim.push({ x: (c + 0.5) * SPAN, z: -0.42 });
+      rim.push({ x: (c + 0.5) * SPAN, z: ROWS * SPAN + 0.42 });
     }
     for (let r = 0; r < ROWS; r++) {
-      rim.push({ x: -0.35, y: -1.15, z: (r + 0.5) * SPAN, scale: 0.85 });
-      rim.push({ x: COLS * SPAN + 0.35, y: -1.15, z: (r + 0.5) * SPAN, scale: 0.85 });
+      rim.push({ x: -0.42, z: (r + 0.5) * SPAN });
+      rim.push({ x: COLS * SPAN + 0.42, z: (r + 0.5) * SPAN });
     }
-    const mesh = firstMesh(cliff);
-    if (mesh) {
-      const inst = new THREE.InstancedMesh(mesh.geometry, mesh.material, rim.length);
-      inst.castShadow = true;
-      inst.receiveShadow = true;
-      const dummy = new THREE.Object3D();
-      rim.forEach((cell, i) => {
-        dummy.position.set(cell.x, cell.y, cell.z);
-        dummy.scale.setScalar(cell.scale);
-        dummy.updateMatrix();
-        inst.setMatrixAt(i, dummy.matrix);
-      });
-      this.board.add(inst);
+    const rockMat = new THREE.MeshStandardMaterial({ color: cliffColor, roughness: 0.94, metalness: 0.02 });
+    const rockGeo = new THREE.BoxGeometry(1.08, 1, 0.72);
+    const rimRocks = new THREE.InstancedMesh(rockGeo, rockMat, rim.length);
+    rimRocks.castShadow = true;
+    rimRocks.receiveShadow = true;
+    const dummy = new THREE.Object3D();
+    rim.forEach((cell, i) => {
+      const h = 1.55 + ((Math.round(cell.x * 3) + Math.round(cell.z * 5)) % 5) * 0.22;
+      dummy.position.set(cell.x, -h * 0.5, cell.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, h, 1);
+      dummy.updateMatrix();
+      rimRocks.setMatrixAt(i, dummy.matrix);
+    });
+    rimRocks.instanceMatrix.needsUpdate = true;
+    this.board.add(rimRocks);
+
+    const fallModel = cloneScene(await loadGLB("/models/kenney/tile-river-waterfall.glb"));
+    fallModel.position.set(COLS * SPAN * 0.72, -1.7, ROWS * SPAN + 0.15);
+    fallModel.rotation.y = Math.PI;
+    fallModel.scale.setScalar(1.3);
+    this.board.add(fallModel);
+    const fall = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.4, 3.6),
+      new THREE.MeshBasicMaterial({ color: "#f7fdff", transparent: true, opacity: 0.92, side: THREE.DoubleSide })
+    );
+    fall.position.set(COLS * SPAN * 0.38, -1.55, ROWS * SPAN + 0.55);
+    fall.scale.set(1.35, 1.25, 1);
+    fall.rotation.y = 0;
+    this.waterfall = fall;
+    this.board.add(fall);
+    const fall2 = new THREE.Mesh(fall.geometry, fall.material.clone());
+    fall2.scale.set(0.55, 1.15, 1);
+    fall2.position.set(1.1, -1.7, ROWS * SPAN + 0.7);
+    this.board.add(fall2);
+    this.waterfall2 = fall2;
+    for (let i = 0; i < 4; i++) {
+      const streak = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.18, 3.1),
+        new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.7, side: THREE.DoubleSide })
+      );
+      streak.position.set(COLS * SPAN * 0.38 - 0.7 + i * 0.42, -1.45, ROWS * SPAN + 0.58);
+      this.board.add(streak);
     }
+
     this.userZoomed = false;
-    this.goal.tx = 8.16;
-    this.goal.tz = 5.1;
+    this.goal.tx = COLS * SPAN * 0.5;
+    this.goal.tz = ROWS * SPAN * 0.5;
     this.resize();
   }
 
@@ -357,12 +549,18 @@ export class Board {
     let file = "tree_oak.glb";
     if (tile === 3) file = "rock_largeA.glb";
     else if (map === 1) file = (c + r) % 2 ? "cactus_tall.glb" : "tree_palmTall.glb";
-    else if (map === 2) file = (c + r) % 2 ? "tree_pineTallA.glb" : "tree_pineDefaultA.glb";
-    else file = (c + r) % 2 ? "tree_oak.glb" : "tree_default.glb";
+    else if (map === 2) file = ["tree_pineTallA.glb", "tree_pineDefaultA.glb", "tree_pineRoundA.glb"][(c + r) % 3];
+    else file = ["tree_oak.glb", "tree_default.glb", "tree_fat.glb", "tree_detailed.glb"][(c * 3 + r) % 4];
+    if (tile === 3) file = (c + r) % 2 ? "rock_largeA.glb" : "rock_largeB.glb";
     const gltf = await loadGLB(`/models/nature/${file}`);
     const obj = cloneScene(gltf);
-    obj.traverse((o) => { if (o.isMesh && o.material) o.material.userData.owned = true; });
-    obj.scale.setScalar(tile === 3 ? 0.85 : 1.05);
+    obj.traverse((o) => {
+      if (o.isMesh && o.material) {
+        o.material.userData.owned = true;
+        ditherMaterial(o.material);
+      }
+    });
+    obj.scale.setScalar(tile === 3 ? 0.9 : 1.25);
     obj.userData.fade = 1;
     return obj;
   }
@@ -387,19 +585,28 @@ export class Board {
         const clipName = e.kind === 5 ? "Dragon_Flying" : e.kind === 2 ? "Bat_Flying" : "Walk";
         const clip = THREE.AnimationClip.findByName(gltf.animations, clipName) || gltf.animations[0];
         if (clip) mixer.clipAction(clip).play();
-        const scale = e.kind === 5 ? 0.62 : e.kind === 1 ? 0.5 : 0.42;
+        const scale = e.kind === 5 ? 1.15 : e.kind === 1 ? 0.95 : 0.85;
         root.scale.setScalar(scale);
-        const sil = cloneSkinned(root);
-        sil.traverse((o) => {
-          if (o.isMesh) {
-            o.material = new THREE.MeshBasicMaterial({
-              color: "#ffe7b0", transparent: true, opacity: 0, depthTest: false, depthWrite: false,
-            });
-            o.renderOrder = 3;
+        const tint = ["#3f8f3a", "#8a5a3a", "#6a4a78", "#7dcc62", "#d7e7f2", "#8d3d32"][e.kind] || "#ffffff";
+        root.traverse((o) => {
+          if (!o.isMesh || !o.material) return;
+          const src = Array.isArray(o.material) ? o.material[0] : o.material;
+          const mat = src.clone();
+          if (mat.map) {
+            mat.map = src.map;
+            mat.color.set("#ffffff");
+          } else if (mat.color) {
+            mat.color.lerp(new THREE.Color(tint), 0.35);
           }
+          if ("metalness" in mat) mat.metalness = 0.04;
+          if ("roughness" in mat) mat.roughness = 0.78;
+          o.material = mat;
+          o.frustumCulled = false;
         });
-        actor = { root, mixer, sil, kind: e.kind, flying };
-        this.scene.add(root, sil);
+        const bar = healthSprite();
+        this.scene.add(bar);
+        actor = { root, mixer, bar, kind: e.kind, flying };
+        this.scene.add(root);
         this.enemies[e.id] = actor;
       }
       const nx = e.x * SPAN;
@@ -410,10 +617,10 @@ export class Board {
         if (dx * dx + dz * dz > 0.00001) actor.root.rotation.y = Math.atan2(dx, dz);
       }
       actor.prev = { x: nx, z: nz };
-      const y = actor.flying ? 0.72 : 0.05;
+      const y = actor.flying ? 0.85 : 0.06;
       actor.root.position.set(nx, y, nz);
-      actor.sil.position.copy(actor.root.position);
-      actor.sil.rotation.y = actor.root.rotation.y;
+      actor.bar.position.set(nx, y + (e.kind === 5 ? 2.1 : 1.35), nz);
+      paintHealth(actor.bar, e.hp, e.max);
       actor.mixer.update(dt * (e.slow > 0 ? 0.55 : 1));
       const flash = e.flash > 0;
       actor.root.traverse((o) => {
@@ -422,7 +629,7 @@ export class Board {
     }
     this.enemies.forEach((actor, id) => {
       if (!actor || seenE.has(id)) return;
-      this.scene.remove(actor.root, actor.sil);
+      this.scene.remove(actor.root, actor.bar);
       this.enemies[id] = null;
     });
 
@@ -433,9 +640,14 @@ export class Board {
       if (!actor || actor.tier !== t.tier || actor.kind !== t.kind) {
         if (actor) this.scene.remove(actor.root);
         actor = await this.makeTower(t);
+        actor.born = performance.now();
         this.towers.set(t.id, actor);
         this.scene.add(actor.root);
+        this.spawnDust(t.x * SPAN, t.y * SPAN);
       }
+      const age = (performance.now() - (actor.born || 0)) / 1000;
+      const pop = age < 0.35 ? 0.35 + 0.65 * Math.min(1, age / 0.35) : 1;
+      actor.root.scale.setScalar(0.95 * pop);
       actor.root.position.set(t.x * SPAN, 0.02, t.y * SPAN);
       if (actor.turret) actor.turret.rotation.y = -t.angle;
     }
@@ -457,8 +669,43 @@ export class Board {
       mesh.visible = !!s;
       if (!s) return;
       mesh.material = this.shotMats[s.kind] || this.shotMats[0];
-      mesh.position.set(s.x * SPAN, 0.85, s.y * SPAN);
+      const x = s.x * SPAN;
+      const z = s.y * SPAN;
+      mesh.position.set(x, 0.85, z);
+      if (!this.trails[i]) {
+        const trail = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.03, 0.03, 1, 5),
+          new THREE.MeshBasicMaterial({ color: "#ffe7a8", transparent: true, opacity: 0.7 })
+        );
+        this.scene.add(trail);
+        this.trails[i] = trail;
+      }
+      const trail = this.trails[i];
+      trail.visible = true;
+      const tx = s.tx * SPAN;
+      const tz = s.ty * SPAN;
+      const dx = tx - x;
+      const dz = tz - z;
+      const len = Math.max(0.2, Math.hypot(dx, dz) * 0.35);
+      trail.scale.set(1, len, 1);
+      trail.position.set(x - dx * 0.08, 0.85, z - dz * 0.08);
+      trail.lookAt(tx, 0.85, tz);
+      trail.rotateX(Math.PI / 2);
     });
+    for (let i = shots.length; i < this.trails.length; i++) if (this.trails[i]) this.trails[i].visible = false;
+  }
+
+  spawnDust(x, z) {
+    for (let i = 0; i < 8; i++) {
+      const puff = new THREE.Mesh(
+        new THREE.SphereGeometry(0.12, 6, 6),
+        new THREE.MeshBasicMaterial({ color: "#d8c3a0", transparent: true, opacity: 0.7 })
+      );
+      puff.position.set(x + (Math.random() - 0.5) * 0.6, 0.15, z + (Math.random() - 0.5) * 0.6);
+      puff.userData.life = 0.45;
+      this.scene.add(puff);
+      this.dust.push(puff);
+    }
   }
 
   async makeTower(t) {
@@ -480,7 +727,7 @@ export class Board {
     const turret = cloneScene(await loadGLB(`/models/kenney/${weaponName}`));
     turret.position.y = 1.15 + t.tier * 0.72;
     root.add(turret);
-    root.scale.setScalar(0.48);
+    root.scale.setScalar(0.95);
     return { root, turret, kind: t.kind, tier: t.tier };
   }
 
@@ -568,7 +815,7 @@ export class Board {
     if (u < 0.08 || u > 0.96) return false;
     const px = cam.x + vx * u;
     const pz = cam.z + vz * u;
-    return (px - ox) ** 2 + (pz - oz) ** 2 < 0.62;
+    return (px - ox) ** 2 + (pz - oz) ** 2 < 0.85;
   }
 
   fadeOccluders(world) {
@@ -589,23 +836,11 @@ export class Board {
       obj.userData.fade += (want - obj.userData.fade) * 0.22;
       obj.traverse((o) => {
         if (o.isMesh && o.material) {
-          o.material.transparent = obj.userData.fade < 0.98;
           o.material.opacity = obj.userData.fade;
-          o.material.depthWrite = obj.userData.fade > 0.85;
+          o.material.depthWrite = obj.userData.fade > 0.55;
         }
       });
     }
-    world.enemies.forEach((e) => {
-      const actor = this.enemies[e.id];
-      if (!actor) return;
-      let covered = false;
-      for (const obj of this.occluders) {
-        if (this.blocks(cam, e.x * SPAN, e.y * SPAN, obj.position.x, obj.position.z)) covered = true;
-      }
-      actor.sil.traverse((o) => {
-        if (o.isMesh) o.material.opacity = covered ? 0.55 : 0;
-      });
-    });
     return hidden;
   }
 
@@ -626,7 +861,25 @@ export class Board {
   render(dt, world) {
     this.updateCamera(dt);
     if (world) this.fadeOccluders(world);
-    if (this.water) this.water.position.y = -1.55 + Math.sin(performance.now() / 900) * 0.03;
+    for (let i = this.dust.length - 1; i >= 0; i--) {
+      const puff = this.dust[i];
+      puff.userData.life -= dt;
+      puff.position.y += dt * 0.6;
+      puff.material.opacity = Math.max(0, puff.userData.life * 1.4);
+      puff.scale.addScalar(dt * 1.4);
+      if (puff.userData.life <= 0) {
+        this.scene.remove(puff);
+        this.dust.splice(i, 1);
+      }
+    }
+    if (this.water) this.water.position.y = -1.85 + Math.sin(performance.now() / 900) * 0.04;
+    if (this.sky) this.sky.position.copy(this.camera.position);
+    if (this.waterfall) this.waterfall.material.opacity = 0.62 + Math.sin(performance.now() / 180) * 0.1;
+    if (this.waterfall2) this.waterfall2.material.opacity = 0.5 + Math.sin(performance.now() / 160 + 1) * 0.12;
+    if (this.clouds) this.clouds.position.x = Math.sin(performance.now() / 8000) * 1.4;
+    const sway = performance.now() / 1000;
+    for (const obj of this.occluders) obj.rotation.z = Math.sin(sway * 1.15 + obj.position.x) * 0.025;
+    window.__draws = this.renderer.info.render.calls;
     if (this.quality === "high" && this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
     this.frames++;
@@ -725,6 +978,50 @@ export class Board {
     this.ghost = root;
     this.scene.add(root);
   }
+}
+
+export async function startDiorama(canvas) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 40);
+  camera.position.set(6, 4.2, 7);
+  camera.lookAt(0, 0.4, 0);
+  scene.add(new THREE.HemisphereLight("#ffe6c2", "#4d6a45", 1.1));
+  const sun = new THREE.DirectionalLight("#ffd2a0", 1.5);
+  sun.position.set(-4, 8, 3);
+  scene.add(sun);
+  const ground = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.8, 0.8, 18), new THREE.MeshStandardMaterial({ color: "#6aa344", roughness: 0.9 }));
+  ground.position.y = -0.4;
+  scene.add(ground);
+  const tower = cloneScene(await loadGLB("/models/kenney/tower-round-bottom-a.glb"));
+  tower.scale.setScalar(0.55);
+  tower.position.set(-0.6, 0, 0.2);
+  scene.add(tower);
+  const tree = cloneScene(await loadGLB("/models/nature/tree_oak.glb"));
+  tree.position.set(1.3, 0, -0.4);
+  scene.add(tree);
+  const resize = () => {
+    const w = canvas.clientWidth || window.innerWidth;
+    const h = canvas.clientHeight || window.innerHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / Math.max(1, h);
+    camera.updateProjectionMatrix();
+  };
+  resize();
+  window.addEventListener("resize", resize);
+  const clock = new THREE.Clock();
+  const tick = () => {
+    if (canvas.dataset.stop) return;
+    const t = clock.getElapsedTime();
+    camera.position.x = Math.sin(t * 0.15) * 7;
+    camera.position.z = Math.cos(t * 0.15) * 7;
+    camera.lookAt(0, 0.3, 0);
+    renderer.render(scene, camera);
+    requestAnimationFrame(tick);
+  };
+  tick();
 }
 
 export async function portrait(canvas, kind, isEnemy) {

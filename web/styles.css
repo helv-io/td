@@ -28,7 +28,7 @@ h1, h2, .play, .logo, .tagline, .map-card strong, .entry strong, #inspect-title,
   padding: 8px 12px; color: var(--ink);
 }
 .chip img, .iconbtn img { width: 26px; height: 26px; object-fit: contain; }
-.tower-card img { width: 42px; height: 42px; object-fit: contain; }
+.tower-card img, #btn-upgrade img, #btn-sell img { width: 42px; height: 42px; object-fit: contain; }
 .iconbtn, .tower-card, .play, .build-toggle {
   display: grid; justify-items: center; align-content: center; gap: 1px;
   background: url("/ui/btn-wood.png") center/contain no-repeat;

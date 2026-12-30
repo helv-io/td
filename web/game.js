@@ -1,5 +1,6 @@
 import { Board, portrait, towerIcon } from "./render3d.js";
 import { MapPreview } from "./preview.js";
+import { unlockAudioBus, playSfxBus, playMusicTrack, playStinger, setSfxGain, setMusicGain } from "./audio.js";
 
 const TOWERS = [
   { name: "Bolt", stats: "11 dmg · 118 rng", range: 118 },
@@ -36,30 +37,29 @@ function loadJSON(key, fallback) {
 }
 function saveJSON(key, value) { localStorage.setItem(key, JSON.stringify(value)); }
 
+let musicMode = "";
+let stingerPlayed = false;
 function unlockAudio() {
   if (audioUnlocked) return;
   audioUnlocked = true;
-  playMusic("menu");
+  unlockAudioBus().then(() => playMusic("menu")).catch(() => {});
 }
 function playMusic(which) {
-  if (!menuMusic) return;
-  const next = which === "battle" ? battleMusic : menuMusic;
-  const other = which === "battle" ? menuMusic : battleMusic;
-  other.pause();
-  next.volume = muted ? 0 : musicVol;
-  if (audioUnlocked) next.play().catch(() => {});
+  if (!audioUnlocked || musicMode === which) return;
+  musicMode = which;
+  playMusicTrack(which).catch(() => {});
 }
 function playSfx(name, x, z) {
   if (muted || !audioUnlocked) return;
-  const a = new Audio(`/assets/audio/${name}.ogg`);
   let vol = sfxVol;
+  let pan = 0;
   if (x != null && board.camera) {
-    const dist = Math.hypot(x * 1.02 - board.camera.position.x, z * 1.02 - board.camera.position.z);
-    vol *= Math.max(0.18, 1 - dist / 42);
+    const dx = x * 1.02 - board.camera.position.x;
+    const dz = z * 1.02 - board.camera.position.z;
+    vol *= Math.max(0.18, 1 - Math.hypot(dx, dz) / 42);
+    pan = Math.max(-0.85, Math.min(0.85, dx / 18));
   }
-  a.playbackRate = 0.94 + Math.random() * 0.12;
-  a.volume = vol;
-  a.play().catch(() => {});
+  playSfxBus(name, { volume: vol, pan }).catch(() => {});
 }
 
 async function loadWasm() {
@@ -140,7 +140,11 @@ function refreshHud() {
   document.getElementById("gold").textContent = hud.gold;
   document.getElementById("lives").textContent = hud.lives;
   document.getElementById("wave").textContent = `${hud.wave}/${hud.maxWave}`;
-  document.getElementById("fps").textContent = `${board.fps.toFixed(0)} fps`;
+  const fps = document.getElementById("fps");
+  if (new URLSearchParams(location.search).has("debug")) {
+    fps.hidden = false;
+    fps.textContent = `${board.fps.toFixed(0)} fps · ${window.__draws || 0} draws`;
+  }
   document.getElementById("preview").textContent = hud.waveActive ? "Wave underway" : `Next ${hud.preview.filter((n) => n).join(" · ") || "—"}`;
   document.getElementById("fps").hidden = !new URLSearchParams(location.search).has("debug");
   document.querySelectorAll(".tower-card").forEach((btn, i) => {
@@ -159,6 +163,11 @@ function refreshHud() {
     document.getElementById("inspect-stats").textContent = `Damage ${hud.sel.damage.toFixed(0)} · Range ${hud.sel.range.toFixed(0)}`;
     if (armed !== "upgrade") document.getElementById("btn-upgrade").querySelector("span").textContent = hud.sel.upgrade ? `${hud.sel.upgrade}` : "Max";
     if (armed !== "sell") document.getElementById("btn-sell").querySelector("span").textContent = `${hud.sel.sell}`;
+    const icon = document.querySelector(`.tower-card[data-kind="${hud.sel.kind}"] img`);
+    if (icon) {
+      document.getElementById("btn-upgrade").querySelector("img").src = icon.src;
+      document.getElementById("btn-sell").querySelector("img").src = icon.src;
+    }
   } else {
     sheet.hidden = true;
     armed = null;
@@ -168,8 +177,16 @@ function refreshHud() {
   if (hud.phase === 1 || hud.phase === 2) {
     banner.hidden = false;
     document.getElementById("banner-title").textContent = hud.phase === 1 ? "The island holds." : "The gate fell.";
+    if (!stingerPlayed) {
+      stingerPlayed = true;
+      playStinger(hud.phase === 1 ? "victory" : "defeat").catch(() => {});
+    }
     running = false;
   } else banner.hidden = true;
+  if (running && world) {
+    const boss = hud.waveActive && hud.wave > 0 && hud.wave % 5 === 0;
+    playMusic(boss ? "boss" : ["meadow", "desert", "snow"][world.map] || "meadow");
+  }
   return hud;
 }
 
@@ -203,7 +220,8 @@ async function frame(ts) {
 
 async function startGame(map, diff) {
   unlockAudio();
-  playMusic("battle");
+  stingerPlayed = false;
+  playMusic(["meadow", "desert", "snow"][map] || "meadow");
   if (handle) wasm.td_destroy(handle);
   handle = wasm.td_create(map, diff, (Date.now() & 0xffffffff) >>> 0);
   window.__tdBoard = board;
@@ -543,9 +561,6 @@ function bindPreviewCanvas(canvas, mapOf) {
 }
 
 function bindUi() {
-  menuMusic = new Audio("/assets/audio/menu.ogg");
-  battleMusic = new Audio("/assets/audio/battle.ogg");
-  menuMusic.loop = battleMusic.loop = true;
   document.getElementById("btn-play").onclick = () => {
     unlockAudio();
     document.getElementById("title").hidden = true;
@@ -628,8 +643,8 @@ function bindUi() {
   };
   document.getElementById("btn-mute").onclick = () => {
     muted = !muted;
-    if (menuMusic) menuMusic.volume = muted ? 0 : musicVol;
-    if (battleMusic) battleMusic.volume = muted ? 0 : musicVol;
+    setSfxGain(muted ? 0 : 1);
+    setMusicGain(muted ? 0 : musicVol);
   };
   document.getElementById("btn-quality").onclick = () => {
     const order = ["high", "medium", "low"];
@@ -672,6 +687,16 @@ async function boot() {
   document.querySelectorAll(".tower-card").forEach((btn, i) => {
     btn.querySelector("img").src = icons[i];
   });
+  const upgrade = document.getElementById("btn-upgrade").querySelector("img");
+  const sell = document.getElementById("btn-sell").querySelector("img");
+  if (upgrade) upgrade.dataset.fallback = upgrade.src;
+  if (sell) sell.dataset.fallback = sell.src;
+  if (new URLSearchParams(location.search).has("carve")) {
+    board.goal.pitch = 0.52;
+    board.pitch = 0.52;
+    board.userZoomed = true;
+    board.goal.dist = 14;
+  }
   await loadWasm();
   registerSW();
   requestAnimationFrame(frame);

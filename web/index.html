@@ -18,6 +18,7 @@
 </head>
 <body>
   <canvas id="view"></canvas>
+  <canvas id="diorama"></canvas>
 
   <div id="hud" hidden>
     <div class="topbar">
@@ -31,16 +32,18 @@
       <button class="iconbtn" id="btn-book" type="button" aria-label="Compendium"><img src="/ui/icon-book.png" alt=""><span>Book</span></button>
     </div>
     <div id="preview" class="preview">Next wave</div>
-    <button class="iconbtn build-toggle" id="btn-build" type="button"><img src="/ui/btn-wood.png" alt=""><span>Build</span></button>
+    <button class="iconbtn build-toggle" id="btn-build" type="button"><img src="/ui/icon-upgrade.png" alt=""><span>Build</span></button>
     <div class="dock open" id="dock">
       <button class="tower-card" data-kind="0" type="button"><img src="/ui/btn-wood.png" alt=""><b>Bolt</b><small>70</small></button>
       <button class="tower-card" data-kind="1" type="button"><img src="/ui/btn-wood.png" alt=""><b>Mortar</b><small>120</small></button>
       <button class="tower-card" data-kind="2" type="button"><img src="/ui/btn-wood-b.png" alt=""><b>Frost</b><small>95</small></button>
       <button class="tower-card" data-kind="3" type="button"><img src="/ui/btn-stone.png" alt=""><b>Lance</b><small>150</small></button>
       <button class="tower-card" data-kind="4" type="button"><img src="/ui/btn-wood.png" alt=""><b>Banner</b><small>130</small></button>
+    </div>
+    <div class="actions" id="actions">
       <button class="iconbtn" id="btn-wave" type="button"><img src="/ui/icon-wave.png" alt=""><span>Wave</span></button>
       <button class="iconbtn" id="btn-menu" type="button"><img src="/ui/btn-stone.png" alt=""><span>Maps</span></button>
-      <button class="iconbtn" id="btn-quality" type="button"><img src="/ui/btn-wood-b.png" alt=""><span>high</span></button>
+      <button class="iconbtn" id="btn-quality" type="button"><img src="/ui/icon-fast.png" alt=""><span>high</span></button>
     </div>
     <div id="inspect" class="sheet" hidden>
       <div>
@@ -63,7 +66,8 @@
   </div>
 
   <div id="title" class="overlay">
-    <img class="keyart" src="/assets/keyart.jpg" alt="">
+    <img class="keyart landscape-art" src="/assets/keyart.jpg" alt="">
+    <img class="keyart portrait-art" src="/assets/menu-sky-portrait.jpg" alt="">
     <div class="title-stack">
       <img class="logo" src="/ui/logo.png" alt="TD">
       <div class="glass title-card rise">
