@@ -13,11 +13,7 @@
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/styles.css">
   <script type="importmap">
-  {
-    "imports": {
-      "three": "/vendor/three.module.js"
-    }
-  }
+  { "imports": { "three": "/vendor/three.module.js" } }
   </script>
 </head>
 <body>
@@ -29,12 +25,14 @@
       <div class="chip"><img src="/ui/icon-heart.png" alt=""><strong id="lives">0</strong></div>
       <div class="chip"><img src="/ui/icon-wave.png" alt=""><strong id="wave">0/20</strong></div>
       <div class="chip fps" id="fps">60 fps</div>
-      <button class="iconbtn" id="btn-pause" type="button"><img src="/ui/icon-pause.png" alt=""><span>Pause</span></button>
-      <button class="iconbtn" id="btn-speed" type="button"><img src="/ui/icon-fast.png" alt=""><span>1x</span></button>
-      <button class="iconbtn" id="btn-mute" type="button"><img src="/ui/icon-speaker.png" alt=""><span>Sound</span></button>
-      <button class="iconbtn" id="btn-book" type="button"><img src="/ui/icon-book.png" alt=""><span>Book</span></button>
+      <button class="iconbtn" id="btn-pause" type="button" aria-label="Pause"><img src="/ui/icon-pause.png" alt=""><span>Pause</span></button>
+      <button class="iconbtn" id="btn-speed" type="button" aria-label="Speed"><img src="/ui/icon-fast.png" alt=""><span>1x</span></button>
+      <button class="iconbtn" id="btn-mute" type="button" aria-label="Sound"><img src="/ui/icon-speaker.png" alt=""><span>Sound</span></button>
+      <button class="iconbtn" id="btn-book" type="button" aria-label="Compendium"><img src="/ui/icon-book.png" alt=""><span>Book</span></button>
     </div>
-    <div class="dock">
+    <div id="preview" class="preview">Next wave</div>
+    <button class="iconbtn build-toggle" id="btn-build" type="button"><img src="/ui/btn-wood.png" alt=""><span>Build</span></button>
+    <div class="dock open" id="dock">
       <button class="tower-card" data-kind="0" type="button"><img src="/ui/btn-wood.png" alt=""><b>Bolt</b><small>70</small></button>
       <button class="tower-card" data-kind="1" type="button"><img src="/ui/btn-wood.png" alt=""><b>Mortar</b><small>120</small></button>
       <button class="tower-card" data-kind="2" type="button"><img src="/ui/btn-wood-b.png" alt=""><b>Frost</b><small>95</small></button>
@@ -45,21 +43,23 @@
       <button class="iconbtn" id="btn-quality" type="button"><img src="/ui/btn-wood-b.png" alt=""><span>high</span></button>
     </div>
     <div id="inspect" class="sheet" hidden>
-      <div id="inspect-title">Tower</div>
-      <div id="inspect-stats"></div>
+      <div>
+        <div id="inspect-title">Tower</div>
+        <div id="inspect-stats"></div>
+      </div>
       <button class="iconbtn" id="btn-upgrade" type="button"><img src="/ui/icon-upgrade.png" alt=""><span>Upgrade</span></button>
       <button class="iconbtn" id="btn-sell" type="button"><img src="/ui/icon-sell.png" alt=""><span>Sell</span></button>
     </div>
   </div>
 
   <div id="banner" hidden></div>
-  <div id="info" class="sheet" hidden>Drag to pan, pinch to zoom, twist to rotate. Long-press for this note.</div>
+  <div id="info" class="sheet" hidden></div>
 
   <div id="title" class="overlay">
     <img class="keyart" src="/assets/keyart.jpg" alt="">
     <div class="title-stack">
       <img class="logo" src="/ui/logo.png" alt="TD">
-      <label>Difficulty
+      <label class="diff">Difficulty
         <select id="diff">
           <option value="0">Easy</option>
           <option value="1" selected>Normal</option>
@@ -73,15 +73,16 @@
   <div id="maps" class="overlay" hidden>
     <div class="panel">
       <h2>Choose a road</h2>
-      <button class="map-card" data-map="0" type="button"><img src="/assets/map-0.png" alt=""><strong>Greenvale</strong><span>Meadow</span></button>
-      <button class="map-card" data-map="1" type="button"><img src="/assets/map-1.png" alt=""><strong>Ironridge</strong><span>Desert</span></button>
-      <button class="map-card" data-map="2" type="button"><img src="/assets/map-2.png" alt=""><strong>Frostmere</strong><span>Snow</span></button>
+      <button class="map-card" data-map="0" type="button"><img src="/assets/map-0.png" alt=""><div><strong>Greenvale</strong><span>Meadow island</span></div></button>
+      <button class="map-card" data-map="1" type="button"><img src="/assets/map-1.png" alt=""><div><strong>Ironridge</strong><span>Desert switchbacks</span></div></button>
+      <button class="map-card" data-map="2" type="button"><img src="/assets/map-2.png" alt=""><div><strong>Frostmere</strong><span>Snow switchbacks</span></div></button>
     </div>
   </div>
 
   <div id="compendium" class="overlay" hidden>
     <div class="panel wide">
       <button class="iconbtn" id="btn-close-book" type="button"><img src="/ui/icon-book.png" alt=""><span>Close</span></button>
+      <canvas id="portrait" width="280" height="280"></canvas>
       <div id="compendium-body"></div>
     </div>
   </div>

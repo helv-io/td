@@ -21,12 +21,20 @@ function loadGLB(url) {
   return cache.get(url);
 }
 
-function cloneScene(gltf, scale = 1) {
+function firstMesh(gltf) {
+  let found = null;
+  gltf.scene.updateMatrixWorld(true);
+  gltf.scene.traverse((o) => {
+    if (!found && o.isMesh) found = o;
+  });
+  return found;
+}
+
+function cloneScene(gltf, shadows = true) {
   const root = gltf.scene.clone(true);
-  root.scale.multiplyScalar(scale);
   root.traverse((o) => {
     if (o.isMesh) {
-      o.castShadow = true;
+      o.castShadow = shadows;
       o.receiveShadow = true;
       if (o.material) o.material = o.material.clone();
     }
@@ -59,41 +67,50 @@ function pathPiece(mask) {
   }
   if (mask === 5) return { file: "tile-straight.glb", rot: 0 };
   if (mask === 10) return { file: "tile-straight.glb", rot: Math.PI / 2 };
-  if (mask === 3) return { file: "tile-corner-square.glb", rot: 0 };
-  if (mask === 6) return { file: "tile-corner-square.glb", rot: Math.PI / 2 };
-  if (mask === 12) return { file: "tile-corner-square.glb", rot: Math.PI };
-  if (mask === 9) return { file: "tile-corner-square.glb", rot: -Math.PI / 2 };
-  if (mask === 1 || mask === 4) return { file: "tile-end.glb", rot: mask === 1 ? 0 : Math.PI };
-  if (mask === 2 || mask === 8) return { file: "tile-end.glb", rot: mask === 2 ? Math.PI / 2 : -Math.PI / 2 };
+  // Kenney corners open toward +X/+Z at rotation 0. Ends connect toward -Z at rotation 0.
+  if (mask === 6) return { file: "tile-corner-round.glb", rot: 0 };
+  if (mask === 12) return { file: "tile-corner-round.glb", rot: Math.PI / 2 };
+  if (mask === 9) return { file: "tile-corner-round.glb", rot: Math.PI };
+  if (mask === 3) return { file: "tile-corner-round.glb", rot: -Math.PI / 2 };
+  if (mask === 1) return { file: "tile-end-round.glb", rot: 0 };
+  if (mask === 8) return { file: "tile-end-round.glb", rot: Math.PI / 2 };
+  if (mask === 4) return { file: "tile-end-round.glb", rot: Math.PI };
+  if (mask === 2) return { file: "tile-end-round.glb", rot: -Math.PI / 2 };
   return { file: "tile-straight.glb", rot: 0 };
+}
+
+function disposeGroup(group) {
+  group.traverse((o) => {
+    if (o.isMesh && o.material && o.material.userData && o.material.userData.owned) o.material.dispose();
+  });
+  group.clear();
 }
 
 export class Board {
   constructor(canvas) {
     this.canvas = canvas;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: "high-performance" });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color("#f0b15a");
-    this.scene.fog = new THREE.Fog("#f0b15a", 28, 62);
-    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 120);
-    this.target = new THREE.Vector3(8.2, 0, 5.1);
-    this.yaw = 0.7;
-    this.pitch = 0.92;
-    this.dist = 24;
-    this.goal = { yaw: 0.55, pitch: 0.95, dist: 24, tx: 8.2, tz: 5.1 };
-    this.quality = "high";
+    this.scene.background = new THREE.Color("#e7a45a");
+    this.scene.fog = new THREE.Fog("#e7a45a", 26, 58);
+    this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 140);
+    this.target = new THREE.Vector3(8.16, 0.2, 5.1);
+    this.yaw = 0.62;
+    this.pitch = 0.98;
+    this.dist = 22;
+    this.goal = { yaw: 0.62, pitch: 0.98, dist: 22, tx: 8.16, tz: 5.1 };
+    this.vel = { tx: 0, tz: 0 };
+    this.userZoomed = false;
+    this.quality = matchMedia("(max-width: 820px)").matches ? "medium" : "high";
     this.board = new THREE.Group();
-    this.actors = new THREE.Group();
-    this.scene.add(this.board, this.actors);
+    this.scene.add(this.board);
     this.occluders = [];
+    this.pathPoints = [];
     this.enemies = [];
     this.towers = new Map();
-    this.mixers = [];
-    this.clock = new THREE.Clock();
+    this.shots = [];
     this.fps = 60;
     this.frames = 0;
     this.fpsTime = 0;
@@ -101,59 +118,85 @@ export class Board {
   }
 
   async boot() {
-    const hemi = new THREE.HemisphereLight("#ffe2b0", "#3d5a40", 0.85);
-    const sun = new THREE.DirectionalLight("#ffd19a", 1.55);
-    sun.position.set(-10, 16, 8);
+    const hemi = new THREE.HemisphereLight("#ffe6c2", "#4d6a45", 0.95);
+    const sun = new THREE.DirectionalLight("#ffd2a0", 1.7);
+    sun.position.set(-12, 18, 7);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.left = -16;
-    sun.shadow.camera.right = 16;
-    sun.shadow.camera.top = 16;
-    sun.shadow.camera.bottom = -16;
+    sun.shadow.camera.near = 2;
+    sun.shadow.camera.far = 48;
+    sun.shadow.camera.left = -14;
+    sun.shadow.camera.right = 14;
+    sun.shadow.camera.top = 12;
+    sun.shadow.camera.bottom = -12;
+    sun.shadow.bias = -0.0008;
     this.scene.add(hemi, sun);
     this.sun = sun;
 
     const water = new THREE.Mesh(
-      new THREE.CircleGeometry(28, 48),
-      new THREE.MeshStandardMaterial({ color: "#2f7eae", roughness: 0.25, metalness: 0.15, transparent: true, opacity: 0.92 })
+      new THREE.CircleGeometry(34, 40),
+      new THREE.MeshStandardMaterial({ color: "#2c7eae", roughness: 0.22, metalness: 0.18, transparent: true, opacity: 0.94 })
     );
     water.rotation.x = -Math.PI / 2;
-    water.position.set(8.2, -1.3, 5.1);
+    water.position.set(8.16, -1.55, 5.1);
     this.water = water;
     this.scene.add(water);
 
     const names = [
-      "tile.glb", "tile-straight.glb", "tile-corner-square.glb", "tile-end.glb", "tile-crossing.glb", "tile-split.glb",
-      "tile-spawn.glb", "snow-tile.glb", "snow-tile-straight.glb", "snow-tile-corner-square.glb", "snow-tile-end.glb",
-      "snow-tile-crossing.glb", "snow-tile-split.glb", "snow-tile-spawn.glb",
+      "tile.glb", "tile-straight.glb", "tile-corner-round.glb", "tile-end-round.glb", "tile-crossing.glb", "tile-split.glb",
+      "snow-tile.glb", "snow-tile-straight.glb", "snow-tile-corner-round.glb", "snow-tile-end-round.glb",
+      "snow-tile-crossing.glb", "snow-tile-split.glb",
       "tower-round-bottom-a.glb", "tower-round-middle-a.glb", "tower-round-roof-a.glb", "tower-square-bottom-a.glb",
       "tower-square-middle-b.glb", "tower-round-crystals.glb", "weapon-turret.glb", "weapon-cannon.glb",
-      "weapon-ballista.glb", "weapon-catapult.glb", "wood-structure-high.glb", "detail-crystal.glb",
+      "weapon-ballista.glb", "wood-structure-high.glb", "detail-crystal.glb",
     ];
     await Promise.all(names.map((n) => loadGLB(`/models/kenney/${n}`)));
     await Promise.all([
       "tree_oak.glb", "tree_default.glb", "tree_pineDefaultA.glb", "tree_pineTallA.glb", "tree_palmTall.glb",
-      "cactus_tall.glb", "rock_largeA.glb", "cliff_block_rock.glb", "cliff_large_rock.glb", "plant_bush.glb",
+      "cactus_tall.glb", "rock_largeA.glb", "cliff_block_rock.glb", "plant_bush.glb",
     ].map((n) => loadGLB(`/models/nature/${n}`)));
     this.enemyGltf = await Promise.all(
       ["runner", "brute", "wisp", "splitter", "mender", "boss"].map((n) => loadGLB(`/models/enemies/${n}.glb`))
     );
 
+    this.shotGeo = new THREE.SphereGeometry(0.08, 8, 8);
+    this.shotMats = [
+      new THREE.MeshStandardMaterial({ color: "#f2e2b0", emissive: "#c9a24a", emissiveIntensity: 0.4 }),
+      new THREE.MeshStandardMaterial({ color: "#3a3a3a" }),
+      new THREE.MeshStandardMaterial({ color: "#9fe7ff", emissive: "#4aa0c8", emissiveIntensity: 0.5 }),
+      new THREE.MeshStandardMaterial({ color: "#f0d48a" }),
+      new THREE.MeshStandardMaterial({ color: "#d7b56a" }),
+    ];
+
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.22, 0.6, 0.85);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.16, 0.55, 0.88);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
-    this.resize();
+    this.setQuality(this.quality);
   }
 
   setQuality(q) {
     this.quality = q;
-    const dpr = q === "low" ? 1 : q === "medium" ? 1.25 : Math.min(devicePixelRatio, 1.75);
+    const phone = matchMedia("(max-width: 820px)").matches;
+    const dpr = q === "low" ? 1 : q === "medium" ? Math.min(devicePixelRatio, phone ? 1.25 : 1.4) : Math.min(devicePixelRatio, 1.6);
     this.renderer.setPixelRatio(dpr);
     this.renderer.shadowMap.enabled = q !== "low";
-    this.bloom.enabled = q === "high";
+    if (this.bloom) this.bloom.enabled = q === "high";
+    if (this.sun) this.sun.castShadow = q !== "low";
     this.resize();
+  }
+
+  fitDistance() {
+    const aspect = this.camera.aspect || 1;
+    const spanW = COLS * SPAN;
+    const spanD = ROWS * SPAN;
+    const vFov = THREE.MathUtils.degToRad(this.camera.fov);
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+    const distH = (spanW * 0.72) / Math.tan(hFov / 2);
+    const distV = (spanD * 0.92) / Math.tan(vFov / 2);
+    const fit = Math.max(distH, distV) * (aspect < 0.75 ? 1.18 : aspect > 1.7 ? 0.78 : 1.0);
+    return Math.max(14, Math.min(40, fit));
   }
 
   resize() {
@@ -161,63 +204,115 @@ export class Board {
     const h = this.canvas.clientHeight || window.innerHeight;
     this.renderer.setSize(w, h, false);
     if (this.composer) this.composer.setSize(w, h);
-    if (this.camera.aspect < 0.8) this.goal.dist = Math.max(this.goal.dist, 26);
-    else this.goal.dist = Math.max(this.goal.dist, 20);
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
+    if (!this.userZoomed) this.goal.dist = this.fitDistance();
   }
 
-  prefix(map) {
-    return map === 2 ? "snow-" : "";
+  async addInstances(file, cells) {
+    if (!cells.length) return;
+    const gltf = await loadGLB(file);
+    const mesh = firstMesh(gltf);
+    if (!mesh) return;
+    const geo = mesh.geometry;
+    const mat = mesh.material;
+    const inst = new THREE.InstancedMesh(geo, mat, cells.length);
+    inst.castShadow = false;
+    inst.receiveShadow = true;
+    const dummy = new THREE.Object3D();
+    cells.forEach((cell, i) => {
+      dummy.position.set(cell.x, cell.y || 0, cell.z);
+      dummy.rotation.set(0, cell.rot || 0, 0);
+      dummy.scale.setScalar(cell.scale || 1);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    this.board.add(inst);
   }
 
   async buildMap(tiles, map) {
-    this.board.clear();
+    disposeGroup(this.board);
     this.occluders = [];
-    const pre = this.prefix(map);
-    const grassName = map === 2 ? "snow-tile.glb" : "tile.glb";
-    const grass = await loadGLB(`/models/kenney/${grassName}`);
+    this.pathPoints = [];
+    const pre = map === 2 ? "snow-" : "";
+    const grassCells = [];
+    const pathBuckets = new Map();
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
         const t = tiles[r * COLS + c];
-        let obj;
+        const x = (c + 0.5) * SPAN;
+        const z = (r + 0.5) * SPAN;
         if (pathish(t)) {
+          this.pathPoints.push({ x, z });
           const piece = pathPiece(pathMask(tiles, c, r));
-          const file = map === 2 ? `snow-${piece.file}` : piece.file;
-          const gltf = await loadGLB(`/models/kenney/${file}`);
-          obj = cloneScene(gltf);
-          obj.rotation.y = piece.rot;
+          const file = `/models/kenney/${pre}${piece.file}`;
+          if (!pathBuckets.has(file)) pathBuckets.set(file, []);
+          pathBuckets.get(file).push({ x, z, rot: piece.rot });
         } else {
-          obj = cloneScene(grass);
-          if (map === 1) obj.traverse((o) => { if (o.isMesh && o.material && o.material.color) o.material.color.offsetHSL(0.08, 0.05, 0.04); });
+          grassCells.push({ x, z });
         }
-        obj.position.set((c + 0.5) * SPAN, 0, (r + 0.5) * SPAN);
-        this.board.add(obj);
         if (t === 6 || t === 3) {
           const decor = await this.makeDecor(t, map, c, r);
-          decor.position.set((c + 0.5) * SPAN, 0, (r + 0.5) * SPAN);
+          decor.position.set(x, 0.02, z);
           this.board.add(decor);
           this.occluders.push(decor);
+        } else if (t === 0 && ((c * 3 + r * 5) % 7 === 0)) {
+          const bush = cloneScene(await loadGLB("/models/nature/plant_bush.glb"), false);
+          bush.position.set(x + 0.28, 0.02, z - 0.22);
+          bush.scale.setScalar(0.45);
+          this.board.add(bush);
         }
       }
     }
-    const cliff = await loadGLB("/models/nature/cliff_large_rock.glb");
+    const grassFile = map === 2 ? "/models/kenney/snow-tile.glb" : "/models/kenney/tile.glb";
+    await this.addInstances(grassFile, grassCells);
+    if (map === 1) {
+      this.board.traverse((o) => {
+        if (o.isInstancedMesh && o.material && o.material.color) {
+          o.material = o.material.clone();
+          o.material.color.offsetHSL(0.07, 0.08, 0.05);
+        }
+      });
+    }
+    for (const [file, cells] of pathBuckets) await this.addInstances(file, cells);
+
+    const dirt = new THREE.Mesh(
+      new THREE.BoxGeometry(COLS * SPAN + 0.4, 1.15, ROWS * SPAN + 0.4),
+      new THREE.MeshStandardMaterial({ color: map === 2 ? "#d9e4ee" : map === 1 ? "#c4a06a" : "#8a6238", roughness: 0.9 })
+    );
+    dirt.position.set(8.16, -0.72, 5.1);
+    dirt.receiveShadow = true;
+    this.board.add(dirt);
+
+    const cliff = await loadGLB("/models/nature/cliff_block_rock.glb");
+    const rim = [];
     for (let c = -1; c <= COLS; c++) {
-      for (const r of [-1, ROWS]) {
-        const rock = cloneScene(cliff);
-        rock.position.set((c + 0.5) * SPAN, -1.4, (r + 0.5) * SPAN);
-        rock.scale.set(0.7, 0.28, 0.7);
-        this.board.add(rock);
-      }
+      rim.push({ x: (c + 0.5) * SPAN, y: -1.15, z: -0.35, scale: 0.85 });
+      rim.push({ x: (c + 0.5) * SPAN, y: -1.15, z: ROWS * SPAN + 0.35, scale: 0.85 });
     }
     for (let r = 0; r < ROWS; r++) {
-      for (const c of [-1, COLS]) {
-        const rock = cloneScene(cliff);
-        rock.position.set((c + 0.5) * SPAN, -1.4, (r + 0.5) * SPAN);
-        rock.scale.set(0.7, 0.28, 0.7);
-        this.board.add(rock);
-      }
+      rim.push({ x: -0.35, y: -1.15, z: (r + 0.5) * SPAN, scale: 0.85 });
+      rim.push({ x: COLS * SPAN + 0.35, y: -1.15, z: (r + 0.5) * SPAN, scale: 0.85 });
     }
+    const mesh = firstMesh(cliff);
+    if (mesh) {
+      const inst = new THREE.InstancedMesh(mesh.geometry, mesh.material, rim.length);
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+      const dummy = new THREE.Object3D();
+      rim.forEach((cell, i) => {
+        dummy.position.set(cell.x, cell.y, cell.z);
+        dummy.scale.setScalar(cell.scale);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+      });
+      this.board.add(inst);
+    }
+    this.userZoomed = false;
+    this.goal.tx = 8.16;
+    this.goal.tz = 5.1;
+    this.resize();
   }
 
   async makeDecor(tile, map, c, r) {
@@ -228,7 +323,8 @@ export class Board {
     else file = (c + r) % 2 ? "tree_oak.glb" : "tree_default.glb";
     const gltf = await loadGLB(`/models/nature/${file}`);
     const obj = cloneScene(gltf);
-    obj.scale.setScalar(tile === 3 ? 0.7 : 0.85);
+    obj.traverse((o) => { if (o.isMesh && o.material) o.material.userData.owned = true; });
+    obj.scale.setScalar(tile === 3 ? 0.85 : 1.05);
     obj.userData.fade = 1;
     return obj;
   }
@@ -249,33 +345,42 @@ export class Board {
           }
         });
         const mixer = new THREE.AnimationMixer(root);
-        const clip = THREE.AnimationClip.findByName(gltf.animations, e.kind === 2 || e.kind === 5 ? (e.kind === 5 ? "Dragon_Flying" : "Bat_Flying") : "Walk")
-          || gltf.animations[0];
+        const flying = e.kind === 2 || e.kind === 5;
+        const clipName = e.kind === 5 ? "Dragon_Flying" : e.kind === 2 ? "Bat_Flying" : "Walk";
+        const clip = THREE.AnimationClip.findByName(gltf.animations, clipName) || gltf.animations[0];
         if (clip) mixer.clipAction(clip).play();
-        const scale = e.kind === 5 ? 0.7 : e.kind === 1 ? 0.55 : 0.48;
+        const scale = e.kind === 5 ? 0.62 : e.kind === 1 ? 0.5 : 0.42;
         root.scale.setScalar(scale);
         const sil = cloneSkinned(root);
         sil.traverse((o) => {
           if (o.isMesh) {
-            o.material = new THREE.MeshBasicMaterial({ color: "#1a120c", transparent: true, opacity: 0.0, depthTest: false });
-            o.renderOrder = 2;
+            o.material = new THREE.MeshBasicMaterial({
+              color: "#ffe7b0", transparent: true, opacity: 0, depthTest: false, depthWrite: false,
+            });
+            o.renderOrder = 3;
           }
         });
-        actor = { root, mixer, sil, kind: e.kind };
+        actor = { root, mixer, sil, kind: e.kind, flying };
         this.scene.add(root, sil);
         this.enemies[e.id] = actor;
-        this.mixers.push(mixer);
       }
-      const nx = e.x, nz = e.y;
-      if (actor.prev) actor.root.rotation.y = Math.atan2(nx - actor.prev.x, nz - actor.prev.z);
+      const nx = e.x * SPAN;
+      const nz = e.y * SPAN;
+      if (actor.prev) {
+        const dx = nx - actor.prev.x;
+        const dz = nz - actor.prev.z;
+        if (dx * dx + dz * dz > 0.00001) actor.root.rotation.y = Math.atan2(dx, dz);
+      }
       actor.prev = { x: nx, z: nz };
-      actor.root.position.set(nx * SPAN, e.kind === 2 || e.kind === 5 ? 0.7 : 0.04, nz * SPAN);
+      const y = actor.flying ? 0.72 : 0.05;
+      actor.root.position.set(nx, y, nz);
       actor.sil.position.copy(actor.root.position);
-      actor.sil.rotation.y = e.yaw;
-      actor.mixer.update(dt);
-      if (e.flash > 0) {
-        actor.root.traverse((o) => { if (o.isMesh && o.material && o.material.emissive) o.material.emissive.set("#fff2c8"); });
-      }
+      actor.sil.rotation.y = actor.root.rotation.y;
+      actor.mixer.update(dt * (e.slow > 0 ? 0.55 : 1));
+      const flash = e.flash > 0;
+      actor.root.traverse((o) => {
+        if (o.isMesh && o.material && o.material.emissive) o.material.emissive.set(flash ? "#fff4d0" : "#000000");
+      });
     }
     this.enemies.forEach((actor, id) => {
       if (!actor || seenE.has(id)) return;
@@ -293,7 +398,7 @@ export class Board {
         this.towers.set(t.id, actor);
         this.scene.add(actor.root);
       }
-      actor.root.position.set(t.x * SPAN, 0, t.y * SPAN);
+      actor.root.position.set(t.x * SPAN, 0.02, t.y * SPAN);
       if (actor.turret) actor.turret.rotation.y = -t.angle;
     }
     for (const [id, actor] of this.towers) {
@@ -302,40 +407,74 @@ export class Board {
         this.towers.delete(id);
       }
     }
+
+    const shots = world.shots || [];
+    while (this.shots.length < shots.length) {
+      const mesh = new THREE.Mesh(this.shotGeo, this.shotMats[0]);
+      this.scene.add(mesh);
+      this.shots.push(mesh);
+    }
+    this.shots.forEach((mesh, i) => {
+      const s = shots[i];
+      mesh.visible = !!s;
+      if (!s) return;
+      mesh.material = this.shotMats[s.kind] || this.shotMats[0];
+      mesh.position.set(s.x * SPAN, 0.85, s.y * SPAN);
+    });
   }
 
   async makeTower(t) {
     const root = new THREE.Group();
     const baseFile = t.kind === 1 ? "tower-square-bottom-a.glb" : "tower-round-bottom-a.glb";
-    const base = cloneScene(await loadGLB(`/models/kenney/${baseFile}`));
-    root.add(base);
+    root.add(cloneScene(await loadGLB(`/models/kenney/${baseFile}`)));
     if (t.tier >= 1) {
       const mid = cloneScene(await loadGLB(`/models/kenney/${t.kind === 1 ? "tower-square-middle-b.glb" : "tower-round-middle-a.glb"}`));
-      mid.position.y = 1.1;
+      mid.position.y = 1.05;
       root.add(mid);
     }
     if (t.tier >= 2) {
-      const top = cloneScene(await loadGLB(`/models/kenney/${t.kind === 2 ? "tower-round-crystals.glb" : "tower-round-roof-a.glb"}`));
-      top.position.y = 2.1;
+      const topName = t.kind === 2 ? "tower-round-crystals.glb" : "tower-round-roof-a.glb";
+      const top = cloneScene(await loadGLB(`/models/kenney/${topName}`));
+      top.position.y = 2.05;
       root.add(top);
     }
     const weaponName = ["weapon-turret.glb", "weapon-cannon.glb", "detail-crystal.glb", "weapon-ballista.glb", "wood-structure-high.glb"][t.kind];
     const turret = cloneScene(await loadGLB(`/models/kenney/${weaponName}`));
-    turret.position.y = 1.2 + t.tier * 0.7;
+    turret.position.y = 1.15 + t.tier * 0.72;
     root.add(turret);
-    root.scale.setScalar(0.85);
+    root.scale.setScalar(0.48);
     return { root, turret, kind: t.kind, tier: t.tier };
   }
 
+  clampTarget() {
+    this.goal.tx = Math.max(1.5, Math.min(COLS * SPAN - 1.5, this.goal.tx));
+    this.goal.tz = Math.max(1.2, Math.min(ROWS * SPAN - 1.2, this.goal.tz));
+    this.goal.pitch = Math.max(0.48, Math.min(1.22, this.goal.pitch));
+    this.goal.dist = Math.max(9, Math.min(38, this.goal.dist));
+  }
+
+  nudgePan(dx, dz) {
+    this.goal.tx += dx;
+    this.goal.tz += dz;
+    this.vel.tx = dx;
+    this.vel.tz = dz;
+    this.clampTarget();
+  }
+
   updateCamera(dt) {
-    const k = 1 - Math.pow(0.001, dt);
+    if (Math.abs(this.vel.tx) + Math.abs(this.vel.tz) > 0.0004) {
+      this.goal.tx += this.vel.tx;
+      this.goal.tz += this.vel.tz;
+      this.vel.tx *= Math.pow(0.08, dt);
+      this.vel.tz *= Math.pow(0.08, dt);
+      this.clampTarget();
+    }
+    const k = 1 - Math.pow(0.0008, dt);
     this.yaw += (this.goal.yaw - this.yaw) * k;
     this.pitch += (this.goal.pitch - this.pitch) * k;
     this.dist += (this.goal.dist - this.dist) * k;
     this.target.x += (this.goal.tx - this.target.x) * k;
     this.target.z += (this.goal.tz - this.target.z) * k;
-    this.pitch = Math.max(0.45, Math.min(1.25, this.pitch));
-    this.dist = Math.max(8, Math.min(32, this.dist));
     const cp = Math.cos(this.pitch);
     this.camera.position.set(
       this.target.x + Math.sin(this.yaw) * cp * this.dist,
@@ -345,38 +484,55 @@ export class Board {
     this.camera.lookAt(this.target);
   }
 
+  blocks(cam, tx, tz, ox, oz) {
+    const vx = tx - cam.x;
+    const vz = tz - cam.z;
+    const wx = ox - cam.x;
+    const wz = oz - cam.z;
+    const vv = vx * vx + vz * vz;
+    const u = vv > 0 ? (wx * vx + wz * vz) / vv : 0;
+    if (u < 0.08 || u > 0.96) return false;
+    const px = cam.x + vx * u;
+    const pz = cam.z + vz * u;
+    return (px - ox) ** 2 + (pz - oz) ** 2 < 0.62;
+  }
+
   fadeOccluders(world) {
     const cam = this.camera.position;
+    const hidden = new Set();
     for (const obj of this.occluders) {
       let hide = false;
       for (const e of world.enemies) {
-        const ex = e.x, ez = e.y;
-        const ox = obj.position.x, oz = obj.position.z;
-        const vx = ex - cam.x, vz = ez - cam.z;
-        const wx = ox - cam.x, wz = oz - cam.z;
-        const vv = vx * vx + vz * vz;
-        const t = vv > 0 ? (wx * vx + wz * vz) / vv : 0;
-        if (t > 0.05 && t < 0.98) {
-          const px = cam.x + vx * t, pz = cam.z + vz * t;
-          if ((px - ox) ** 2 + (pz - oz) ** 2 < 0.55) hide = true;
+        if (this.blocks(cam, e.x * SPAN, e.y * SPAN, obj.position.x, obj.position.z)) hide = true;
+      }
+      if (!hide) {
+        for (const p of this.pathPoints) {
+          const near = (p.x - obj.position.x) ** 2 + (p.z - obj.position.z) ** 2 < 1.3;
+          if (near && this.blocks(cam, p.x, p.z, obj.position.x, obj.position.z)) { hide = true; break; }
         }
       }
-      const want = hide ? 0.18 : 1;
-      obj.userData.fade += (want - obj.userData.fade) * 0.2;
+      const want = hide ? 0.16 : 1;
+      obj.userData.fade += (want - obj.userData.fade) * 0.22;
       obj.traverse((o) => {
         if (o.isMesh && o.material) {
           o.material.transparent = obj.userData.fade < 0.98;
           o.material.opacity = obj.userData.fade;
-          o.material.depthWrite = obj.userData.fade > 0.9;
+          o.material.depthWrite = obj.userData.fade > 0.85;
         }
       });
     }
-    this.enemies.forEach((actor) => {
+    world.enemies.forEach((e) => {
+      const actor = this.enemies[e.id];
       if (!actor) return;
+      let covered = false;
+      for (const obj of this.occluders) {
+        if (this.blocks(cam, e.x * SPAN, e.y * SPAN, obj.position.x, obj.position.z)) covered = true;
+      }
       actor.sil.traverse((o) => {
-        if (o.isMesh) o.material.opacity = 0.0;
+        if (o.isMesh) o.material.opacity = covered ? 0.55 : 0;
       });
     });
+    return hidden;
   }
 
   groundHit(clientX, clientY) {
@@ -396,8 +552,8 @@ export class Board {
   render(dt, world) {
     this.updateCamera(dt);
     if (world) this.fadeOccluders(world);
-    if (this.water) this.water.material.opacity = 0.88 + Math.sin(performance.now() / 700) * 0.04;
-    if (this.quality === "high") this.composer.render();
+    if (this.water) this.water.position.y = -1.55 + Math.sin(performance.now() / 900) * 0.03;
+    if (this.quality === "high" && this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
     this.frames++;
     this.fpsTime += dt;
@@ -405,8 +561,57 @@ export class Board {
       this.fps = this.frames / this.fpsTime;
       this.frames = 0;
       this.fpsTime = 0;
-      if (this.fps < 42 && this.quality === "high") this.setQuality("medium");
-      else if (this.fps < 36 && this.quality === "medium") this.setQuality("low");
+      if (this.fps < 48 && this.quality === "high") this.setQuality("medium");
+      else if (this.fps < 40 && this.quality === "medium") this.setQuality("low");
     }
   }
+}
+
+export async function portrait(canvas, kind, isEnemy) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setSize(canvas.width, canvas.height, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 20);
+  camera.position.set(1.6, 1.3, 2.2);
+  camera.lookAt(0, 0.6, 0);
+  scene.add(new THREE.HemisphereLight("#ffe6c2", "#3d5a40", 1.1));
+  const sun = new THREE.DirectionalLight("#ffd2a0", 1.4);
+  sun.position.set(-2, 4, 2);
+  scene.add(sun);
+  let root;
+  let mixer = null;
+  if (isEnemy) {
+    const names = ["runner", "brute", "wisp", "splitter", "mender", "boss"];
+    const gltf = await loadGLB(`/models/enemies/${names[kind]}.glb`);
+    root = cloneSkinned(gltf.scene);
+    mixer = new THREE.AnimationMixer(root);
+    const clip = gltf.animations.find((a) => /Walk|Flying|Idle/.test(a.name)) || gltf.animations[0];
+    if (clip) mixer.clipAction(clip).play();
+    root.scale.setScalar(kind === 5 ? 0.7 : 0.85);
+  } else {
+    root = new THREE.Group();
+    const base = cloneScene(await loadGLB(`/models/kenney/${kind === 1 ? "tower-square-bottom-a.glb" : "tower-round-bottom-a.glb"}`));
+    const weapon = ["weapon-turret.glb", "weapon-cannon.glb", "detail-crystal.glb", "weapon-ballista.glb", "wood-structure-high.glb"][kind];
+    const gun = cloneScene(await loadGLB(`/models/kenney/${weapon}`));
+    const baseBox = new THREE.Box3().setFromObject(base);
+    const gunBox = new THREE.Box3().setFromObject(gun);
+    gun.position.y = baseBox.max.y - gunBox.min.y;
+    root.add(base, gun);
+    root.scale.setScalar(0.42);
+    root.position.y = -0.15;
+  }
+  scene.add(root);
+  const clock = new THREE.Clock();
+  let alive = true;
+  const tick = () => {
+    if (!alive) return;
+    const dt = clock.getDelta();
+    root.rotation.y += dt * 0.8;
+    if (mixer) mixer.update(dt);
+    renderer.render(scene, camera);
+    requestAnimationFrame(tick);
+  };
+  tick();
+  return () => { alive = false; renderer.dispose(); };
 }

@@ -1,20 +1,19 @@
-import { Board } from "./render3d.js";
+import { Board, portrait } from "./render3d.js";
 
-const MAPS = ["Greenvale", "Ironridge", "Frostmere"];
 const TOWERS = [
-  { name: "Bolt", role: "Fast shot", lore: "A stone keep with a ballista that never stops firing." },
-  { name: "Mortar", role: "Splash", lore: "A square battery whose shells break packed ranks." },
-  { name: "Frost", role: "Slow", lore: "A crystal spire that rimes the road." },
-  { name: "Lance", role: "Sniper", lore: "A long ballista that picks the furthest threat." },
-  { name: "Banner", role: "Buff", lore: "A timber standard that steadies nearby crews." },
+  { name: "Bolt", role: "Fast single shot", lore: "A stone keep with a ballista that never stops firing.", stats: "Damage 11 · Range 118 · Reload 0.38s" },
+  { name: "Mortar", role: "Splash", lore: "A square battery whose shells break packed ranks.", stats: "Damage 22 · Range 132 · Splash 52" },
+  { name: "Frost", role: "Slow", lore: "A crystal spire that rimes the road.", stats: "Damage 6 · Range 124 · Slow 45%" },
+  { name: "Lance", role: "Sniper", lore: "A long ballista that picks the furthest threat.", stats: "Damage 38 · Range 210 · Reload 1.35s" },
+  { name: "Banner", role: "Buff", lore: "A timber standard that steadies nearby crews.", stats: "Aura range 108 · Damage bonus 18%" },
 ];
 const ENEMIES = [
-  { name: "Runner", lore: "A small raider that sprints the bends." },
-  { name: "Brute", lore: "Armored and slow, built to soak arrows." },
-  { name: "Wisp", lore: "A bat that cuts straight across the island." },
-  { name: "Splitter", lore: "Bursts into runners when it falls." },
-  { name: "Mender", lore: "Knits wounds in anything standing close." },
-  { name: "Boss", lore: "A dragon that walks the road on banner waves." },
+  { name: "Runner", lore: "A small raider that sprints the bends.", stats: "HP 36 · Speed 78 · Armor 0" },
+  { name: "Brute", lore: "Armored and slow, built to soak arrows.", stats: "HP 120 · Speed 38 · Armor 18" },
+  { name: "Wisp", lore: "A bat that cuts straight across the island.", stats: "HP 48 · Speed 70 · Flying" },
+  { name: "Splitter", lore: "Bursts into runners when it falls.", stats: "HP 70 · Speed 52 · Splits" },
+  { name: "Mender", lore: "Knits wounds in anything standing close.", stats: "HP 64 · Speed 46 · Heals 14" },
+  { name: "Boss", lore: "A dragon that walks the road on banner waves.", stats: "HP 620 · Speed 32 · Armor 22" },
 ];
 const SFX = {
   1: "click", 2: "place", 3: "upgrade", 4: "sell", 5: "wave", 6: "leak",
@@ -28,6 +27,7 @@ let wasm, handle = 0n, running = false, last = 0;
 let muted = false, musicVol = 0.55, sfxVol = 0.8;
 let menuMusic, battleMusic, audioUnlocked = false;
 let world = null, builtMap = -1;
+let portraitStop = null;
 const seen = loadJSON("td.compendium.v2", { towers: [], enemies: [] });
 
 function loadJSON(key, fallback) {
@@ -53,14 +53,10 @@ function playSfx(name, x, z) {
   const a = new Audio(`/assets/audio/${name}.ogg`);
   let vol = sfxVol;
   if (x != null && board.camera) {
-    const dx = x - board.camera.position.x;
-    const dz = z - board.camera.position.z;
-    const dist = Math.hypot(dx, dz);
-    vol *= Math.max(0.15, 1 - dist / 40);
-    a.playbackRate = 0.92 + Math.random() * 0.16;
-  } else {
-    a.playbackRate = 0.92 + Math.random() * 0.16;
+    const dist = Math.hypot(x * 1.02 - board.camera.position.x, z * 1.02 - board.camera.position.z);
+    vol *= Math.max(0.18, 1 - dist / 42);
   }
+  a.playbackRate = 0.94 + Math.random() * 0.12;
   a.volume = vol;
   a.play().catch(() => {});
 }
@@ -96,14 +92,16 @@ function parseWorld(bytes) {
   const enemies = [];
   const en = u16();
   for (let i = 0; i < en; i++) {
-    enemies.push({ id: u8(), kind: u8(), x: f32(), y: f32(), dist: f32(), hp: f32(), max: f32(), flash: f32(), slow: f32(), yaw: 0 });
-    if (!seen.enemies.includes(enemies[i].kind)) seen.enemies.push(enemies[i].kind);
+    const enemy = { id: u8(), kind: u8(), x: f32(), y: f32(), dist: f32(), hp: f32(), max: f32(), flash: f32(), slow: f32() };
+    enemies.push(enemy);
+    if (!seen.enemies.includes(enemy.kind)) seen.enemies.push(enemy.kind);
   }
   const towers = [];
   const tn = u16();
   for (let i = 0; i < tn; i++) {
-    towers.push({ id: u8(), kind: u8(), tier: u8(), col: u8(), row: u8(), x: f32(), y: f32(), angle: f32() });
-    if (!seen.towers.includes(towers[i].kind)) seen.towers.push(towers[i].kind);
+    const tower = { id: u8(), kind: u8(), tier: u8(), col: u8(), row: u8(), x: f32(), y: f32(), angle: f32() };
+    towers.push(tower);
+    if (!seen.towers.includes(tower.kind)) seen.towers.push(tower.kind);
   }
   saveJSON("td.compendium.v2", seen);
   const shots = [];
@@ -134,15 +132,15 @@ function parseHud(bytes) {
 }
 
 function refreshHud() {
+  if (!wasm || !handle) return null;
   const bytes = copyOut(wasm.td_hud_len, wasm.td_hud_copy);
-  if (!wasm || !handle || bytes.length < 16) return null;
+  if (bytes.length < 16) return null;
   const hud = parseHud(bytes);
   document.getElementById("gold").textContent = hud.gold;
   document.getElementById("lives").textContent = hud.lives;
   document.getElementById("wave").textContent = `${hud.wave}/${hud.maxWave}`;
   document.getElementById("fps").textContent = `${board.fps.toFixed(0)} fps`;
-  document.getElementById("btn-pause").querySelector("span").textContent = hud.paused ? "Play" : "Pause";
-  document.getElementById("btn-speed").querySelector("span").textContent = `${hud.speed}x`;
+  document.getElementById("preview").textContent = hud.waveActive ? "Wave underway" : `Next ${hud.preview.filter((n) => n).join(" · ") || "—"}`;
   document.querySelectorAll(".tower-card").forEach((btn, i) => {
     btn.classList.toggle("active", hud.selectedKind === i);
     btn.querySelector("small").textContent = `${hud.costs[i]}`;
@@ -150,8 +148,8 @@ function refreshHud() {
   const sheet = document.getElementById("inspect");
   if (hud.hasSel) {
     sheet.hidden = false;
-    document.getElementById("inspect-title").textContent = `${TOWERS[hud.sel.kind].name}  tier ${hud.sel.tier + 1}`;
-    document.getElementById("inspect-stats").textContent = `Damage ${hud.sel.damage.toFixed(0)}   Range ${hud.sel.range.toFixed(0)}`;
+    document.getElementById("inspect-title").textContent = `${TOWERS[hud.sel.kind].name} · tier ${hud.sel.tier + 1}`;
+    document.getElementById("inspect-stats").textContent = `Damage ${hud.sel.damage.toFixed(0)} · Range ${hud.sel.range.toFixed(0)}`;
     document.getElementById("btn-upgrade").querySelector("span").textContent = hud.sel.upgrade ? `${hud.sel.upgrade}` : "Max";
     document.getElementById("btn-sell").querySelector("span").textContent = `${hud.sel.sell}`;
   } else sheet.hidden = true;
@@ -166,7 +164,8 @@ function refreshHud() {
 
 function pumpSfx() {
   const bytes = copyOut(wasm.td_sfx_len, wasm.td_sfx_copy);
-  for (const id of bytes) if (SFX[id]) playSfx(SFX[id]);
+  const focus = world && world.enemies[0];
+  for (const id of bytes) if (SFX[id]) playSfx(SFX[id], focus ? focus.x : null, focus ? focus.y : null);
   wasm.td_sfx_clear(handle);
 }
 
@@ -202,15 +201,24 @@ async function startGame(map, diff) {
   document.getElementById("hud").hidden = false;
 }
 
+async function showPortrait(kind, isEnemy) {
+  if (portraitStop) portraitStop();
+  const canvasEl = document.getElementById("portrait");
+  portraitStop = await portrait(canvasEl, kind, isEnemy);
+}
+
 function fillCompendium() {
   const root = document.getElementById("compendium-body");
-  const towers = TOWERS.map((t, i) => seen.towers.includes(i)
-    ? `<article><h3>${t.name}</h3><p>${t.role}. ${t.lore}</p></article>`
-    : `<article class="locked"><h3>Unknown tower</h3><p>Build it to unlock the entry.</p></article>`).join("");
-  const enemies = ENEMIES.map((e, i) => seen.enemies.includes(i)
-    ? `<article><h3>${e.name}</h3><p>${e.lore}</p></article>`
-    : `<article class="locked"><h3>Unknown creature</h3><p>Face it on the road to unlock the entry.</p></article>`).join("");
-  root.innerHTML = `<h2>Towers</h2>${towers}<h2>Monsters</h2>${enemies}`;
+  const card = (item, i, unlocked, enemy) => unlocked
+    ? `<button class="entry" data-kind="${i}" data-enemy="${enemy ? 1 : 0}" type="button"><strong>${item.name}</strong><span>${item.stats}</span><p>${item.lore}</p></button>`
+    : `<article class="locked"><strong>Unknown</strong><p>Encounter this to unlock the entry.</p></article>`;
+  root.innerHTML = `<h2>Towers</h2>${TOWERS.map((t, i) => card(t, i, seen.towers.includes(i), false)).join("")}
+    <h2>Monsters</h2>${ENEMIES.map((e, i) => card(e, i, seen.enemies.includes(i), true)).join("")}`;
+  root.querySelectorAll(".entry").forEach((btn) => {
+    btn.onclick = () => showPortrait(+btn.dataset.kind, btn.dataset.enemy === "1");
+  });
+  const first = root.querySelector(".entry");
+  if (first) first.click();
 }
 
 function bindCamera() {
@@ -219,16 +227,35 @@ function bindCamera() {
   let pinch = null;
   let moved = false;
   let pressTimer = 0;
+  let lastTap = 0;
+  let rightDrag = null;
+
   canvas.addEventListener("pointerdown", (ev) => {
     canvas.setPointerCapture(ev.pointerId);
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     moved = false;
-    lastPan = { x: ev.clientX, y: ev.clientY };
+    board.vel.tx = 0;
+    board.vel.tz = 0;
+    lastPan = { x: ev.clientX, y: ev.clientY, t: performance.now() };
+    if (ev.button === 2) rightDrag = { x: ev.clientX, y: ev.clientY };
     pressTimer = setTimeout(() => {
-      if (!moved) document.getElementById("info").hidden = false;
+      if (!moved) {
+        const hit = board.groundHit(ev.clientX, ev.clientY);
+        const info = document.getElementById("info");
+        info.hidden = false;
+        info.textContent = hit && hit.col >= 0 ? `Tile ${hit.col}, ${hit.row}. Drag to pan, pinch to zoom, twist to rotate.` : "Drag to pan, pinch to zoom, twist to rotate.";
+      }
     }, 480);
   });
   canvas.addEventListener("pointermove", (ev) => {
+    if (rightDrag && (ev.buttons & 2)) {
+      board.goal.yaw += (ev.clientX - rightDrag.x) * 0.008;
+      board.goal.pitch += (ev.clientY - rightDrag.y) * 0.006;
+      board.clampTarget();
+      rightDrag = { x: ev.clientX, y: ev.clientY };
+      moved = true;
+      return;
+    }
     if (!pointers.has(ev.pointerId)) {
       const hit = board.groundHit(ev.clientX, ev.clientY);
       if (hit && handle) wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 0);
@@ -240,9 +267,11 @@ function bindCamera() {
       const dx = ev.clientX - lastPan.x;
       const dy = ev.clientY - lastPan.y;
       if (Math.hypot(dx, dy) > 6) { moved = true; clearTimeout(pressTimer); }
-      board.goal.tx -= dx * 0.012 * Math.cos(board.yaw) + dy * 0.012 * Math.sin(board.yaw);
-      board.goal.tz += dx * 0.012 * Math.sin(board.yaw) - dy * 0.012 * Math.cos(board.yaw);
-      lastPan = { x: ev.clientX, y: ev.clientY };
+      const scale = board.dist * 0.0016;
+      const mx = (-dx * Math.cos(board.yaw) + dy * Math.sin(board.yaw)) * scale;
+      const mz = (dx * Math.sin(board.yaw) + dy * Math.cos(board.yaw)) * scale;
+      board.nudgePan(mx, mz);
+      lastPan = { x: ev.clientX, y: ev.clientY, t: performance.now() };
     } else if (pts.length === 2) {
       moved = true;
       clearTimeout(pressTimer);
@@ -250,49 +279,59 @@ function bindCamera() {
       const ang = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
       const midY = (pts[0].y + pts[1].y) / 2;
       if (pinch) {
-        board.goal.dist *= pinch.d / Math.max(20, d);
+        board.userZoomed = true;
+        board.goal.dist *= pinch.d / Math.max(24, d);
         board.goal.yaw += ang - pinch.ang;
         board.goal.pitch += (midY - pinch.midY) * 0.004;
+        board.clampTarget();
       }
       pinch = { d, ang, midY };
     }
   });
   const end = (ev) => {
     clearTimeout(pressTimer);
+    rightDrag = null;
     const was = pointers.size;
     pointers.delete(ev.pointerId);
     if (pointers.size < 2) pinch = null;
     if (!moved && was === 1 && handle) {
+      const now = performance.now();
       const hit = board.groundHit(ev.clientX, ev.clientY);
-      if (hit) wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 1);
+      if (now - lastTap < 280 && hit) {
+        board.userZoomed = true;
+        board.goal.tx = hit.x * 1.02;
+        board.goal.tz = hit.z * 1.02;
+        board.goal.dist = Math.max(9, board.goal.dist * 0.72);
+        board.clampTarget();
+      } else if (hit) {
+        wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 1);
+      }
+      lastTap = now;
     }
   };
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
   canvas.addEventListener("wheel", (ev) => {
     ev.preventDefault();
+    board.userZoomed = true;
     board.goal.dist *= ev.deltaY > 0 ? 1.08 : 0.92;
+    board.clampTarget();
   }, { passive: false });
-  canvas.addEventListener("dblclick", (ev) => {
-    const hit = board.groundHit(ev.clientX, ev.clientY);
-    if (!hit) return;
-    board.goal.tx = hit.x;
-    board.goal.tz = hit.z;
-    board.goal.dist = Math.max(8, board.goal.dist * 0.7);
-  });
   canvas.addEventListener("contextmenu", (ev) => ev.preventDefault());
   window.addEventListener("keydown", (ev) => {
-    if (ev.key === "w") board.goal.tz -= 0.6;
-    if (ev.key === "s" && !ev.repeat) wasm?.td_action(handle, 4, 0);
-    if (ev.key === "a") board.goal.tx -= 0.6;
-    if (ev.key === "d") board.goal.tx += 0.6;
+    if (ev.key === "w") board.nudgePan(0, -0.45);
+    if (ev.key === "s" && ev.shiftKey) board.nudgePan(0, 0.45);
+    if (ev.key === "a") board.nudgePan(-0.45, 0);
+    if (ev.key === "d") board.nudgePan(0.45, 0);
     if (ev.key === "q") board.goal.yaw -= 0.12;
     if (ev.key === "e") board.goal.yaw += 0.12;
-    if (ev.key === "+" || ev.key === "=") board.goal.dist *= 0.9;
-    if (ev.key === "-") board.goal.dist *= 1.1;
+    if (ev.key === "+" || ev.key === "=") { board.userZoomed = true; board.goal.dist *= 0.9; }
+    if (ev.key === "-") { board.userZoomed = true; board.goal.dist *= 1.1; }
     if (ev.key === " ") { ev.preventDefault(); wasm?.td_action(handle, 7, 0); }
     if (ev.key === "Enter") wasm?.td_action(handle, 5, 0);
     if (ev.key === "Escape") wasm?.td_action(handle, 10, 0);
+    if (ev.key === "u") wasm?.td_action(handle, 3, 0);
+    board.clampTarget();
   });
 }
 
@@ -309,7 +348,7 @@ function bindUi() {
     card.onclick = () => startGame(+card.dataset.map, +document.getElementById("diff").value);
   });
   document.querySelectorAll(".tower-card").forEach((btn) => {
-    btn.onclick = () => { unlockAudio(); wasm.td_action(handle, 1, +btn.dataset.kind); };
+    btn.onclick = () => { unlockAudio(); if (handle) wasm.td_action(handle, 1, +btn.dataset.kind); };
   });
   document.getElementById("btn-pause").onclick = () => wasm.td_action(handle, 7, 0);
   document.getElementById("btn-speed").onclick = () => {
@@ -320,7 +359,11 @@ function bindUi() {
   document.getElementById("btn-upgrade").onclick = () => wasm.td_action(handle, 3, 0);
   document.getElementById("btn-sell").onclick = () => wasm.td_action(handle, 4, 0);
   document.getElementById("btn-book").onclick = () => { fillCompendium(); document.getElementById("compendium").hidden = false; };
-  document.getElementById("btn-close-book").onclick = () => { document.getElementById("compendium").hidden = true; };
+  document.getElementById("btn-close-book").onclick = () => {
+    document.getElementById("compendium").hidden = true;
+    if (portraitStop) portraitStop();
+    portraitStop = null;
+  };
   document.getElementById("btn-menu").onclick = () => {
     running = false;
     document.getElementById("hud").hidden = true;
@@ -338,6 +381,7 @@ function bindUi() {
     board.setQuality(next);
     document.getElementById("btn-quality").querySelector("span").textContent = next;
   };
+  document.getElementById("btn-build").onclick = () => document.getElementById("dock").classList.toggle("open");
   window.addEventListener("resize", () => board.resize());
 }
 
