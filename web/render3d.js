@@ -1013,37 +1013,6 @@ export async function startDiorama(canvas) {
   tick();
 }
 
-export async function towerIcon(kind) {
-  const canvas = document.createElement("canvas");
-  canvas.width = 96;
-  canvas.height = 96;
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-  renderer.setSize(96, 96, false);
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 20);
-  camera.position.set(2.2, 1.8, 2.6);
-  camera.lookAt(0, 0.7, 0);
-  scene.add(new THREE.HemisphereLight("#ffe6c2", "#3d5a40", 1.2));
-  const sun = new THREE.DirectionalLight("#ffd2a0", 1.3);
-  sun.position.set(-2, 4, 2);
-  scene.add(sun);
-  const root = new THREE.Group();
-  const base = cloneScene(await loadGLB(`/models/kenney/${kind === 1 ? "tower-square-bottom-a.glb" : "tower-round-bottom-a.glb"}`));
-  const weapon = ["weapon-turret.glb", "weapon-cannon.glb", "detail-crystal.glb", "weapon-ballista.glb", "wood-structure-high.glb"][kind];
-  const gun = cloneScene(await loadGLB(`/models/kenney/${weapon}`));
-  const baseBox = new THREE.Box3().setFromObject(base);
-  const gunBox = new THREE.Box3().setFromObject(gun);
-  gun.position.y = baseBox.max.y - gunBox.min.y;
-  root.add(base, gun);
-  root.scale.setScalar(0.42);
-  scene.add(root);
-  renderer.render(scene, camera);
-  const url = canvas.toDataURL("image/png");
-  renderer.dispose();
-  return url;
-}
-
 export async function portrait(canvas, kind, isEnemy) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setSize(canvas.width, canvas.height, false);
