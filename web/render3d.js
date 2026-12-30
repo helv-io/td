@@ -719,19 +719,22 @@ export class Board {
     }
 
     const shots = world.shots || [];
-    while (this.shots.length < shots.length) {
-      const mesh = new THREE.Mesh(this.shotGeo, this.shotMats[0]);
-      this.scene.add(mesh);
-      this.shots.push(mesh);
+    if (!this.shotMesh) {
+      this.shotMesh = new THREE.InstancedMesh(this.shotGeo, this.shotMats[0], 64);
+      this.shotMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.shotMesh.frustumCulled = false;
+      this.scene.add(this.shotMesh);
+      this.shotDummy = new THREE.Object3D();
     }
-    this.shots.forEach((mesh, i) => {
-      const s = shots[i];
-      mesh.visible = !!s;
-      if (!s) return;
-      mesh.material = this.shotMats[s.kind] || this.shotMats[0];
+    this.shotMesh.count = Math.min(64, shots.length);
+    shots.forEach((s, i) => {
+      if (i >= 64) return;
       const x = s.x * SPAN;
       const z = s.y * SPAN;
-      mesh.position.set(x, 0.85, z);
+      this.shotDummy.position.set(x, 0.85, z);
+      this.shotDummy.updateMatrix();
+      this.shotMesh.setMatrixAt(i, this.shotDummy.matrix);
+      const mesh = { position: this.shotDummy.position };
       if (!this.trails[i]) {
         const trail = new THREE.Mesh(
           new THREE.CylinderGeometry(0.03, 0.03, 1, 5),
@@ -752,6 +755,7 @@ export class Board {
       trail.lookAt(tx, 0.85, tz);
       trail.rotateX(Math.PI / 2);
     });
+    if (this.shotMesh) this.shotMesh.instanceMatrix.needsUpdate = true;
     for (let i = shots.length; i < this.trails.length; i++) if (this.trails[i]) this.trails[i].visible = false;
     this.syncFloats(world.floats || []);
   }
@@ -978,9 +982,11 @@ export class Board {
 
   groundHit(clientX, clientY) {
     const rect = this.canvas.getBoundingClientRect();
+    const cssX = clientX - rect.left;
+    const cssY = clientY - rect.top;
     const ndc = new THREE.Vector2(
-      ((clientX - rect.left) / rect.width) * 2 - 1,
-      -((clientY - rect.top) / rect.height) * 2 + 1
+      (cssX / Math.max(1, rect.width)) * 2 - 1,
+      -(cssY / Math.max(1, rect.height)) * 2 + 1
     );
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, this.camera);

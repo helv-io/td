@@ -107,12 +107,34 @@ function ensureBuf(kind, len) {
   return ptr;
 }
 
+const views = { world: null, hud: null, sfx: null };
+
 function copyOut(lenFn, copyFn, kind = "world") {
   const len = lenFn(handle);
   if (!len) return new Uint8Array();
   const ptr = ensureBuf(kind, len);
   const n = copyFn(handle, ptr, len);
-  return new Uint8Array(wasm.memory.buffer, ptr, n);
+  let view = views[kind];
+  if (!view || view.buffer !== wasm.memory.buffer || view.byteOffset !== ptr || view.byteLength !== n) {
+    view = new Uint8Array(wasm.memory.buffer, ptr, n);
+    views[kind] = view;
+  }
+  return view;
+}
+
+const worldScratch = {
+  map: 0,
+  tiles: new Uint8Array(160),
+  enemies: [],
+  towers: [],
+  shots: [],
+  particles: [],
+  floats: [],
+};
+
+function slot(list, i, blank) {
+  if (!list[i]) list[i] = blank();
+  return list[i];
 }
 
 function parseWorld(bytes) {
@@ -123,38 +145,60 @@ function parseWorld(bytes) {
   const u8 = () => bytes[o++];
   const f32 = () => { const x = v.getFloat32(o, true); o += 4; return x; };
   if (u32() !== 0x31574454) return null;
-  const map = u32();
-  const tiles = [];
-  for (let i = 0; i < 160; i++) tiles.push(u8());
-  const enemies = [];
+  worldScratch.map = u32();
+  for (let i = 0; i < 160; i++) worldScratch.tiles[i] = u8();
   const en = u16();
+  worldScratch.enemies.length = en;
   for (let i = 0; i < en; i++) {
-    const enemy = { id: u8(), kind: u8(), x: f32(), y: f32(), dist: f32(), hp: f32(), max: f32(), flash: f32(), slow: f32() };
-    enemies.push(enemy);
+    const enemy = slot(worldScratch.enemies, i, () => ({ id: 0, kind: 0, x: 0, y: 0, dist: 0, hp: 0, max: 0, flash: 0, slow: 0 }));
+    enemy.id = u8(); enemy.kind = u8(); enemy.x = f32(); enemy.y = f32(); enemy.dist = f32();
+    enemy.hp = f32(); enemy.max = f32(); enemy.flash = f32(); enemy.slow = f32();
     if (!seen.enemies.includes(enemy.kind)) { seen.enemies.push(enemy.kind); seenDirty = true; }
   }
-  const towers = [];
   const tn = u16();
+  worldScratch.towers.length = tn;
   for (let i = 0; i < tn; i++) {
-    const tower = { id: u8(), kind: u8(), tier: u8(), col: u8(), row: u8(), x: f32(), y: f32(), angle: f32() };
-    towers.push(tower);
+    const tower = slot(worldScratch.towers, i, () => ({ id: 0, kind: 0, tier: 0, col: 0, row: 0, x: 0, y: 0, angle: 0 }));
+    tower.id = u8(); tower.kind = u8(); tower.tier = u8(); tower.col = u8(); tower.row = u8();
+    tower.x = f32(); tower.y = f32(); tower.angle = f32();
     if (!seen.towers.includes(tower.kind)) { seen.towers.push(tower.kind); seenDirty = true; }
   }
   if (seenDirty) {
     saveJSON("td.compendium.v2", seen);
     seenDirty = false;
   }
-  const shots = [];
   const sn = u16();
-  for (let i = 0; i < sn; i++) shots.push({ kind: u8(), x: f32(), y: f32(), tx: f32(), ty: f32() });
-  const particles = [];
+  worldScratch.shots.length = sn;
+  for (let i = 0; i < sn; i++) {
+    const shot = slot(worldScratch.shots, i, () => ({ kind: 0, x: 0, y: 0, tx: 0, ty: 0 }));
+    shot.kind = u8(); shot.x = f32(); shot.y = f32(); shot.tx = f32(); shot.ty = f32();
+  }
   const pn = u16();
-  for (let i = 0; i < pn; i++) particles.push({ kind: u8(), x: f32(), y: f32(), life: f32(), size: f32() });
-  const floats = [];
+  worldScratch.particles.length = pn;
+  for (let i = 0; i < pn; i++) {
+    const p = slot(worldScratch.particles, i, () => ({ kind: 0, x: 0, y: 0, life: 0, size: 0 }));
+    p.kind = u8(); p.x = f32(); p.y = f32(); p.life = f32(); p.size = f32();
+  }
   const fn = u16();
-  for (let i = 0; i < fn; i++) floats.push({ kind: u8(), x: f32(), y: f32(), value: u32(), life: f32() });
-  return { map, tiles, enemies, towers, shots, particles, floats };
+  worldScratch.floats.length = fn;
+  for (let i = 0; i < fn; i++) {
+    const f = slot(worldScratch.floats, i, () => ({ kind: 0, x: 0, y: 0, value: 0, life: 0 }));
+    f.kind = u8(); f.x = f32(); f.y = f32(); f.value = u32(); f.life = f32();
+  }
+  return worldScratch;
 }
+
+const hudScratch = {
+  gold: 0, lives: 0, wave: 0, maxWave: 0,
+  phase: 0, speed: 1, paused: 0, waveActive: 0,
+  countdown: 0, selectedKind: -1, selectedTower: -1,
+  hoverCol: -1, hoverRow: -1, canPlace: 0,
+  map: 0, diff: 0, kills: 0, leaked: 0, shake: 0,
+  preview: [0, 0, 0, 0, 0, 0],
+  hasSel: 0,
+  sel: { kind: 0, tier: 0, mode: 0, upgrade: 0, sell: 0, damage: 0, range: 0, cooldown: 0 },
+  costs: [0, 0, 0, 0, 0],
+};
 
 function parseHud(bytes) {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -163,17 +207,20 @@ function parseHud(bytes) {
   const i32 = () => { const x = v.getInt32(o, true); o += 4; return x; };
   const u8 = () => bytes[o++];
   const f32 = () => { const x = v.getFloat32(o, true); o += 4; return x; };
-  const hud = {
-    gold: u32(), lives: u32(), wave: u32(), maxWave: u32(),
-    phase: u8(), speed: u8(), paused: u8(), waveActive: u8(),
-    countdown: f32(), selectedKind: i32(), selectedTower: i32(),
-    hoverCol: i32(), hoverRow: i32(), canPlace: u8(),
-    map: u32(), diff: u32(), kills: u32(), leaked: u32(), shake: f32(),
-    preview: [u8(), u8(), u8(), u8(), u8(), u8()],
-  };
+  const hud = hudScratch;
+  hud.gold = u32(); hud.lives = u32(); hud.wave = u32(); hud.maxWave = u32();
+  hud.phase = u8(); hud.speed = u8(); hud.paused = u8(); hud.waveActive = u8();
+  hud.countdown = f32(); hud.selectedKind = i32(); hud.selectedTower = i32();
+  hud.hoverCol = i32(); hud.hoverRow = i32(); hud.canPlace = u8();
+  hud.map = u32(); hud.diff = u32(); hud.kills = u32(); hud.leaked = u32(); hud.shake = f32();
+  for (let i = 0; i < 6; i++) hud.preview[i] = u8();
   hud.hasSel = u8();
-  if (hud.hasSel) hud.sel = { kind: u8(), tier: u8(), mode: u8(), upgrade: u32(), sell: u32(), damage: f32(), range: f32(), cooldown: f32() };
-  hud.costs = [u32(), u32(), u32(), u32(), u32()];
+  if (hud.hasSel) {
+    hud.sel.kind = u8(); hud.sel.tier = u8(); hud.sel.mode = u8();
+    hud.sel.upgrade = u32(); hud.sel.sell = u32();
+    hud.sel.damage = f32(); hud.sel.range = f32(); hud.sel.cooldown = f32();
+  }
+  for (let i = 0; i < 5; i++) hud.costs[i] = u32();
   return hud;
 }
 
@@ -267,18 +314,34 @@ function pumpSfx() {
 
 const SIM_STEP = 1 / 60;
 let simAccum = 0;
-let prevWorld = null;
+const prevEnemy = [];
 
-function lerpWorld(a, b, t) {
-  if (!a || !b || a.enemies.length !== b.enemies.length) return b;
-  for (let i = 0; i < b.enemies.length; i++) {
-    const src = a.enemies[i];
-    const dst = b.enemies[i];
-    if (!src || src.id !== dst.id) continue;
+function snapshotEnemies(world) {
+  if (!world) return;
+  prevEnemy.length = world.enemies.length;
+  for (let i = 0; i < world.enemies.length; i++) {
+    const e = world.enemies[i];
+    if (!prevEnemy[i]) prevEnemy[i] = { id: 0, x: 0, y: 0 };
+    prevEnemy[i].id = e.id;
+    prevEnemy[i].x = e.x;
+    prevEnemy[i].y = e.y;
+  }
+}
+
+function lerpWorld(world, t) {
+  if (!world) return world;
+  for (let i = 0; i < world.enemies.length; i++) {
+    const dst = world.enemies[i];
+    const src = prevEnemy[i];
+    if (!src || src.id !== dst.id) {
+      dst.rx = dst.x;
+      dst.ry = dst.y;
+      continue;
+    }
     dst.rx = src.x + (dst.x - src.x) * t;
     dst.ry = src.y + (dst.y - src.y) * t;
   }
-  return b;
+  return world;
 }
 
 async function frame(ts) {
@@ -291,7 +354,7 @@ async function frame(ts) {
     simAccum += hitStop > 0 ? dt * 0.25 : dt;
     let steps = 0;
     while (simAccum >= SIM_STEP && steps < 4) {
-      prevWorld = world;
+      snapshotEnemies(world);
       wasm.td_tick(handle, SIM_STEP * 1000);
       simAccum -= SIM_STEP;
       steps++;
@@ -305,7 +368,7 @@ async function frame(ts) {
       await board.buildMap(world.tiles, world.map);
     }
     const alpha = Math.max(0, Math.min(1, simAccum / SIM_STEP));
-    if (world) await board.sync(lerpWorld(prevWorld, world, alpha), dt);
+    if (world) await board.sync(lerpWorld(world, alpha), dt);
     if (world) board.syncBuildGrid(world.tiles, world.towers);
     refreshHud();
     pumpSfx();
@@ -694,7 +757,7 @@ function tilesFor(map) {
   const bytes = new Uint8Array(wasm.memory.buffer, ptr, n).slice();
   wasm.blood_free(ptr, len);
   wasm.td_destroy(h);
-  return parseWorld(bytes).tiles;
+  return parseWorld(bytes).tiles.slice();
 }
 
 async function openMaps() {
