@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "./vendor/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./vendor/addons/utils/SkeletonUtils.js";
+import { mergeGeometries } from "./vendor/addons/utils/BufferGeometryUtils.js";
 import { EffectComposer } from "./vendor/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "./vendor/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "./vendor/addons/postprocessing/UnrealBloomPass.js";
@@ -84,7 +85,7 @@ function pathPiece(mask) {
 }
 
 function grassMaterial(map) {
-  const color = map === 2 ? "#d5e2ec" : map === 1 ? "#c4a15c" : "#6aa344";
+  const color = map === 2 ? "#e7eef4" : map === 1 ? "#d2ae6a" : "#6aa344";
   const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.94, metalness: 0 });
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = "varying vec3 vWorld;\n" + shader.vertexShader.replace(
@@ -236,6 +237,8 @@ export class Board {
     this.enemies = [];
     this.towers = new Map();
     this.shots = [];
+    this.trails = [];
+    this.dust = [];
     this.fps = 60;
     this.frames = 0;
     this.fpsTime = 0;
@@ -384,6 +387,15 @@ export class Board {
     });
     const linkGeo = new THREE.BoxGeometry(SPAN * 1.02, 0.06, 0.62);
     const padGeo = new THREE.CircleGeometry(0.58, 14);
+    const pathGeos = [];
+    const stamp = (geo, x, y, z, rotY = 0) => {
+      const g = geo.clone();
+      const m = new THREE.Matrix4();
+      const q = new THREE.Quaternion().setFromEuler(geo === padGeo ? new THREE.Euler(-Math.PI / 2, 0, 0) : new THREE.Euler(0, rotY, 0));
+      m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(1, 1, 1));
+      g.applyMatrix4(m);
+      pathGeos.push(g);
+    };
 
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(COLS * SPAN, ROWS * SPAN, COLS * 2, ROWS * 2), grassMaterial(map));
     ground.rotation.x = -Math.PI / 2;
@@ -408,23 +420,10 @@ export class Board {
         const y = this.heightAt(c, r, tiles);
         if (pathish(t)) {
           this.pathPoints.push({ x, z });
-          const pad = new THREE.Mesh(padGeo, pathMat);
-          pad.rotation.x = -Math.PI / 2;
-          pad.position.set(x, 0.22, z);
-          pad.receiveShadow = true;
-          this.board.add(pad);
+          stamp(padGeo, x, 0.22, z);
           const mask = pathMask(tiles, c, r);
-          if (mask & 2) {
-            const link = new THREE.Mesh(linkGeo, pathMat);
-            link.position.set(x + SPAN * 0.5, 0.21, z);
-            this.board.add(link);
-          }
-          if (mask & 4) {
-            const link = new THREE.Mesh(linkGeo, pathMat);
-            link.rotation.y = Math.PI / 2;
-            link.position.set(x, 0.21, z + SPAN * 0.5);
-            this.board.add(link);
-          }
+          if (mask & 2) stamp(linkGeo, x + SPAN * 0.5, 0.21, z, 0);
+          if (mask & 4) stamp(linkGeo, x, 0.21, z + SPAN * 0.5, Math.PI / 2);
         } else if (t === 0) {
           const n = (c * 7 + r * 11) % 9;
           if (n === 0) flowers.push({ x: x + 0.22, y: y, z: z - 0.18, scale: 0.55, file: ["flower_redA.glb", "flower_yellowA.glb", "flower_purpleA.glb", "flower_purpleB.glb"][(c + r) % 4] });
@@ -438,6 +437,13 @@ export class Board {
           this.occluders.push(decor);
         }
       }
+    }
+
+    if (pathGeos.length) {
+      const merged = mergeGeometries(pathGeos, false);
+      const pathMesh = new THREE.Mesh(merged, pathMat);
+      pathMesh.receiveShadow = true;
+      this.board.add(pathMesh);
     }
 
     const flowerBuckets = new Map();
@@ -479,20 +485,37 @@ export class Board {
       rim.push({ x: -0.7, y: -1.15, z: (r + 0.5) * SPAN, scale: 1.05, rot: Math.PI / 2 });
       rim.push({ x: COLS * SPAN + 0.7, y: -1.15, z: (r + 0.5) * SPAN, scale: 1.05, rot: -Math.PI / 2 });
     }
-    for (const cell of rim) {
-      const rock = cloneScene(cliff);
-      rock.position.set(cell.x, cell.y, cell.z);
-      rock.rotation.y = cell.rot;
-      const h = 1.5 + ((cell.x * 3 + cell.z * 5) % 4) * 0.25;
-      rock.scale.set(1.15, h, 1.15);
-      this.board.add(rock);
+    const cliffMesh = firstMesh(cliff);
+    if (cliffMesh) {
+      const mat = cliffMesh.material.clone();
+      if ("metalness" in mat) mat.metalness = 0.04;
+      if ("roughness" in mat) mat.roughness = 0.9;
+      if (map === 1 && mat.color) mat.color.offsetHSL(0.04, 0.1, -0.02);
+      if (map === 2 && mat.color) mat.color.offsetHSL(0.05, -0.2, 0.12);
+      const inst = new THREE.InstancedMesh(cliffMesh.geometry, mat, rim.length);
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+      const dummy = new THREE.Object3D();
+      rim.forEach((cell, i) => {
+        const h = 1.45 + ((cell.x * 3 + cell.z * 5) % 4) * 0.28;
+        dummy.position.set(cell.x, cell.y, cell.z);
+        dummy.rotation.set(0, cell.rot, 0);
+        dummy.scale.set(1.2, h, 1.2);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+      });
+      this.board.add(inst);
     }
 
+    const fallModel = cloneScene(await loadGLB("/models/kenney/tile-river-waterfall.glb"));
+    fallModel.position.set(COLS * SPAN - 0.4, -1.6, ROWS * SPAN + 0.2);
+    fallModel.scale.setScalar(1.3);
+    this.board.add(fallModel);
     const fall = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.1, 2.4),
-      new THREE.MeshStandardMaterial({ color: "#d7f1ff", transparent: true, opacity: 0.72, roughness: 0.2 })
+      new THREE.PlaneGeometry(1.3, 2.6),
+      new THREE.MeshStandardMaterial({ color: "#e7f7ff", transparent: true, opacity: 0.78, roughness: 0.15, metalness: 0.05 })
     );
-    fall.position.set(COLS * SPAN - 1.2, -1.3, ROWS * SPAN + 0.35);
+    fall.position.set(COLS * SPAN - 0.2, -1.5, ROWS * SPAN + 0.85);
     this.waterfall = fall;
     this.board.add(fall);
 
@@ -599,9 +622,14 @@ export class Board {
       if (!actor || actor.tier !== t.tier || actor.kind !== t.kind) {
         if (actor) this.scene.remove(actor.root);
         actor = await this.makeTower(t);
+        actor.born = performance.now();
         this.towers.set(t.id, actor);
         this.scene.add(actor.root);
+        this.spawnDust(t.x * SPAN, t.y * SPAN);
       }
+      const age = (performance.now() - (actor.born || 0)) / 1000;
+      const pop = age < 0.35 ? 0.35 + 0.65 * Math.min(1, age / 0.35) : 1;
+      actor.root.scale.setScalar(0.48 * pop);
       actor.root.position.set(t.x * SPAN, 0.02, t.y * SPAN);
       if (actor.turret) actor.turret.rotation.y = -t.angle;
     }
@@ -623,8 +651,43 @@ export class Board {
       mesh.visible = !!s;
       if (!s) return;
       mesh.material = this.shotMats[s.kind] || this.shotMats[0];
-      mesh.position.set(s.x * SPAN, 0.85, s.y * SPAN);
+      const x = s.x * SPAN;
+      const z = s.y * SPAN;
+      mesh.position.set(x, 0.85, z);
+      if (!this.trails[i]) {
+        const trail = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.03, 0.03, 1, 5),
+          new THREE.MeshBasicMaterial({ color: "#ffe7a8", transparent: true, opacity: 0.7 })
+        );
+        this.scene.add(trail);
+        this.trails[i] = trail;
+      }
+      const trail = this.trails[i];
+      trail.visible = true;
+      const tx = s.tx * SPAN;
+      const tz = s.ty * SPAN;
+      const dx = tx - x;
+      const dz = tz - z;
+      const len = Math.max(0.2, Math.hypot(dx, dz) * 0.35);
+      trail.scale.set(1, len, 1);
+      trail.position.set(x - dx * 0.08, 0.85, z - dz * 0.08);
+      trail.lookAt(tx, 0.85, tz);
+      trail.rotateX(Math.PI / 2);
     });
+    for (let i = shots.length; i < this.trails.length; i++) if (this.trails[i]) this.trails[i].visible = false;
+  }
+
+  spawnDust(x, z) {
+    for (let i = 0; i < 8; i++) {
+      const puff = new THREE.Mesh(
+        new THREE.SphereGeometry(0.12, 6, 6),
+        new THREE.MeshBasicMaterial({ color: "#d8c3a0", transparent: true, opacity: 0.7 })
+      );
+      puff.position.set(x + (Math.random() - 0.5) * 0.6, 0.15, z + (Math.random() - 0.5) * 0.6);
+      puff.userData.life = 0.45;
+      this.scene.add(puff);
+      this.dust.push(puff);
+    }
   }
 
   async makeTower(t) {
@@ -791,6 +854,17 @@ export class Board {
   render(dt, world) {
     this.updateCamera(dt);
     if (world) this.fadeOccluders(world);
+    for (let i = this.dust.length - 1; i >= 0; i--) {
+      const puff = this.dust[i];
+      puff.userData.life -= dt;
+      puff.position.y += dt * 0.6;
+      puff.material.opacity = Math.max(0, puff.userData.life * 1.4);
+      puff.scale.addScalar(dt * 1.4);
+      if (puff.userData.life <= 0) {
+        this.scene.remove(puff);
+        this.dust.splice(i, 1);
+      }
+    }
     if (this.water) this.water.position.y = -1.85 + Math.sin(performance.now() / 900) * 0.04;
     if (this.sky) this.sky.position.copy(this.camera.position);
     if (this.waterfall) this.waterfall.material.opacity = 0.62 + Math.sin(performance.now() / 180) * 0.1;
@@ -893,6 +967,81 @@ export class Board {
     this.ghost = root;
     this.scene.add(root);
   }
+}
+
+export async function startDiorama(canvas) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 40);
+  camera.position.set(6, 4.2, 7);
+  camera.lookAt(0, 0.4, 0);
+  scene.add(new THREE.HemisphereLight("#ffe6c2", "#4d6a45", 1.1));
+  const sun = new THREE.DirectionalLight("#ffd2a0", 1.5);
+  sun.position.set(-4, 8, 3);
+  scene.add(sun);
+  const ground = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.8, 0.8, 18), new THREE.MeshStandardMaterial({ color: "#6aa344", roughness: 0.9 }));
+  ground.position.y = -0.4;
+  scene.add(ground);
+  const tower = cloneScene(await loadGLB("/models/kenney/tower-round-bottom-a.glb"));
+  tower.scale.setScalar(0.55);
+  tower.position.set(-0.6, 0, 0.2);
+  scene.add(tower);
+  const tree = cloneScene(await loadGLB("/models/nature/tree_oak.glb"));
+  tree.position.set(1.3, 0, -0.4);
+  scene.add(tree);
+  const resize = () => {
+    const w = canvas.clientWidth || window.innerWidth;
+    const h = canvas.clientHeight || window.innerHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / Math.max(1, h);
+    camera.updateProjectionMatrix();
+  };
+  resize();
+  window.addEventListener("resize", resize);
+  const clock = new THREE.Clock();
+  const tick = () => {
+    if (canvas.dataset.stop) return;
+    const t = clock.getElapsedTime();
+    camera.position.x = Math.sin(t * 0.15) * 7;
+    camera.position.z = Math.cos(t * 0.15) * 7;
+    camera.lookAt(0, 0.3, 0);
+    renderer.render(scene, camera);
+    requestAnimationFrame(tick);
+  };
+  tick();
+}
+
+export async function towerIcon(kind) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 96;
+  canvas.height = 96;
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setSize(96, 96, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 20);
+  camera.position.set(2.2, 1.8, 2.6);
+  camera.lookAt(0, 0.7, 0);
+  scene.add(new THREE.HemisphereLight("#ffe6c2", "#3d5a40", 1.2));
+  const sun = new THREE.DirectionalLight("#ffd2a0", 1.3);
+  sun.position.set(-2, 4, 2);
+  scene.add(sun);
+  const root = new THREE.Group();
+  const base = cloneScene(await loadGLB(`/models/kenney/${kind === 1 ? "tower-square-bottom-a.glb" : "tower-round-bottom-a.glb"}`));
+  const weapon = ["weapon-turret.glb", "weapon-cannon.glb", "detail-crystal.glb", "weapon-ballista.glb", "wood-structure-high.glb"][kind];
+  const gun = cloneScene(await loadGLB(`/models/kenney/${weapon}`));
+  const baseBox = new THREE.Box3().setFromObject(base);
+  const gunBox = new THREE.Box3().setFromObject(gun);
+  gun.position.y = baseBox.max.y - gunBox.min.y;
+  root.add(base, gun);
+  root.scale.setScalar(0.42);
+  scene.add(root);
+  renderer.render(scene, camera);
+  const url = canvas.toDataURL("image/png");
+  renderer.dispose();
+  return url;
 }
 
 export async function portrait(canvas, kind, isEnemy) {

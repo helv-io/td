@@ -163,6 +163,11 @@ function refreshHud() {
     document.getElementById("inspect-stats").textContent = `Damage ${hud.sel.damage.toFixed(0)} · Range ${hud.sel.range.toFixed(0)}`;
     if (armed !== "upgrade") document.getElementById("btn-upgrade").querySelector("span").textContent = hud.sel.upgrade ? `${hud.sel.upgrade}` : "Max";
     if (armed !== "sell") document.getElementById("btn-sell").querySelector("span").textContent = `${hud.sel.sell}`;
+    const icon = document.querySelector(`.tower-card[data-kind="${hud.sel.kind}"] img`);
+    if (icon) {
+      document.getElementById("btn-upgrade").querySelector("img").src = icon.src;
+      document.getElementById("btn-sell").querySelector("img").src = icon.src;
+    }
   } else {
     sheet.hidden = true;
     armed = null;
@@ -676,6 +681,25 @@ async function boot() {
   document.querySelectorAll(".tower-card").forEach((btn, i) => {
     btn.querySelector("img").src = icons[i];
   });
+  const upgrade = document.getElementById("btn-upgrade").querySelector("img");
+  const sell = document.getElementById("btn-sell").querySelector("img");
+  upgrade.dataset.fallback = upgrade.src;
+  sell.dataset.fallback = sell.src;
+}
+
+async function boot() {
+  bindUi();
+  bindCamera();
+  await board.ready;
+  document.body.classList.add("title-on");
+  startDiorama(document.getElementById("diorama")).catch(() => {});
+  paintTowerButtons().catch(() => {});
+  if (new URLSearchParams(location.search).has("carve")) {
+    board.goal.pitch = 0.52;
+    board.pitch = 0.52;
+    board.userZoomed = true;
+    board.goal.dist = 14;
+  }
   await loadWasm();
   registerSW();
   requestAnimationFrame(frame);
