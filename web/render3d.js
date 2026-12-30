@@ -241,6 +241,9 @@ export class Board {
     this.shots = [];
     this.trails = [];
     this.dust = [];
+    this.nums = [];
+    this.mist = [];
+    this.shake = 0;
     this.fps = 60;
     this.frames = 0;
     this.fpsTime = 0;
@@ -464,39 +467,70 @@ export class Board {
 
     const cliffColor = map === 2 ? "#c5d0da" : map === 1 ? "#b08968" : "#8d7a68";
     const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(1, 0.62, 2.8, 36),
+      new THREE.CylinderGeometry(1, 0.58, 3.1, 28),
       new THREE.MeshStandardMaterial({ color: cliffColor, roughness: 0.96 })
     );
-    body.scale.set(COLS * SPAN * 0.56, 1, ROWS * SPAN * 0.62);
-    body.position.set(COLS * SPAN * 0.5, -1.7, ROWS * SPAN * 0.5);
+    body.scale.set(COLS * SPAN * 0.54, 1, ROWS * SPAN * 0.6);
+    body.position.set(COLS * SPAN * 0.5, -1.85, ROWS * SPAN * 0.5);
     body.receiveShadow = true;
     body.castShadow = true;
     this.board.add(body);
+    const lip = new THREE.Mesh(
+      new THREE.RingGeometry(1, 1.08, 28),
+      new THREE.MeshStandardMaterial({ color: map === 2 ? "#e7f2ea" : map === 1 ? "#d7b56a" : "#7dbe4e", roughness: 1, side: THREE.DoubleSide })
+    );
+    lip.rotation.x = -Math.PI / 2;
+    lip.scale.set(COLS * SPAN * 0.52, ROWS * SPAN * 0.58, 1);
+    lip.position.set(COLS * SPAN * 0.5, 0.01, ROWS * SPAN * 0.5);
+    this.board.add(lip);
     const rim = [];
     for (let c = 0; c < COLS; c++) {
-      rim.push({ x: (c + 0.5) * SPAN, z: -0.42 });
-      rim.push({ x: (c + 0.5) * SPAN, z: ROWS * SPAN + 0.42 });
+      rim.push({ x: (c + 0.5) * SPAN, z: -0.55, rot: 0 });
+      rim.push({ x: (c + 0.5) * SPAN, z: ROWS * SPAN + 0.55, rot: Math.PI });
     }
     for (let r = 0; r < ROWS; r++) {
-      rim.push({ x: -0.42, z: (r + 0.5) * SPAN });
-      rim.push({ x: COLS * SPAN + 0.42, z: (r + 0.5) * SPAN });
+      rim.push({ x: -0.55, z: (r + 0.5) * SPAN, rot: Math.PI / 2 });
+      rim.push({ x: COLS * SPAN + 0.55, z: (r + 0.5) * SPAN, rot: -Math.PI / 2 });
     }
-    const rockMat = new THREE.MeshStandardMaterial({ color: cliffColor, roughness: 0.94, metalness: 0.02 });
-    const rockGeo = new THREE.BoxGeometry(1.08, 1, 0.72);
-    const rimRocks = new THREE.InstancedMesh(rockGeo, rockMat, rim.length);
+    const cliffGltf = await loadGLB("/models/nature/cliff_block_rock.glb");
+    const cliffMesh = firstMesh(cliffGltf);
+    const cliffMat = cliffMesh.material.clone();
+    if (cliffMat.color) cliffMat.color.lerp(new THREE.Color(cliffColor), 0.35);
+    const rimRocks = new THREE.InstancedMesh(cliffMesh.geometry, cliffMat, rim.length);
     rimRocks.castShadow = true;
     rimRocks.receiveShadow = true;
     const dummy = new THREE.Object3D();
     rim.forEach((cell, i) => {
-      const h = 1.55 + ((Math.round(cell.x * 3) + Math.round(cell.z * 5)) % 5) * 0.22;
-      dummy.position.set(cell.x, -h * 0.5, cell.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, h, 1);
+      const h = 1.35 + ((Math.round(cell.x * 3) + Math.round(cell.z * 5)) % 5) * 0.16;
+      dummy.position.set(cell.x, -0.15, cell.z);
+      dummy.rotation.set(0.08, cell.rot, 0);
+      dummy.scale.set(1.15, h, 1.05);
       dummy.updateMatrix();
       rimRocks.setMatrixAt(i, dummy.matrix);
     });
     rimRocks.instanceMatrix.needsUpdate = true;
     this.board.add(rimRocks);
+    const hang = [];
+    for (let i = 0; i < 8; i++) {
+      hang.push({
+        x: 1.2 + (i % 4) * 3.4,
+        z: i < 4 ? -0.9 : ROWS * SPAN + 0.9,
+        scale: 0.7 + (i % 3) * 0.12,
+        rot: i * 0.4,
+      });
+    }
+    const largeGltf = await loadGLB("/models/nature/cliff_large_rock.glb");
+    const largeMesh = firstMesh(largeGltf);
+    const hangRocks = new THREE.InstancedMesh(largeMesh.geometry, largeMesh.material.clone(), hang.length);
+    hang.forEach((cell, i) => {
+      dummy.position.set(cell.x, -1.15, cell.z);
+      dummy.rotation.set(0.2, cell.rot, 0.1);
+      dummy.scale.setScalar(cell.scale);
+      dummy.updateMatrix();
+      hangRocks.setMatrixAt(i, dummy.matrix);
+    });
+    hangRocks.instanceMatrix.needsUpdate = true;
+    this.board.add(hangRocks);
 
     const fallModel = cloneScene(await loadGLB("/models/kenney/tile-river-waterfall.glb"));
     fallModel.position.set(COLS * SPAN * 0.72, -1.7, ROWS * SPAN + 0.15);
@@ -524,6 +558,17 @@ export class Board {
       );
       streak.position.set(COLS * SPAN * 0.38 - 0.7 + i * 0.42, -1.45, ROWS * SPAN + 0.58);
       this.board.add(streak);
+    }
+    this.mist = [];
+    for (let i = 0; i < 6; i++) {
+      const puff = new THREE.Mesh(
+        new THREE.SphereGeometry(0.28, 8, 6),
+        new THREE.MeshBasicMaterial({ color: "#f4fbff", transparent: true, opacity: 0.35, depthWrite: false })
+      );
+      puff.position.set(COLS * SPAN * 0.38 + (i - 2.5) * 0.28, -2.6, ROWS * SPAN + 0.85);
+      puff.userData.base = puff.position.y;
+      this.board.add(puff);
+      this.mist.push(puff);
     }
 
     this.userZoomed = false;
@@ -611,8 +656,11 @@ export class Board {
       actor.mixer.update(dt * (e.slow > 0 ? 0.55 : 1));
       const flash = e.flash > 0;
       actor.root.traverse((o) => {
-        if (o.isMesh && o.material && o.material.emissive) o.material.emissive.set(flash ? "#fff4d0" : "#000000");
+        if (!o.isMesh || !o.material) return;
+        if (o.material.emissive) o.material.emissive.set(flash ? "#fff4d0" : e.slow > 0 ? "#7ec8ff" : "#000000");
+        if (o.material.color && !o.material.map) o.material.color.set(e.slow > 0 ? "#cfefff" : "#ffffff");
       });
+      if (flash) this.shake = Math.max(this.shake, e.kind === 5 ? 0.22 : 0.08);
     }
     this.enemies.forEach((actor, id) => {
       if (!actor || seenE.has(id)) return;
@@ -680,6 +728,44 @@ export class Board {
       trail.rotateX(Math.PI / 2);
     });
     for (let i = shots.length; i < this.trails.length; i++) if (this.trails[i]) this.trails[i].visible = false;
+    this.syncFloats(world.floats || []);
+  }
+
+  syncFloats(floats) {
+    while (this.nums.length < floats.length) {
+      const canvas = document.createElement("canvas");
+      canvas.width = 128;
+      canvas.height = 64;
+      const tex = new THREE.CanvasTexture(canvas);
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+      sprite.scale.set(1.1, 0.55, 1);
+      sprite.userData.canvas = canvas;
+      this.scene.add(sprite);
+      this.nums.push(sprite);
+    }
+    floats.forEach((f, i) => {
+      const sprite = this.nums[i];
+      const canvas = sprite.userData.canvas;
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, 128, 64);
+      ctx.font = "700 36px Nunito, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = f.kind === 1 ? "#ffe08a" : "#fff6e4";
+      ctx.strokeStyle = "#3a2414";
+      ctx.lineWidth = 6;
+      const label = `${f.value}`;
+      ctx.strokeText(label, 64, 44);
+      ctx.fillText(label, 64, 44);
+      sprite.material.map.needsUpdate = true;
+      sprite.visible = true;
+      sprite.position.set(f.x * SPAN, 1.3 + (1 - f.life) * 0.8, f.y * SPAN);
+      sprite.material.opacity = Math.max(0, Math.min(1, f.life * 2));
+    });
+    for (let i = floats.length; i < this.nums.length; i++) this.nums[i].visible = false;
+  }
+
+  setShake(amount) {
+    this.shake = Math.max(this.shake, amount || 0);
   }
 
   spawnDust(x, z) {
@@ -790,6 +876,11 @@ export class Board {
     this.target.x += (this.goal.tx - this.target.x) * k;
     this.target.z += (this.goal.tz - this.target.z) * k;
     this.placeCamera();
+    if (this.shake > 0.01) {
+      this.camera.position.x += (Math.random() - 0.5) * this.shake;
+      this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.4;
+      this.shake *= Math.pow(0.04, dt);
+    } else this.shake = 0;
   }
 
   blocks(cam, tx, tz, ox, oz) {
@@ -863,6 +954,12 @@ export class Board {
     if (this.sky) this.sky.position.copy(this.camera.position);
     if (this.waterfall) this.waterfall.material.opacity = 0.62 + Math.sin(performance.now() / 180) * 0.1;
     if (this.waterfall2) this.waterfall2.material.opacity = 0.5 + Math.sin(performance.now() / 160 + 1) * 0.12;
+    const mistT = performance.now() / 700;
+    for (let i = 0; i < this.mist.length; i++) {
+      const puff = this.mist[i];
+      puff.position.y = puff.userData.base + Math.sin(mistT + i) * 0.18;
+      puff.material.opacity = 0.22 + Math.sin(mistT * 1.4 + i) * 0.1;
+    }
     if (this.clouds) this.clouds.position.x = Math.sin(performance.now() / 8000) * 1.4;
     const sway = performance.now() / 1000;
     for (const obj of this.occluders) obj.rotation.z = Math.sin(sway * 1.15 + obj.position.x) * 0.025;
@@ -953,9 +1050,13 @@ export async function startDiorama(canvas) {
   const sun = new THREE.DirectionalLight("#ffd2a0", 1.5);
   sun.position.set(-4, 8, 3);
   scene.add(sun);
-  const ground = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.8, 0.8, 18), new THREE.MeshStandardMaterial({ color: "#6aa344", roughness: 0.9 }));
-  ground.position.y = -0.4;
+  const ground = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 2.4, 1.4, 18), new THREE.MeshStandardMaterial({ color: "#6aa344", roughness: 0.9 }));
+  ground.position.y = -0.7;
   scene.add(ground);
+  const cliff = cloneScene(await loadGLB("/models/nature/cliff_block_rock.glb"));
+  cliff.position.set(0.2, -1.3, 2.4);
+  cliff.scale.setScalar(1.4);
+  scene.add(cliff);
   const tower = cloneScene(await loadGLB("/models/kenney/tower-round-bottom-a.glb"));
   tower.scale.setScalar(0.55);
   tower.position.set(-0.6, 0, 0.2);

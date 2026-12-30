@@ -1,4 +1,4 @@
-import { Board, portrait, towerIcon } from "./render3d.js";
+import { Board, portrait, towerIcon, startDiorama } from "./render3d.js";
 import { MapPreview } from "./preview.js";
 import { unlockAudioBus, playSfxBus, playMusicTrack, playStinger, setSfxGain, setMusicGain } from "./audio.js";
 
@@ -40,6 +40,9 @@ function saveJSON(key, value) { localStorage.setItem(key, JSON.stringify(value))
 let musicMode = "";
 let musicScale = 1;
 let stingerPlayed = false;
+let lastLives = null;
+let lastGold = null;
+let hitStop = 0;
 function unlockAudio() {
   if (audioUnlocked) return;
   audioUnlocked = true;
@@ -120,7 +123,13 @@ function parseWorld(bytes) {
   const shots = [];
   const sn = u16();
   for (let i = 0; i < sn; i++) shots.push({ kind: u8(), x: f32(), y: f32(), tx: f32(), ty: f32() });
-  return { map, tiles, enemies, towers, shots };
+  const particles = [];
+  const pn = u16();
+  for (let i = 0; i < pn; i++) particles.push({ kind: u8(), x: f32(), y: f32(), life: f32(), size: f32() });
+  const floats = [];
+  const fn = u16();
+  for (let i = 0; i < fn; i++) floats.push({ kind: u8(), x: f32(), y: f32(), value: u32(), life: f32() });
+  return { map, tiles, enemies, towers, shots, particles, floats };
 }
 
 function parseHud(bytes) {
@@ -151,7 +160,18 @@ function refreshHud() {
   const hud = parseHud(bytes);
   document.getElementById("gold").textContent = hud.gold;
   document.getElementById("lives").textContent = hud.lives;
-  document.getElementById("wave").textContent = `${hud.wave}/${hud.maxWave}`;
+  if (lastLives != null && hud.lives < lastLives) {
+    const hurt = document.getElementById("hurt");
+    hurt.hidden = false;
+    hurt.classList.add("on");
+    buzz(30);
+    setTimeout(() => hurt.classList.remove("on"), 220);
+  }
+  lastLives = hud.lives;
+  if (lastGold != null && hud.gold > lastGold) flyCoin();
+  lastGold = hud.gold;
+  document.getElementById("wave").textContent = hud.maxWave ? `${hud.wave}/${hud.maxWave}` : `${hud.wave}`;
+  board.setShake(hud.shake);
   const fps = document.getElementById("fps");
   if (new URLSearchParams(location.search).has("debug")) {
     fps.hidden = false;
@@ -173,7 +193,10 @@ function refreshHud() {
       board.showRange(hud.hoverCol, hud.hoverRow, hud.sel.range, world.tiles);
     }
     document.getElementById("inspect-title").textContent = `${TOWERS[hud.sel.kind].name} · tier ${hud.sel.tier + 1}`;
+    const modes = ["First", "Last", "Strong", "Close", "Weak"];
     document.getElementById("inspect-stats").textContent = `Damage ${hud.sel.damage.toFixed(0)} · Range ${hud.sel.range.toFixed(0)}`;
+    const aim = document.getElementById("btn-aim");
+    if (aim) aim.querySelector("span").textContent = modes[hud.sel.mode] || "First";
     if (armed !== "upgrade") document.getElementById("btn-upgrade").querySelector("span").textContent = hud.sel.upgrade ? `${hud.sel.upgrade}` : "Max";
     if (armed !== "sell") document.getElementById("btn-sell").querySelector("span").textContent = `${hud.sel.sell}`;
     const icon = document.querySelector(`.tower-card[data-kind="${hud.sel.kind}"] img`);
@@ -194,11 +217,7 @@ function refreshHud() {
     if (!stingerPlayed) {
       stingerPlayed = true;
       playStinger(hud.phase === 1 ? "victory" : "defeat").catch(() => {});
-      if (hud.phase === 1) {
-        const stars = hud.lives >= 15 ? 3 : hud.lives >= 8 ? 2 : 1;
-        const key = `td.stars.${hud.map}.${hud.diff}`;
-        if (stars > Number(localStorage.getItem(key) || 0)) localStorage.setItem(key, String(stars));
-      }
+      if (hud.phase === 1) recordWin(hud);
     }
     running = false;
   } else banner.hidden = true;
@@ -219,7 +238,10 @@ function pumpSfx() {
 async function frame(ts) {
   const dt = last ? Math.min(0.05, (ts - last) / 1000) : 0.016;
   last = ts;
-  if (handle && running) wasm.td_tick(handle, dt * 1000);
+  if (world && world.enemies.some((e) => e.flash > 0.08)) hitStop = 0.05;
+  const simDt = hitStop > 0 ? dt * 0.25 : dt;
+  if (hitStop > 0) hitStop -= dt;
+  if (handle && running) wasm.td_tick(handle, simDt * 1000);
   if (handle) {
     const bytes = copyOut(wasm.td_world_len, wasm.td_world_copy);
     world = parseWorld(bytes);
@@ -242,13 +264,16 @@ async function startGame(map, diff) {
   stingerPlayed = false;
   playMusic(biomeOf(map), 1);
   if (handle) wasm.td_destroy(handle);
-  handle = wasm.td_create(map, diff, (Date.now() & 0xffffffff) >>> 0);
+  const endless = document.getElementById("opt-endless")?.getAttribute("aria-checked") === "true" ? 4 : 0;
+  handle = wasm.td_create(map, diff | endless, (Date.now() & 0xffffffff) >>> 0);
   window.__tdBoard = board;
   wasm.td_tick(handle, 0);
   builtMap = -1;
   running = true;
   document.getElementById("title").hidden = true;
   document.getElementById("maps").hidden = true;
+  const diorama = document.getElementById("diorama");
+  if (diorama) diorama.dataset.stop = "1";
   document.getElementById("map-max").hidden = true;
   previewOn = false;
   clearGhost();
@@ -522,6 +547,7 @@ function commitPlace() {
   if (!ghost || !handle) return;
   wasm.td_pointer(handle, (ghost.col + 0.5) * 64, (ghost.row + 0.5) * 64, 0);
   wasm.td_action(handle, 2, 0);
+  buzz(12);
   clearGhost();
 }
 
@@ -563,6 +589,7 @@ async function openMaps() {
     try { await preview.load(map, tilesFor(map)); }
     catch (err) { console.warn("preview", map, err); }
   }
+  showStars();
 }
 
 function tickPreview(ts) {
@@ -648,6 +675,7 @@ function bindUi() {
     document.getElementById("title").hidden = true;
     openMaps();
     playMusic("menu", 1);
+    paintMapDifficulty();
   };
   document.getElementById("btn-map-play").onclick = () => {
     syncMapCarousel();
@@ -696,6 +724,22 @@ function bindUi() {
   document.getElementById("opt-confirm").onclick = () => setConfirmBuilds(!confirmBuilds());
   document.getElementById("btn-settings").onclick = () => { document.getElementById("settings").hidden = false; };
   document.getElementById("btn-settings-close").onclick = () => { document.getElementById("settings").hidden = true; };
+  document.getElementById("opt-endless").onclick = () => {
+    const box = document.getElementById("opt-endless");
+    const on = box.getAttribute("aria-checked") !== "true";
+    box.setAttribute("aria-checked", on ? "true" : "false");
+    box.classList.toggle("on", on);
+  };
+  document.getElementById("btn-aim").onclick = () => wasm.td_action(handle, 11, 0);
+  document.getElementById("btn-meteor").onclick = () => {
+    const hit = board.groundHit(window.innerWidth / 2, window.innerHeight / 2);
+    if (hit) wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 0);
+    wasm.td_action(handle, 12, 0);
+    buzz(20);
+  };
+  document.getElementById("btn-guard").onclick = () => { wasm.td_action(handle, 13, 0); buzz(16); };
+  document.getElementById("btn-share").onclick = () => shareGame();
+  document.getElementById("btn-share-title").onclick = () => shareGame();
   document.getElementById("btn-place-ok").onclick = () => commitPlace();
   document.getElementById("btn-place-no").onclick = () => {
     clearGhost();
@@ -789,10 +833,73 @@ async function registerSW() {
   document.getElementById("btn-update").onclick = () => { reg.waiting?.postMessage("skipWaiting"); location.reload(); };
 }
 
+function buzz(ms) {
+  if (navigator.vibrate) navigator.vibrate(ms);
+}
+
+function recordWin(hud) {
+  const stars = hud.lives >= 15 ? 3 : hud.lives >= 8 ? 2 : 1;
+  const key = `td.stars.${hud.map}.${hud.diff}`;
+  const prev = Number(localStorage.getItem(key) || 0);
+  if (stars > prev) localStorage.setItem(key, String(stars));
+  const wins = Number(localStorage.getItem("td.wins") || 0) + 1;
+  localStorage.setItem("td.wins", String(wins));
+  document.querySelectorAll(".map-card").forEach((card) => {
+    const n = Number(localStorage.getItem(`td.stars.${card.dataset.map}.${hud.diff}`) || 0);
+    let mark = card.querySelector(".stars");
+    if (!mark) {
+      mark = document.createElement("div");
+      mark.className = "stars glass";
+      card.append(mark);
+    }
+    mark.textContent = n ? "★".repeat(n) : "";
+  });
+}
+
+function flyCoin() {
+  const host = document.getElementById("coins");
+  const chip = document.getElementById("gold").getBoundingClientRect();
+  const coin = document.createElement("img");
+  coin.src = "/ui/icon-coin.png";
+  coin.className = "coin-fly";
+  coin.style.left = `${window.innerWidth * 0.5}px`;
+  coin.style.top = `${window.innerHeight * 0.55}px`;
+  host.append(coin);
+  requestAnimationFrame(() => {
+    coin.style.transform = `translate(${chip.left - window.innerWidth * 0.5}px, ${chip.top - window.innerHeight * 0.55}px)`;
+    coin.style.opacity = "0.2";
+  });
+  setTimeout(() => coin.remove(), 560);
+}
+
+async function shareGame() {
+  const data = { title: "TD", text: "Tower defense on a floating island.", url: location.origin + "/" };
+  try {
+    if (navigator.share) await navigator.share(data);
+    else await navigator.clipboard.writeText(data.url);
+  } catch {}
+}
+
+function showStars() {
+  const diff = +document.getElementById("diff").value;
+  document.querySelectorAll(".map-card").forEach((card) => {
+    const n = Number(localStorage.getItem(`td.stars.${card.dataset.map}.${diff}`) || 0);
+    let mark = card.querySelector(".stars");
+    if (!mark) {
+      mark = document.createElement("div");
+      mark.className = "stars glass";
+      card.append(mark);
+    }
+    mark.textContent = n ? "★".repeat(n) : "";
+  });
+}
+
 async function boot() {
   bindUi();
   bindCamera();
   window.addEventListener("pointerdown", () => unlockAudio(), { once: true });
+  const diorama = document.getElementById("diorama");
+  if (diorama) startDiorama(diorama).catch(() => {});
   await board.ready;
   window.__tdBoard = board;
   window.__tdPreview = preview;
@@ -812,6 +919,11 @@ async function boot() {
     board.goal.dist = 14;
   }
   await loadWasm();
+  const mapParam = new URLSearchParams(location.search).get("map");
+  if (mapParam != null && ["0", "1", "2"].includes(mapParam)) {
+    document.getElementById("title").hidden = true;
+    await startGame(+mapParam, +document.getElementById("diff").value);
+  }
   registerSW();
   requestAnimationFrame(frame);
 }

@@ -127,7 +127,8 @@ pub fn make_wave(wave: u32, difficulty: u32) -> Vec<Spawn> {
     let out: Vec<Spawn> = []
     let w = if wave == 0 { 1 } else { wave }
     let hp_mul = 1.0 + (w.to_f32() - 1.0) * 0.11 + difficulty.to_f32() * 0.08
-    let count = 6 + w * 2
+    let raw = 6 + w * 2
+    let count = if raw > 36 { 36 } else { raw }
     let t: f32 = 0.15
     if w % 5 == 0 {
         out.push(Spawn { at: 0.2, kind: 5, hp_mul: hp_mul * 1.15 })
@@ -163,9 +164,11 @@ pub fn new_game(map_id: u32, difficulty: u32, seed: u64) -> Game {
     let path = path_points(map_id)
     let fly0 = point_on_path(path.0.clone(), path.1.clone(), 0.0)
     let fly1 = point_on_path(path.0.clone(), path.1.clone(), path.2)
+    let endless = (difficulty & 4) != 0
+    let diff = difficulty & 3
     Game {
         map_id: map_name_id(map_id),
-        difficulty: if difficulty > 2 { 2 } else { difficulty },
+        difficulty: if diff > 2 { 2 } else { diff },
         gold: diff_gold(difficulty),
         lives: diff_lives(difficulty),
         wave: 0,
@@ -205,12 +208,13 @@ pub fn new_game(map_id: u32, difficulty: u32, seed: u64) -> Game {
         kills: 0,
         leaked: 0,
         earned: 0,
+        endless,
     }
 }
 
 priv fn start_wave(mut g: Game, early: bool) {
     if g.phase != PHASE_PLAY || g.wave_active { return }
-    if g.wave >= MAX_WAVES { return }
+    if g.wave >= MAX_WAVES && !g.endless { return }
     if early && g.countdown > 0.2 {
         let bonus = 8 + (g.countdown.to_u32() * 2)
         g.gold += bonus
@@ -259,6 +263,7 @@ pub fn pick_target(g: Game, tower: Tower) -> i32 {
             1 => -e.dist,
             2 => e.hp,
             3 => -dist2(tower.x, tower.y, e.x, e.y),
+            4 => -e.hp,
             _ => e.dist,
         }
         if best < 0 || s > score {
@@ -483,7 +488,7 @@ priv fn tick_spawn(mut g: Game, dt: f32) {
     }
     if g.spawn_i >= g.spawns.len() && living_enemies(g) == 0 {
         g.wave_active = false
-        if g.wave >= MAX_WAVES {
+        if g.wave >= MAX_WAVES && !g.endless {
             g.phase = PHASE_WIN
             push_sfx(mut g, SFX_WIN)
         } else {
@@ -598,6 +603,33 @@ priv fn try_sell(mut g: Game) {
     push_sfx(mut g, SFX_SELL)
 }
 
+priv fn cast_meteor(mut g: Game) {
+    if g.phase != PHASE_PLAY || g.gold < 45 {
+        push_sfx(mut g, SFX_INVALID)
+        return
+    }
+    g.gold -= 45
+    let radius = 96.0
+    for i in 0..g.enemies.len() {
+        if !g.enemies[i].alive { continue }
+        if dist2(g.pointer_x, g.pointer_y, g.enemies[i].x, g.enemies[i].y) <= radius * radius {
+            apply_damage(mut g, i, 90.0, 0.0)
+        }
+    }
+    g.shake = std.f32.max(g.shake, 0.55)
+    push_sfx(mut g, SFX_BOOM)
+}
+
+priv fn call_guard(mut g: Game) {
+    if g.phase != PHASE_PLAY || g.gold < 35 {
+        push_sfx(mut g, SFX_INVALID)
+        return
+    }
+    g.gold -= 35
+    g.lives += 3
+    push_sfx(mut g, SFX_UPGRADE)
+}
+
 pub fn action_game(mut g: Game, act: u32, arg: i32) {
     match act {
         1 => {
@@ -619,7 +651,7 @@ pub fn action_game(mut g: Game, act: u32, arg: i32) {
         },
         8 => {
             let map_id = g.map_id
-            let difficulty = g.difficulty
+            let difficulty = if g.endless { g.difficulty | 4 } else { g.difficulty }
             g = new_game(map_id, difficulty, 11)
         },
         9 => {
@@ -635,10 +667,12 @@ pub fn action_game(mut g: Game, act: u32, arg: i32) {
             if g.selected_tower >= 0 {
                 let i = g.selected_tower.to_u64()
                 if i < g.towers.len() && g.towers[i].alive {
-                    g.towers[i].target_mode = ((g.towers[i].target_mode + 1) % 4)
+                    g.towers[i].target_mode = ((g.towers[i].target_mode + 1) % 5)
                 }
             }
         },
+        12 => cast_meteor(mut g),
+        13 => call_guard(mut g),
         _ => {},
     }
 }
@@ -646,7 +680,8 @@ pub fn action_game(mut g: Game, act: u32, arg: i32) {
 pub fn next_wave_preview(g: Game) -> Vec<u8> {
     let wave = if g.wave_active { g.wave } else { g.wave + 1 }
     let counts = Vec.filled<u8>(6, 0)
-    if wave == 0 || wave > MAX_WAVES { return counts }
+    if wave == 0 { return counts }
+    if wave > MAX_WAVES && !g.endless { return counts }
     let sp = make_wave(wave, g.difficulty)
     for s in sp {
         if s.kind < 6 {

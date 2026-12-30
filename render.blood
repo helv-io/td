@@ -200,7 +200,7 @@ pub fn build_hud(mut g: Game) {
     put_u32(mut g.hud, g.gold)
     put_u32(mut g.hud, g.lives)
     put_u32(mut g.hud, g.wave)
-    put_u32(mut g.hud, MAX_WAVES)
+    put_u32(mut g.hud, if g.endless { 0 } else { MAX_WAVES })
     put_u8(mut g.hud, g.phase)
     put_u8(mut g.hud, g.speed)
     put_u8(mut g.hud, if g.paused { 1 } else { 0 })

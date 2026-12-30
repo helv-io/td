@@ -1,4 +1,4 @@
-const VERSION = "td-v2.1.1";
+const VERSION = "td-v2.2.0";
 const CACHE = `td-cache-${VERSION}`;
 const PRECACHE = [
   "/",
@@ -21,6 +21,7 @@ const PRECACHE = [
   "/assets/atlas.webp",
   "/assets/button.png",
   "/assets/keyart.jpg",
+  "/assets/parchment-tile.jpg",
   "/assets/menu-sky-portrait.jpg",
   "/assets/logo.png",
   "/assets/map-0.png",
