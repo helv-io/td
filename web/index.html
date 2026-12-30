@@ -100,6 +100,7 @@
     <div class="map-sky" id="map-sky"></div>
     <div class="map-vignette"></div>
     <header class="map-ribbon">
+      <span class="map-ribbon-slot" aria-hidden="true"></span>
       <img class="map-ribbon-logo" src="/ui/logo.png" alt="TD">
       <button class="iconbtn" id="btn-settings" type="button" aria-label="Settings"><img src="/ui/icon-settings.png" alt=""><span>Settings</span></button>
     </header>
@@ -129,17 +130,23 @@
         </div>
       </article>
     </div>
-    <div class="map-dots" id="map-dots">
-      <button type="button" data-dot="0" aria-label="Greenvale"></button>
-      <button type="button" data-dot="1" aria-label="Ironridge"></button>
-      <button type="button" data-dot="2" aria-label="Frostmere"></button>
+    <div class="map-side" id="map-side">
+      <div class="map-focus-meta">
+        <strong id="map-focus-name">Greenvale</strong>
+        <span class="map-stars" id="map-focus-stars" data-stars="0">☆☆☆</span>
+      </div>
+      <div class="map-dots" id="map-dots">
+        <button type="button" data-dot="0" aria-label="Greenvale"></button>
+        <button type="button" data-dot="1" aria-label="Ironridge"></button>
+        <button type="button" data-dot="2" aria-label="Frostmere"></button>
+      </div>
+      <div class="diff-toggles toggle-group" id="diff-toggles">
+        <button type="button" data-diff="0" aria-pressed="false">Easy<img class="toggle-mark" src="/ui/icon-check.png" alt=""></button>
+        <button type="button" data-diff="1" class="on" aria-pressed="true">Normal<img class="toggle-mark" src="/ui/icon-check.png" alt=""></button>
+        <button type="button" data-diff="2" aria-pressed="false">Hard<img class="toggle-mark" src="/ui/icon-check.png" alt=""></button>
+      </div>
+      <button class="play map-play" id="btn-map-play" type="button">Play</button>
     </div>
-    <div class="diff-toggles" id="diff-toggles">
-      <button type="button" data-diff="0">Easy</button>
-      <button type="button" data-diff="1" class="on">Normal</button>
-      <button type="button" data-diff="2">Hard</button>
-    </div>
-    <button class="play map-play" id="btn-map-play" type="button">Play</button>
   </div>
 
   <div id="settings" class="overlay" hidden>
@@ -173,14 +180,18 @@
     <button class="confirm-btn no" id="btn-place-no" type="button" aria-label="Cancel placement"><img src="/ui/icon-cancel.png" alt=""><span>Cancel</span></button>
   </div>
   <div id="map-max" hidden>
+    <div class="max-top">
+      <p id="range-hint" class="range-hint" hidden>Tap a tower, then tap the map</p>
+      <button class="iconbtn max-close" id="btn-max-close" type="button" aria-label="Close preview"><img src="/ui/icon-cancel.png" alt=""></button>
+    </div>
     <canvas id="map-max-canvas"></canvas>
-    <button class="iconbtn max-close" id="btn-max-close" type="button" aria-label="Close preview"><img src="/ui/icon-cancel.png" alt=""></button>
-    <div class="max-bar">
-      <button class="tower-card" data-sim="0" type="button"><img src="/ui/btn-wood.png" alt=""><b>Bolt</b></button>
-      <button class="tower-card" data-sim="1" type="button"><img src="/ui/btn-wood.png" alt=""><b>Mortar</b></button>
-      <button class="tower-card" data-sim="2" type="button"><img src="/ui/btn-wood-b.png" alt=""><b>Frost</b></button>
-      <button class="tower-card" data-sim="3" type="button"><img src="/ui/btn-stone.png" alt=""><b>Lance</b></button>
-      <button class="tower-card" data-sim="4" type="button"><img src="/ui/btn-wood.png" alt=""><b>Banner</b></button>
+    <div class="max-bar toggle-group" id="sim-toggles">
+      <button class="tower-card" data-sim="0" type="button" aria-pressed="false"><img src="/ui/btn-wood.png" alt=""><b>Bolt</b></button>
+      <button class="tower-card" data-sim="1" type="button" aria-pressed="false"><img src="/ui/btn-wood.png" alt=""><b>Mortar</b></button>
+      <button class="tower-card" data-sim="2" type="button" aria-pressed="false"><img src="/ui/btn-wood-b.png" alt=""><b>Frost</b></button>
+      <button class="tower-card" data-sim="3" type="button" aria-pressed="false"><img src="/ui/btn-stone.png" alt=""><b>Lance</b></button>
+      <button class="tower-card" data-sim="4" type="button" aria-pressed="false"><img src="/ui/btn-wood.png" alt=""><b>Banner</b></button>
+      <button class="play sim-clear" id="btn-sim-clear" type="button">Clear</button>
     </div>
   </div>
 

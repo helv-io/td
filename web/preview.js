@@ -115,11 +115,13 @@ export class MapPreview {
 
   placeCamera(view, aspect = 16 / 9) {
     const cp = Math.cos(view.pitch);
+    const fit = aspect < 1 ? 1.55 : aspect > 1.9 ? 1.08 : 1;
+    const dist = view.dist * fit;
     view.camera.aspect = aspect;
     view.camera.position.set(
-      8.16 + Math.sin(view.yaw) * cp * view.dist,
-      0.4 + Math.sin(view.pitch) * view.dist,
-      5.1 + Math.cos(view.yaw) * cp * view.dist
+      8.16 + Math.sin(view.yaw) * cp * dist,
+      0.4 + Math.sin(view.pitch) * dist,
+      5.1 + Math.cos(view.yaw) * cp * dist
     );
     view.camera.lookAt(8.16, 0.2, 5.1);
     view.camera.updateProjectionMatrix();
@@ -151,11 +153,12 @@ export class MapPreview {
         walker.mixer.update(dt);
       }
       pulseRange(view.mark, view.t);
+      for (const sim of view.sims || []) pulseRange(sim.mark, view.t);
     }
   }
 
   hitTile(view, canvas, clientX, clientY) {
-    this.placeCamera(view);
+    this.placeCamera(view, canvas.clientWidth / Math.max(1, canvas.clientHeight));
     const rect = canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(
       ((clientX - rect.left) / rect.width) * 2 - 1,
@@ -171,33 +174,100 @@ export class MapPreview {
     };
   }
 
-  async setSim(view, kind, col, row, range) {
+  centerTile(view, canvas) {
+    const rect = canvas.getBoundingClientRect();
+    return this.hitTile(view, canvas, rect.left + rect.width / 2, rect.top + rect.height / 2) || { col: 8, row: 5 };
+  }
+
+  dropNode(view, node) {
+    if (node) view.scene.remove(node);
+  }
+
+  clearDraft(view) {
+    this.dropNode(view, view.draft?.mark);
+    this.dropNode(view, view.draft?.ghost);
+    view.draft = null;
+    view.mark = null;
+    view.ghost = null;
+  }
+
+  commitDraft(view) {
+    if (!view?.draft) return;
+    view.sims = view.sims || [];
+    view.sims.push(view.draft);
+    view.draft = null;
+    view.mark = null;
+    view.ghost = null;
+  }
+
+  clearSims(view) {
+    if (!view) return;
+    this.clearDraft(view);
+    for (const sim of view.sims || []) {
+      this.dropNode(view, sim.mark);
+      this.dropNode(view, sim.ghost);
+    }
+    view.sims = [];
+    this.sim = null;
+    this.simKind = -1;
+  }
+
+  moveDraft(view, col, row, range) {
+    if (!view?.draft) return;
+    if (view.draft.col === col && view.draft.row === row) return;
+    view.draft.col = col;
+    view.draft.row = row;
+    if (view.draft.ghost) view.draft.ghost.position.set((col + 0.5) * SPAN, 0.02, (row + 0.5) * SPAN);
+    this.dropNode(view, view.draft.mark);
+    const mark = makeRangeOverlay(col, row, range, view.tiles, SPAN, () => 0.02);
+    view.draft.mark = mark;
+    view.mark = mark;
+    view.scene.add(mark);
+    this.sim = { kind: view.draft.kind, col, row };
+  }
+
+  async setDraft(view, kind, col, row, range) {
+    view.sims = view.sims || [];
     const token = (view.simToken || 0) + 1;
     view.simToken = token;
-    if (view.mark) view.scene.remove(view.mark);
-    if (view.ghost) view.scene.remove(view.ghost);
+    this.clearDraft(view);
     const mark = makeRangeOverlay(col, row, range, view.tiles, SPAN, () => 0.02);
     view.mark = mark;
     view.scene.add(mark);
     const root = new THREE.Group();
+    const marker = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.34, 0.72, 12),
+      new THREE.MeshStandardMaterial({ color: "#f0d36a", transparent: true, opacity: 0.88, emissive: "#c9a227", emissiveIntensity: 0.35 })
+    );
+    marker.position.y = 0.38;
     const baseFile = kind === 1 ? "tower-square-bottom-a.glb" : "tower-round-bottom-a.glb";
     const base = (await loadGLB(`/models/kenney/${baseFile}`)).scene.clone(true);
     const weapon = ["weapon-turret.glb", "weapon-cannon.glb", "detail-crystal.glb", "weapon-ballista.glb", "wood-structure-high.glb"][kind];
     const gun = (await loadGLB(`/models/kenney/${weapon}`)).scene.clone(true);
     gun.position.y = 1.05;
-    root.add(base, gun);
-    root.scale.setScalar(0.48);
+    root.add(marker, base, gun);
+    root.scale.setScalar(0.86);
     root.position.set((col + 0.5) * SPAN, 0.02, (row + 0.5) * SPAN);
     root.traverse((o) => {
       if (o.isMesh && o.material) {
         o.material = o.material.clone();
         o.material.transparent = true;
-        o.material.opacity = 0.78;
+        o.material.opacity = 0.96;
       }
     });
-    if (view.simToken !== token) return;
+    if (view.simToken !== token) {
+      view.scene.remove(root);
+      view.scene.remove(mark);
+      return;
+    }
     view.ghost = root;
     view.scene.add(root);
+    view.draft = { kind, col, row, mark, ghost: root };
     this.sim = { kind, col, row };
+    this.simKind = kind;
+  }
+
+  async setSim(view, kind, col, row, range) {
+    return this.setDraft(view, kind, col, row, range);
   }
 }

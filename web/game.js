@@ -9,6 +9,7 @@ const TOWERS = [
   { name: "Lance", stats: "38 dmg · 210 rng", range: 210 },
   { name: "Banner", stats: "+18% · 108 aura", range: 108 },
 ];
+const MAPS = ["Greenvale", "Ironridge", "Frostmere"];
 const ENEMIES = [
   { name: "Runner", stats: "HP 36 · Fast" },
   { name: "Brute", stats: "HP 120 · Armor 18" },
@@ -486,7 +487,9 @@ function setConfirmBuilds(on) {
 function paintMapDifficulty() {
   const diff = +document.getElementById("diff").value;
   document.querySelectorAll("#diff-toggles [data-diff]").forEach((btn) => {
-    btn.classList.toggle("on", +btn.dataset.diff === diff);
+    const on = +btn.dataset.diff === diff;
+    btn.classList.toggle("on", on);
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
   });
   document.querySelectorAll(".map-stars").forEach((el) => {
     const n = Number(localStorage.getItem(`td.stars.${el.dataset.stars}.${diff}`) || 0);
@@ -515,6 +518,57 @@ function syncMapCarousel() {
   previewFocus = map;
   document.querySelectorAll("#map-dots button").forEach((dot, i) => dot.classList.toggle("on", i === map));
   document.getElementById("btn-map-play").dataset.start = String(map);
+  const name = document.getElementById("map-focus-name");
+  const stars = document.getElementById("map-focus-stars");
+  if (name) name.textContent = MAPS[map] || MAPS[0];
+  if (stars) {
+    stars.dataset.stars = String(map);
+    const diff = +document.getElementById("diff").value;
+    const n = Number(localStorage.getItem(`td.stars.${map}.${diff}`) || 0);
+    stars.textContent = n ? "★".repeat(n) + "☆".repeat(3 - n) : "☆☆☆";
+  }
+}
+
+function centerMapCarousel() {
+  const carousel = document.getElementById("map-carousel");
+  const slide = carousel.querySelector(`.map-slide[data-map="${previewFocus}"]`) || carousel.querySelector(".map-slide");
+  if (!slide) return;
+  const box = carousel.getBoundingClientRect();
+  const rect = slide.getBoundingClientRect();
+  carousel.scrollLeft += (rect.left + rect.width / 2) - (box.left + box.width / 2);
+  syncMapCarousel();
+}
+
+function paintSimToggles() {
+  document.querySelectorAll("#sim-toggles [data-sim]").forEach((btn) => {
+    const on = +btn.dataset.sim === preview.simKind;
+    btn.classList.toggle("active", on);
+    btn.classList.toggle("on", on);
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+}
+
+function hideRangeHint() {
+  const hint = document.getElementById("range-hint");
+  if (hint) hint.hidden = true;
+  localStorage.setItem("td.rangehint.v1", "1");
+}
+
+function showRangeHint() {
+  const hint = document.getElementById("range-hint");
+  if (!hint) return;
+  hint.hidden = localStorage.getItem("td.rangehint.v1") === "1";
+}
+
+async function armSim(kind) {
+  const view = preview.maps[previewFocus];
+  const canvas = document.getElementById("map-max-canvas");
+  if (!view || !canvas) return;
+  if (view.draft) preview.commitDraft(view);
+  const hit = preview.centerTile(view, canvas);
+  await preview.setDraft(view, kind, hit.col, hit.row, TOWERS[kind].range);
+  paintSimToggles();
+  hideRangeHint();
 }
 
 function canvasOnScreen(canvas) {
@@ -593,16 +647,8 @@ function tilesFor(map) {
 async function openMaps() {
   document.getElementById("maps").hidden = false;
   paintMapDifficulty();
-  const carousel = document.getElementById("map-carousel");
-  const first = carousel.querySelector(".map-slide");
-  if (first) {
-    requestAnimationFrame(() => {
-      const box = carousel.getBoundingClientRect();
-      const rect = first.getBoundingClientRect();
-      carousel.scrollLeft += (rect.left + rect.width / 2) - (box.left + box.width / 2);
-      syncMapCarousel();
-    });
-  }
+  previewFocus = 0;
+  requestAnimationFrame(() => centerMapCarousel());
   syncMapCarousel();
   previewOn = true;
   for (const map of [0, 1, 2]) {
@@ -610,6 +656,8 @@ async function openMaps() {
     catch (err) { console.warn("preview", map, err); }
   }
   showStars();
+  paintMapDifficulty();
+  centerMapCarousel();
 }
 
 function tickPreview(ts) {
@@ -649,28 +697,40 @@ function tickPreview(ts) {
 function bindPreviewCanvas(canvas, mapOf) {
   let last = null;
   let pinch = 0;
+  let dragged = false;
   canvas.addEventListener("pointerdown", (ev) => {
     capturePointer(canvas, ev.pointerId);
     last = { x: ev.clientX, y: ev.clientY };
+    dragged = false;
     const view = preview.maps[mapOf()];
     if (view) view.held = true;
   });
   canvas.addEventListener("pointermove", (ev) => {
     const view = preview.maps[mapOf()];
     if (!view || !last) return;
-      if (preview.simKind >= 0 && canvas.id === "map-max-canvas") {
+    const dist = Math.hypot(ev.clientX - last.x, ev.clientY - last.y);
+    if (dist > 6) dragged = true;
+    if (preview.simKind >= 0 && canvas.id === "map-max-canvas" && view.draft) {
       const hit = preview.hitTile(view, canvas, ev.clientX, ev.clientY);
-      if (hit) preview.setSim(view, preview.simKind, hit.col, hit.row, TOWERS[preview.simKind].range);
+      if (hit) preview.moveDraft(view, hit.col, hit.row, TOWERS[preview.simKind].range);
       return;
     }
     view.yaw -= (ev.clientX - last.x) * 0.008;
     view.pitch = Math.max(0.45, Math.min(1.2, view.pitch + (ev.clientY - last.y) * 0.006));
     last = { x: ev.clientX, y: ev.clientY };
   });
-  canvas.addEventListener("pointerup", () => {
-    last = null;
+  canvas.addEventListener("pointerup", (ev) => {
     const view = preview.maps[mapOf()];
     if (view) view.held = false;
+    if (preview.simKind >= 0 && canvas.id === "map-max-canvas" && view && !dragged) {
+      const hit = preview.hitTile(view, canvas, ev.clientX, ev.clientY);
+      if (hit) {
+        if (view.draft) preview.moveDraft(view, hit.col, hit.row, TOWERS[preview.simKind].range);
+        else preview.setDraft(view, preview.simKind, hit.col, hit.row, TOWERS[preview.simKind].range);
+      }
+    }
+    last = null;
+    dragged = false;
   });
   canvas.addEventListener("wheel", (ev) => {
     ev.preventDefault();
@@ -705,6 +765,7 @@ function bindUi() {
     btn.onclick = () => {
       document.getElementById("diff").value = btn.dataset.diff;
       paintMapDifficulty();
+      syncMapCarousel();
     };
   });
   const carousel = document.getElementById("map-carousel");
@@ -724,19 +785,32 @@ function bindUi() {
   document.querySelectorAll("[data-max]").forEach((btn) => {
     btn.onclick = () => {
       previewFocus = +btn.dataset.max;
-      preview.simKind = -1;
+      const view = preview.maps[previewFocus];
+      preview.clearSims(view);
+      paintSimToggles();
       document.getElementById("map-max").hidden = false;
+      showRangeHint();
       unlockAudio();
       playMusic(biomeOf(previewFocus), 0.45);
     };
   });
   document.querySelectorAll("[data-sim]").forEach((btn) => {
-    btn.onclick = () => { preview.simKind = +btn.dataset.sim; };
+    btn.onclick = () => { armSim(+btn.dataset.sim); };
   });
+  document.getElementById("btn-sim-clear").onclick = () => {
+    preview.clearSims(preview.maps[previewFocus]);
+    paintSimToggles();
+    showRangeHint();
+  };
   document.getElementById("btn-max-close").onclick = () => {
     document.getElementById("map-max").hidden = true;
+    preview.clearSims(preview.maps[previewFocus]);
+    paintSimToggles();
     playMusic("menu", 1);
   };
+  window.addEventListener("resize", () => {
+    if (!document.getElementById("maps").hidden) centerMapCarousel();
+  });
   document.querySelectorAll(".map-live").forEach((canvas) => bindPreviewCanvas(canvas, () => +canvas.dataset.map));
   bindPreviewCanvas(document.getElementById("map-max-canvas"), () => previewFocus);
   const savedConfirm = localStorage.getItem("td.confirm");
@@ -768,7 +842,7 @@ function bindUi() {
     clearGhost();
     if (handle) wasm.td_action(handle, 10, 0);
   };
-  document.querySelectorAll(".tower-card").forEach((btn) => {
+  document.querySelectorAll(".dock .tower-card").forEach((btn) => {
     btn.onclick = () => { unlockAudio(); if (handle) wasm.td_action(handle, 1, +btn.dataset.kind); };
     btn.addEventListener("pointerdown", (ev) => {
       capturePointer(btn, ev.pointerId);
