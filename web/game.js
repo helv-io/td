@@ -299,9 +299,11 @@ function refreshHud() {
     if (armed !== "sell" && sellCost) sellCost.textContent = `${hud.sel.sell}`;
     sellBtn.querySelector("span").textContent = armed === "sell" ? "OK" : "Sell";
     sellBtn.querySelector("img").src = "/ui/icon-sell.png";
+    lastInspectHud = hud;
     placeInspect(hud);
   } else {
     sheet.hidden = true;
+    lastInspectHud = null;
     armed = null;
     if (!ghost) board.clearMarks();
   }
@@ -619,6 +621,7 @@ function bindCamera() {
   });
 }
 
+let lastInspectHud = null;
 let ghost = null;
 let armed = null;
 let aimingMeteor = false;
@@ -1131,6 +1134,18 @@ function rectsOverlap(a, b, gap = 8) {
   return !(a.right + gap <= b.left || a.left >= b.right + gap || a.bottom + gap <= b.top || a.top >= b.bottom + gap);
 }
 
+function towerScreenBox(tower) {
+  const at = board.screenOf(tower.col, tower.row);
+  const edge = board.screenOf(tower.col + 0.42, tower.row);
+  const radius = Math.max(26, Math.hypot(edge.x - at.x, edge.y - at.y) * 1.55);
+  return {
+    left: at.x - radius,
+    right: at.x + radius,
+    top: at.y - radius * 1.35,
+    bottom: at.y + radius * 0.75,
+  };
+}
+
 function placeInspect(hud) {
   const sheet = document.getElementById("inspect");
   if (!sheet || sheet.hidden || !world || !hud?.hasSel) return;
@@ -1150,6 +1165,8 @@ function placeInspect(hud) {
   const buildBox = build && getComputedStyle(build).display !== "none" ? build.getBoundingClientRect() : null;
   const confirm = document.getElementById("place-confirm");
   const confirmBox = confirm && !confirm.hidden ? confirm.getBoundingClientRect() : null;
+  const toast = document.getElementById("toast");
+  const toastBox = toast && !toast.hidden ? toast.getBoundingClientRect() : null;
   sheet.style.visibility = "hidden";
   sheet.hidden = false;
   const box = sheet.getBoundingClientRect();
@@ -1165,28 +1182,59 @@ function placeInspect(hud) {
     viewH - safe.bottom
   );
   const portrait = viewW <= 820 && viewH >= viewW;
-  let left;
-  let top;
-  if (portrait) {
-    left = Math.max(safe.left, (viewW - w) / 2);
-    top = Math.max(minTop, floor - h);
-  } else {
-    const at = board.screenOf(tower.col, tower.row);
-    const candidates = [
-      { left: at.x - w / 2, top: at.y - h - 18 },
-      { left: at.x - w / 2, top: at.y + 28 },
-      { left: at.x + 28, top: at.y - h / 2 },
-      { left: at.x - w - 28, top: at.y - h / 2 },
-    ];
-    const blockers = [topbar, dockBox, actions, buildBox, confirmBox].filter(Boolean);
-    const fits = (cand) => {
-      const r = { left: cand.left, top: cand.top, right: cand.left + w, bottom: cand.top + h };
-      if (r.left < safe.left || r.top < minTop || r.right > viewW - safe.right || r.bottom > floor) return false;
-      return blockers.every((b) => !rectsOverlap(r, b));
-    };
-    const pick = candidates.find(fits) || candidates[0];
-    left = Math.max(safe.left, Math.min(viewW - safe.right - w, pick.left));
-    top = Math.max(minTop, Math.min(floor - h, pick.top));
+  const towerBoxes = world.towers.map((t) => towerScreenBox(t));
+  const selectedBox = towerScreenBox(tower);
+  const blockers = [topbar, dockBox, actions, buildBox, confirmBox, toastBox, ...towerBoxes].filter(Boolean);
+  const at = board.screenOf(tower.col, tower.row);
+  const rightRoom = viewW - safe.right - selectedBox.right;
+  const leftRoom = selectedBox.left - safe.left;
+  const sideFirst = rightRoom >= leftRoom
+    ? [
+        { left: selectedBox.right + 12, top: at.y - h / 2 },
+        { left: selectedBox.left - w - 12, top: at.y - h / 2 },
+      ]
+    : [
+        { left: selectedBox.left - w - 12, top: at.y - h / 2 },
+        { left: selectedBox.right + 12, top: at.y - h / 2 },
+      ];
+  const candidates = portrait
+    ? [
+        { left: Math.max(safe.left, (viewW - w) / 2), top: selectedBox.top - h - 10 },
+        { left: Math.max(safe.left, (viewW - w) / 2), top: selectedBox.bottom + 10 },
+        ...sideFirst,
+        { left: Math.max(safe.left, (viewW - w) / 2), top: floor - h },
+      ]
+    : [
+        ...sideFirst,
+        { left: selectedBox.right + 12, top: selectedBox.top - h - 8 },
+        { left: selectedBox.left - w - 12, top: selectedBox.top - h - 8 },
+        { left: selectedBox.right + 12, top: selectedBox.bottom + 8 },
+        { left: selectedBox.left - w - 12, top: selectedBox.bottom + 8 },
+      ];
+  const fits = (cand) => {
+    const r = { left: cand.left, top: cand.top, right: cand.left + w, bottom: cand.top + h };
+    if (r.left < safe.left || r.top < minTop || r.right > viewW - safe.right || r.bottom > floor) return false;
+    return blockers.every((b) => !rectsOverlap(r, b, 6));
+  };
+  if (toastBox) {
+    candidates.unshift({ left: selectedBox.right + 12, top: toastBox.bottom + 8 });
+    candidates.unshift({ left: selectedBox.left - w - 12, top: toastBox.bottom + 8 });
+  }
+  const pick = candidates.find(fits) || sideFirst.find((cand) => {
+    const r = { left: cand.left, top: cand.top, right: cand.left + w, bottom: cand.top + h };
+    return !rectsOverlap(r, selectedBox, 4);
+  }) || { left: Math.max(safe.left, (viewW - w) / 2), top: Math.max(minTop, floor - h) };
+  let left = Math.max(safe.left, Math.min(viewW - safe.right - w, pick.left));
+  let top = Math.max(minTop, Math.min(floor - h, pick.top));
+  if (toastBox && rectsOverlap({ left, top, right: left + w, bottom: top + h }, toastBox, 4)) {
+    top = Math.min(floor - h, toastBox.bottom + 8);
+  }
+  const placed = { left, top, right: left + w, bottom: top + h };
+  if (rectsOverlap(placed, selectedBox, 4)) {
+    left = rightRoom >= leftRoom
+      ? Math.min(viewW - safe.right - w, selectedBox.right + 12)
+      : Math.max(safe.left, selectedBox.left - w - 12);
+    top = Math.max(minTop, Math.min(floor - h, at.y - h / 2));
   }
   sheet.style.left = `${Math.round(left)}px`;
   sheet.style.top = `${Math.round(top)}px`;
@@ -1269,11 +1317,22 @@ function unlockAch(id) {
   if (row) showToast(row.label.replace(/:.*$/, " unlocked"));
 }
 
+function placeToast() {
+  const toast = document.getElementById("toast");
+  if (!toast || toast.hidden) return;
+  const topbar = document.querySelector(".topbar")?.getBoundingClientRect();
+  const preview = document.getElementById("preview")?.getBoundingClientRect();
+  const top = Math.max(topbar ? topbar.bottom : 0, preview ? preview.bottom : 0) + 8;
+  toast.style.top = `${Math.round(top)}px`;
+  if (lastInspectHud) placeInspect(lastInspectHud);
+}
+
 function showToast(text) {
   const toast = document.getElementById("toast");
   if (!toast) return;
   toast.hidden = false;
   toast.textContent = text;
+  placeToast();
   clearTimeout(showToast.timer);
   showToast.timer = setTimeout(() => { toast.hidden = true; }, 2200);
 }
