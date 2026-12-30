@@ -4,57 +4,61 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
   <title>TD</title>
-  <meta name="description" content="Tower defense written in Blood, compiled to WebAssembly.">
-  <meta name="theme-color" content="#1a4a3c">
-  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#c9843a">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="TD">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/favicon.ico" sizes="any">
-  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
+  <link rel="icon" href="/favicon.ico">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-  <link rel="apple-touch-startup-image" href="/assets/splash.png">
   <link rel="stylesheet" href="/styles.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "/vendor/three.module.js"
+    }
+  }
+  </script>
 </head>
 <body>
-  <div id="app">
-    <header id="topbar">
-      <div class="stat"><span>Gold</span><strong id="gold">0</strong></div>
-      <div class="stat"><span>Lives</span><strong id="lives">0</strong></div>
-      <div class="stat"><span>Wave</span><strong id="wave">0/20</strong></div>
-      <div class="stat grow"><span>Next</span><strong id="preview">-</strong></div>
-      <button id="btn-pause" type="button">Pause</button>
-      <button id="btn-speed" type="button">1x</button>
-      <button id="btn-mute" type="button">Sound</button>
-    </header>
-    <main id="stage">
-      <canvas id="view" width="1024" height="640"></canvas>
-      <div id="banner" hidden></div>
-    </main>
-    <footer id="dock">
-      <div id="shop"></div>
-      <div class="rowline">
-        <div id="inspect" hidden>
-          <div id="inspect-title">Tower</div>
-          <div id="inspect-stats"></div>
-          <button id="btn-upgrade" type="button">Upgrade</button>
-          <button id="btn-target" type="button">Target</button>
-          <button id="btn-sell" type="button">Sell</button>
-        </div>
-        <div class="actions">
-          <button id="btn-wave" type="button">Call wave</button>
-          <button id="btn-cancel" type="button">Cancel</button>
-          <button id="btn-menu" type="button">Menu</button>
-        </div>
-      </div>
-    </footer>
+  <canvas id="view"></canvas>
+
+  <div id="hud" hidden>
+    <div class="topbar">
+      <div class="chip"><img src="/ui/icon-coin.png" alt=""><strong id="gold">0</strong></div>
+      <div class="chip"><img src="/ui/icon-heart.png" alt=""><strong id="lives">0</strong></div>
+      <div class="chip"><img src="/ui/icon-wave.png" alt=""><strong id="wave">0/20</strong></div>
+      <div class="chip fps" id="fps">60 fps</div>
+      <button class="iconbtn" id="btn-pause" type="button"><img src="/ui/icon-pause.png" alt=""><span>Pause</span></button>
+      <button class="iconbtn" id="btn-speed" type="button"><img src="/ui/icon-fast.png" alt=""><span>1x</span></button>
+      <button class="iconbtn" id="btn-mute" type="button"><img src="/ui/icon-speaker.png" alt=""><span>Sound</span></button>
+      <button class="iconbtn" id="btn-book" type="button"><img src="/ui/icon-book.png" alt=""><span>Book</span></button>
+    </div>
+    <div class="dock">
+      <button class="tower-card" data-kind="0" type="button"><img src="/ui/btn-wood.png" alt=""><b>Bolt</b><small>70</small></button>
+      <button class="tower-card" data-kind="1" type="button"><img src="/ui/btn-wood.png" alt=""><b>Mortar</b><small>120</small></button>
+      <button class="tower-card" data-kind="2" type="button"><img src="/ui/btn-wood-b.png" alt=""><b>Frost</b><small>95</small></button>
+      <button class="tower-card" data-kind="3" type="button"><img src="/ui/btn-stone.png" alt=""><b>Lance</b><small>150</small></button>
+      <button class="tower-card" data-kind="4" type="button"><img src="/ui/btn-wood.png" alt=""><b>Banner</b><small>130</small></button>
+      <button class="iconbtn" id="btn-wave" type="button"><img src="/ui/icon-wave.png" alt=""><span>Wave</span></button>
+      <button class="iconbtn" id="btn-menu" type="button"><img src="/ui/btn-stone.png" alt=""><span>Maps</span></button>
+      <button class="iconbtn" id="btn-quality" type="button"><img src="/ui/btn-wood-b.png" alt=""><span>high</span></button>
+    </div>
+    <div id="inspect" class="sheet" hidden>
+      <div id="inspect-title">Tower</div>
+      <div id="inspect-stats"></div>
+      <button class="iconbtn" id="btn-upgrade" type="button"><img src="/ui/icon-upgrade.png" alt=""><span>Upgrade</span></button>
+      <button class="iconbtn" id="btn-sell" type="button"><img src="/ui/icon-sell.png" alt=""><span>Sell</span></button>
+    </div>
   </div>
 
-  <div id="menu" class="overlay">
-    <div class="card title-card">
-      <img class="logo" src="/assets/logo.png" alt="TD">
-      <p>Hold the path. Build, upgrade, and call waves early for bonus gold.</p>
+  <div id="banner" hidden></div>
+  <div id="info" class="sheet" hidden>Drag to pan, pinch to zoom, twist to rotate. Long-press for this note.</div>
+
+  <div id="title" class="overlay">
+    <img class="keyart" src="/assets/keyart.jpg" alt="">
+    <div class="title-stack">
+      <img class="logo" src="/ui/logo.png" alt="TD">
       <label>Difficulty
         <select id="diff">
           <option value="0">Easy</option>
@@ -62,43 +66,27 @@
           <option value="2">Hard</option>
         </select>
       </label>
-      <select id="map" hidden></select>
-      <div id="records">No runs yet. Clear a map to record stars.</div>
-      <button id="btn-play" type="button">Play</button>
-      <button id="btn-install" type="button" hidden>Install</button>
-      <label class="row">Music <input id="vol-music" type="range" min="0" max="100" value="55"></label>
-      <label class="row">Effects <input id="vol-sfx" type="range" min="0" max="100" value="80"></label>
+      <button class="play" id="btn-play" type="button">Play</button>
     </div>
   </div>
 
   <div id="maps" class="overlay" hidden>
-    <div class="card map-card-wrap">
-      <h2>Choose a map</h2>
-      <div class="map-grid">
-        <button class="map-card" type="button" data-map="0">
-          <img src="/assets/map-0.png" alt="">
-          <strong>Greenvale</strong>
-          <span>Meadow</span>
-        </button>
-        <button class="map-card" type="button" data-map="1">
-          <img src="/assets/map-1.png" alt="">
-          <strong>Ironridge</strong>
-          <span>Desert</span>
-        </button>
-        <button class="map-card" type="button" data-map="2">
-          <img src="/assets/map-2.png" alt="">
-          <strong>Frostmere</strong>
-          <span>Snow</span>
-        </button>
-      </div>
+    <div class="panel">
+      <h2>Choose a road</h2>
+      <button class="map-card" data-map="0" type="button"><img src="/assets/map-0.png" alt=""><strong>Greenvale</strong><span>Meadow</span></button>
+      <button class="map-card" data-map="1" type="button"><img src="/assets/map-1.png" alt=""><strong>Ironridge</strong><span>Desert</span></button>
+      <button class="map-card" data-map="2" type="button"><img src="/assets/map-2.png" alt=""><strong>Frostmere</strong><span>Snow</span></button>
     </div>
   </div>
 
-  <div id="update" class="toast" hidden>
-    Update available
-    <button id="btn-update" type="button">Reload</button>
+  <div id="compendium" class="overlay" hidden>
+    <div class="panel wide">
+      <button class="iconbtn" id="btn-close-book" type="button"><img src="/ui/icon-book.png" alt=""><span>Close</span></button>
+      <div id="compendium-body"></div>
+    </div>
   </div>
 
-  <script src="/host.js"></script>
+  <div id="update" class="toast" hidden>Update available <button id="btn-update" type="button">Reload</button></div>
+  <script type="module" src="/game.js"></script>
 </body>
 </html>

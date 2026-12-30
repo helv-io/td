@@ -1,10 +1,15 @@
-const VERSION = "td-v1.1.0";
+const VERSION = "td-v2.0.0";
 const CACHE = `td-cache-${VERSION}`;
 const PRECACHE = [
   "/",
   "/index.html",
   "/styles.css",
-  "/host.js",
+  "/game.js",
+  "/render3d.js",
+  "/vendor/three.module.js",
+  "/ui/logo.png",
+  "/ui/panel.png",
+  "/assets/keyart.jpg",
   "/td.wasm",
   "/manifest.webmanifest",
   "/favicon.ico",
