@@ -521,12 +521,8 @@ pub fn pointer_game(mut g: Game, x: f32, y: f32, kind: u32) {
     let row = (y / TILE).to_i32()
     g.hover_col = col
     g.hover_row = row
-    if kind == 1 {
-        if g.selected_kind >= 0 {
-            try_place(mut g, col, row)
-        } else {
-            select_at(mut g, col, row)
-        }
+    if kind == 1 && g.selected_kind < 0 {
+        select_at(mut g, col, row)
     }
 }
 

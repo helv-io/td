@@ -1,9 +1,12 @@
-const VERSION = "td-v2.0.1";
+const VERSION = "td-v2.0.2";
 const CACHE = `td-cache-${VERSION}`;
 const PRECACHE = [
   "/",
   "/favicon.ico",
   "/game.js",
+  "/preview.js",
+  "/fonts/cinzel-decorative.woff2",
+  "/fonts/nunito.woff2",
   "/host.js",
   "/index.html",
   "/manifest.webmanifest",

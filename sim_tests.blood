@@ -69,6 +69,7 @@ test "economy starts by difficulty and sell refunds" {
     assert easy.lives > hard.lives
     action_game(mut easy, 1, 0)
     pointer_game(mut easy, 64.0 * 5.0 + 10.0, 64.0 * 5.0 + 10.0, 1)
+    action_game(mut easy, 2, 0)
     let placed = easy.selected_tower >= 0
     if placed {
         let before = easy.gold
