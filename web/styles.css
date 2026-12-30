@@ -293,6 +293,9 @@ button:focus-visible {
 }
 .tip p, #info { margin: 0; color: var(--cream); text-shadow: 0 1px 0 #1a1008, 0 2px 6px #000; }
 #hint .play { min-height: 52px; margin-top: 8px; font-size: 16px; }
+.hint-actions { display: flex; gap: 8px; justify-content: center; }
+.toast.achieve { top: calc(72px + var(--safe-top)); bottom: auto; }
+#btn-meteor small, #btn-guard small { display: block; color: #f2dc85; font-size: 12px; }
 .toast {
   position: fixed; right: calc(12px + var(--safe-right)); bottom: calc(12px + var(--safe-bot));
   left: auto;

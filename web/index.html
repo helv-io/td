@@ -7,9 +7,11 @@
   <meta name="description" content="Tower defense on a floating island.">
   <meta property="og:title" content="TD">
   <meta property="og:description" content="Tower defense on a floating island.">
-  <meta property="og:image" content="/assets/keyart.jpg">
+  <meta property="og:image" content="/assets/og.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:image" content="/assets/keyart.jpg">
+  <meta name="twitter:image" content="/assets/og.jpg">
   <meta name="theme-color" content="#8ebfe0">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -48,8 +50,8 @@
     </div>
     <div class="actions" id="actions">
       <button class="iconbtn" id="btn-wave" type="button"><img src="/ui/icon-wave.png" alt=""><span>Wave</span></button>
-      <button class="iconbtn" id="btn-meteor" type="button" aria-label="Meteor"><img src="/ui/icon-wave.png" alt=""><span>Meteor</span></button>
-      <button class="iconbtn" id="btn-guard" type="button" aria-label="Guard"><img src="/ui/icon-heart.png" alt=""><span>Guard</span></button>
+      <button class="iconbtn" id="btn-meteor" type="button" aria-label="Meteor"><img src="/ui/icon-wave.png" alt=""><span>Meteor</span><small>45</small></button>
+      <button class="iconbtn" id="btn-guard" type="button" aria-label="Guard"><img src="/ui/icon-heart.png" alt=""><span>Guard</span><small>35</small></button>
       <button class="iconbtn" id="btn-menu" type="button" aria-label="Maps"><img src="/ui/icon-expand.png" alt=""><span>Maps</span></button>
       <button class="iconbtn" id="btn-quality" type="button"><img src="/ui/icon-fast.png" alt=""><span>high</span></button>
     </div>
@@ -74,8 +76,12 @@
   <div id="info" class="glass tip" hidden></div>
   <div id="hint" class="glass tip" hidden>
     <p id="hint-text">Drag the ground. Pinch to zoom.</p>
-    <button class="play" id="btn-hint" type="button">Next</button>
+    <div class="hint-actions">
+      <button class="play" id="btn-hint" type="button">Next</button>
+      <button class="play" id="btn-hint-skip" type="button">Skip</button>
+    </div>
   </div>
+  <div id="toast" class="toast achieve" hidden></div>
 
   <div id="title" class="overlay">
     <img class="keyart landscape-art" src="/assets/keyart.jpg" alt="">
