@@ -4,6 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
   <title>TD</title>
+  <meta name="description" content="Tower defense on a floating island.">
+  <meta property="og:title" content="TD">
+  <meta property="og:description" content="Tower defense on a floating island.">
+  <meta property="og:image" content="/assets/keyart.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="/assets/keyart.jpg">
   <meta name="theme-color" content="#8ebfe0">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -42,6 +48,8 @@
     </div>
     <div class="actions" id="actions">
       <button class="iconbtn" id="btn-wave" type="button"><img src="/ui/icon-wave.png" alt=""><span>Wave</span></button>
+      <button class="iconbtn" id="btn-meteor" type="button" aria-label="Meteor"><img src="/ui/icon-wave.png" alt=""><span>Meteor</span></button>
+      <button class="iconbtn" id="btn-guard" type="button" aria-label="Guard"><img src="/ui/icon-heart.png" alt=""><span>Guard</span></button>
       <button class="iconbtn" id="btn-menu" type="button" aria-label="Maps"><img src="/ui/icon-expand.png" alt=""><span>Maps</span></button>
       <button class="iconbtn" id="btn-quality" type="button"><img src="/ui/icon-fast.png" alt=""><span>high</span></button>
     </div>
@@ -50,6 +58,7 @@
         <div id="inspect-title">Tower</div>
         <div id="inspect-stats"></div>
       </div>
+      <button class="iconbtn" id="btn-aim" type="button"><span>First</span></button>
       <button class="iconbtn" id="btn-upgrade" type="button"><img src="/ui/icon-upgrade.png" alt=""><span>Upgrade</span></button>
       <button class="iconbtn" id="btn-sell" type="button"><img src="/ui/icon-sell.png" alt=""><span>Sell</span></button>
     </div>
@@ -57,12 +66,15 @@
 
   <div id="banner" class="ribbon" hidden>
     <h2 id="banner-title">The island holds.</h2>
+    <button class="play" id="btn-share" type="button">Share</button>
     <button class="play" id="btn-banner-maps" type="button">Maps</button>
   </div>
+  <div id="hurt"></div>
+  <div id="coins"></div>
   <div id="info" class="glass tip" hidden></div>
   <div id="hint" class="glass tip" hidden>
-    <p>Drag the ground. Pinch to zoom.</p>
-    <button class="play" id="btn-hint" type="button">Got it</button>
+    <p id="hint-text">Drag the ground. Pinch to zoom.</p>
+    <button class="play" id="btn-hint" type="button">Next</button>
   </div>
 
   <div id="title" class="overlay">
@@ -79,6 +91,7 @@
           </select>
         </label>
         <button class="play" id="btn-play" type="button">Play</button>
+        <button class="play" id="btn-share-title" type="button">Share</button>
       </div>
     </div>
   </div>
@@ -138,6 +151,11 @@
         <span class="toggle-track" aria-hidden="true"><span class="toggle-knob"></span></span>
         <span class="toggle-label">Confirm builds</span>
       </button>
+      <button class="toggle" id="opt-endless" type="button" role="switch" aria-checked="false">
+        <span class="toggle-track" aria-hidden="true"><span class="toggle-knob"></span></span>
+        <span class="toggle-label">Endless</span>
+      </button>
+      <div id="achievements"></div>
       <button class="play" id="btn-settings-close" type="button">Done</button>
     </div>
   </div>

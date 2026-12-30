@@ -112,3 +112,37 @@ test "tick advances enemies along the path" {
     assert g.wave == 1
     assert moved
 }
+
+test "endless continues after the last campaign wave" {
+    let g = new_game(0, 5, 3)
+    assert g.endless
+    assert g.difficulty == 1
+    g.wave = 20
+    action_game(mut g, 5, 0)
+    assert g.wave == 21
+    assert g.phase == PHASE_PLAY
+}
+
+test "weakest targeting prefers the hurt enemy" {
+    let g = new_game(0, 1, 4)
+    place_enemy(mut g, 0, 1.0, false, 0.0)
+    place_enemy(mut g, 0, 1.0, false, 0.0)
+    g.enemies[0].hp = 30.0
+    g.enemies[1].hp = 8.0
+    g.enemies[0].x = 200.0
+    g.enemies[0].y = 200.0
+    g.enemies[1].x = 210.0
+    g.enemies[1].y = 200.0
+    let tower = Tower { alive: true, kind: 0, tier: 0, col: 3, row: 3, x: 200.0, y: 200.0, cd: 0.0, invested: 70, target_mode: 4, angle: 0.0 }
+    assert pick_target(g, tower) == 1
+}
+
+test "meteor spends gold and guard restores lives" {
+    let g = new_game(0, 1, 2)
+    let gold = g.gold
+    let lives = g.lives
+    action_game(mut g, 12, 0)
+    assert g.gold == gold - 45
+    action_game(mut g, 13, 0)
+    assert g.lives == lives + 3
+}

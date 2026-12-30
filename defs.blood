@@ -213,6 +213,7 @@ pub struct Game {
     pub kills: u32
     pub leaked: u32
     pub earned: u32
+    pub endless: bool
 }
 
 pub fn tower_base(kind: u8) -> TowerDef {
