@@ -56,7 +56,7 @@ h1, h2, .play, .logo, .tagline, .map-card strong, .entry strong, #inspect-title,
 .chip img, .iconbtn img { width: 26px; height: 26px; object-fit: contain; }
 .tower-card img, #btn-upgrade img, #btn-sell img { width: 36px; height: 36px; object-fit: contain; }
 #btn-upgrade, #btn-sell { min-width: 68px; min-height: 74px; gap: 2px; }
-#btn-upgrade span, #btn-sell span { display: block; font-size: 11px; line-height: 1; }
+#btn-upgrade .btn-label, #btn-sell .btn-label { display: block; font-size: 12px; line-height: 1; }
 #btn-upgrade small, #btn-sell small { color: #f0d36a; font-size: 12px; line-height: 1; }
 #btn-upgrade.locked { filter: grayscale(.7) brightness(.78); }
 #btn-upgrade.locked small { color: #c8c2b4; }
@@ -120,13 +120,13 @@ button:focus-visible {
   padding: 8px 10px; min-width: min(340px, calc(100vw - 24px)); max-width: min(440px, calc(100vw - 24px));
   display: flex; gap: 8px; align-items: center; color: var(--ink);
 }
-.inspect-copy { min-width: 0; flex: 1 1 auto; }
+.inspect-copy { min-width: 11ch; flex: 0 0 auto; }
 #inspect-title { font-size: 18px; white-space: nowrap; display: flex; align-items: center; gap: 8px; }
-#inspect-stats { max-width: 32ch; }
+#inspect-stats { max-width: 18ch; white-space: pre-line; line-height: 1.25; font-size: 14px; }
 .tier-pips { display: inline-flex; gap: 3px; }
 .tier-pips i { width: 8px; height: 8px; border-radius: 50%; background: #c8b48a; display: block; }
 .tier-pips i.on { background: #b8862a; }
-#btn-aim span { display: block; font-size: 10px; line-height: 1.05; max-width: 8ch; white-space: normal; }
+#btn-aim .btn-label { display: block; font-size: 12px; line-height: 1.05; max-width: 8ch; white-space: nowrap; }
 #btn-upgrade.locked small[hidden], #btn-upgrade small[hidden] { display: none; }
 .overlay {
   position: fixed; inset: 0; display: grid; place-items: center;
@@ -281,7 +281,7 @@ button:focus-visible {
 .map-card span, .entry span, .entry p, .locked p { display: block; margin: 2px 0 0; max-width: 42ch; }
 .ribbon, .tip {
   position: fixed; left: 50%; transform: translateX(-50%);
-  z-index: 5; width: min(420px, calc(100vw - 24px));
+  z-index: 8; width: min(420px, calc(100vw - 24px));
   text-align: center;
 }
 .ribbon {
@@ -398,10 +398,12 @@ select { font: inherit; padding: 6px 10px; border: 0; border-radius: 8px; backgr
 }
 .map-max {
   position: absolute; right: 12%; top: 21%; z-index: 3;
-  width: 42px; height: 42px; border: 0; padding: 0;
-  background: rgba(22, 14, 10, .55); border-radius: 50%;
+  width: 44px; height: 44px; border: 0; padding: 0;
+  display: grid; place-items: center;
+  background: url("/ui/btn-wood.png") center/contain no-repeat;
+  border-radius: 50%;
 }
-.map-max img { width: 26px; height: 26px; }
+.map-max img { width: 56%; height: 56%; object-fit: contain; }
 .map-nameplate {
   position: absolute; left: 16%; right: 16%; bottom: 7.5%; height: 12%;
   z-index: 3; display: flex; align-items: center; justify-content: center; gap: 10px;
@@ -492,12 +494,12 @@ select { font: inherit; padding: 6px 10px; border: 0; border-radius: 8px; backgr
   .screen-ribbon h2 { font-size: 26px; }
   .chip { padding: 5px 8px; }
   .chip img { width: 18px; height: 18px; }
-  .iconbtn span { display: none; }
-  #btn-upgrade span, #btn-sell span, #btn-aim span { display: block; font-size: 10px; }
-  .iconbtn img { width: 28px; height: 28px; }
-  .confirm-btn span { display: block; font-size: 12px; }
-  .map-actions .iconbtn span, .max-bar .iconbtn span, #btn-settings span { display: block; font-size: 11px; }
-  .tower-card b { display: block; font-size: 10px; line-height: 1; }
+  .iconbtn .btn-label, .iconbtn .btn-cost { display: none; }
+  #btn-upgrade .btn-label, #btn-sell .btn-label, #btn-aim .btn-label { display: block; font-size: 12px; }
+  .iconbtn .btn-icon { width: 58%; height: 58%; }
+  .confirm-btn .btn-label { display: block; font-size: 12px; }
+  .map-actions .iconbtn .btn-label, .max-bar .iconbtn .btn-label, #btn-settings .btn-label { display: block; font-size: 12px; }
+  .tower-card b { display: block; font-size: 12px; line-height: 1; }
   .iconbtn, .tower-card { min-width: 48px; min-height: 48px; padding: 4px; }
   .tower-card img { width: 36px; height: 36px; }
   .tower-card { min-width: 54px; min-height: 62px; }
@@ -505,10 +507,10 @@ select { font: inherit; padding: 6px 10px; border: 0; border-radius: 8px; backgr
   .actions { bottom: calc(128px + var(--safe-bot)); }
   .dock.open { display: flex; }
   .build-toggle { display: grid; }
-  .preview { top: calc(64px + var(--safe-top)); font-size: 13px; }
-  .toast.achieve { top: calc(112px + var(--safe-top)); }
-  .sheet { padding: 12px 12px; min-width: min(300px, calc(100vw - 16px)); }
-  #inspect-stats { white-space: normal; }
+  .preview { top: calc(160px + var(--safe-top)); font-size: 13px; }
+  .toast.achieve { top: calc(208px + var(--safe-top)); }
+  .sheet { padding: 12px 12px; min-width: 0; max-width: calc(100vw - 84px - var(--safe-left) - var(--safe-right)); }
+  #inspect-stats { white-space: pre-line; }
   .panel { padding: 10px 8px 14px; }
   #compendium-body { padding: 8px 16px 20px 20px; }
   #compendium .panel { gap: 12px; }
@@ -560,7 +562,7 @@ select { font: inherit; padding: 6px 10px; border: 0; border-radius: 8px; backgr
     aspect-ratio: 1056 / 826;
   }
   .map-ribbon .iconbtn { min-width: 40px; min-height: 40px; padding: 2px; }
-  .map-ribbon .iconbtn .btn-label { display: none; }
+  .map-ribbon .iconbtn .btn-label { display: block; font-size: 12px; }
   .map-ribbon { grid-template-columns: 8px 1fr 48px; }
   #compendium .panel { max-height: calc(100dvh - 16px); }
   .map-nameplate {
@@ -598,13 +600,15 @@ select { font: inherit; padding: 6px 10px; border: 0; border-radius: 8px; backgr
   .title-stack { min-height: 0; grid-template-rows: auto auto; align-items: center; }
   .logo { width: min(280px, 46vw); }
   .dock { transform: none; right: calc(64px + var(--safe-right)); }
-  .sheet { max-width: min(340px, calc(100vw - 92px)); min-width: 0; }
+  .sheet { max-width: min(430px, calc(100vw - 88px)); min-width: min(360px, calc(100vw - 88px)); }
   .sheet .btn-frame { width: 40px; height: 40px; }
+  .inspect-copy { min-width: 12ch; }
+  #inspect-stats { white-space: pre-line; font-size: 13px; }
   .actions { top: calc(56px + var(--safe-top)); bottom: auto; gap: 4px; }
   .actions .btn-frame, .build-toggle .btn-frame { width: 36px; height: 36px; }
   .preview { right: calc(72px + var(--safe-right)); top: calc(8px + var(--safe-top)); }
   .map-ribbon .iconbtn { margin-right: 4px; }
-  .ribbon, .tip { top: calc(12% + var(--safe-top)); }
+  .ribbon, .tip { top: calc(86px + var(--safe-top)); }
 }
 
 /* Button system: frame, label below, cost chip. */
@@ -634,8 +638,8 @@ select { font: inherit; padding: 6px 10px; border: 0; border-radius: 8px; backgr
   filter: drop-shadow(0 2px 3px rgba(0,0,0,.35));
 }
 .btn-frame img.btn-icon, .iconbtn .btn-frame img.btn-icon, .tower-card .btn-frame img.btn-icon, .confirm-btn .btn-frame img.btn-icon {
-  width: 58%;
-  height: 58%;
+  width: 60%;
+  height: 60%;
   object-fit: contain;
   display: block;
 }
@@ -683,8 +687,11 @@ select { font: inherit; padding: 6px 10px; border: 0; border-radius: 8px; backgr
   filter: grayscale(.75) brightness(.72);
 }
 .btn.poor .btn-cost, .iconbtn.poor .btn-cost, .tower-card.poor .btn-cost {
-  color: #ff8d82;
+  color: #ff3b30;
+  background: rgba(78, 12, 10, .94);
+  box-shadow: inset 0 0 0 1px rgba(255, 72, 58, .75);
 }
+.btn-cost b { font-size: inherit; font-weight: 800; }
 .btn-pill, .play {
   display: inline-grid;
   place-items: center;
@@ -750,14 +757,19 @@ select { font: inherit; padding: 6px 10px; border: 0; border-radius: 8px; backgr
   .btn-frame { width: 68px; height: 68px; }
   .btn-label, .iconbtn .btn-label, .tower-card .btn-label { font-size: 14px; max-width: 88px; }
   .sheet .btn-frame { width: 58px; height: 58px; }
-  .sheet .btn-label { font-size: 13px; }
-  .btn-cost { font-size: 13px; }
+  .sheet .btn-label,
+  #btn-upgrade .btn-label,
+  #btn-sell .btn-label,
+  #btn-aim .btn-label { font-size: 13px; }
+  .btn-cost, .tower-card .btn-cost, .iconbtn .btn-cost { font-size: 13px; }
+  .btn-cost img { width: 13px; height: 13px; }
   .topbar .btn-frame { width: 64px; height: 64px; }
 }
 @media (max-width: 820px) {
   .btn-frame, .iconbtn .btn-frame, .tower-card .btn-frame { width: 50px; height: 50px; }
   .btn-label, .iconbtn .btn-label, .iconbtn span.btn-label, .tower-card .btn-label { display: block; font-size: 12px; }
-  .iconbtn span { display: block; }
+  .iconbtn .btn-label { display: block; }
+  .iconbtn .btn-cost { display: inline-flex; }
   .btn-pill, .play { min-height: 48px; font-size: 16px; }
 }
 @media (max-height: 500px) {
@@ -780,4 +792,66 @@ select { font: inherit; padding: 6px 10px; border: 0; border-radius: 8px; backgr
   .dock .btn-frame, .tower-card .btn-frame { width: 44px; height: 44px; }
   .dock .btn-round, .dock .tower-card { min-width: 52px; }
   .dock { gap: 4px; }
+}
+.btn-frame,
+.iconbtn .btn-frame,
+.tower-card .btn-frame,
+.confirm-btn .btn-frame,
+.build-toggle .btn-frame,
+#btn-upgrade .btn-frame,
+#btn-sell .btn-frame,
+#btn-aim .btn-frame {
+  display: grid;
+  place-items: center;
+}
+.btn-frame img.btn-icon,
+.iconbtn .btn-frame img.btn-icon,
+.tower-card .btn-frame img.btn-icon,
+.confirm-btn .btn-frame img.btn-icon,
+#btn-upgrade img.btn-icon,
+#btn-sell img.btn-icon,
+#btn-aim img.btn-icon {
+  width: 60%;
+  height: 60%;
+}
+.btn-frame img.btn-lock,
+.iconbtn img.btn-lock,
+#btn-upgrade img.btn-lock {
+  display: none;
+  width: 18px;
+  height: 18px;
+}
+.btn.locked img.btn-lock,
+.iconbtn.locked img.btn-lock,
+#btn-upgrade.locked img.btn-lock {
+  display: block;
+}
+@media (max-height: 500px) {
+  .sheet .btn-frame { width: 42px; height: 42px; }
+  .sheet .btn-label { font-size: 12px; }
+}
+@media (max-width: 820px) and (min-height: 501px) {
+  .ribbon, .tip {
+    top: calc(208px + var(--safe-top));
+    left: calc(10px + var(--safe-left));
+    right: calc(86px + var(--safe-right));
+    width: auto;
+    max-width: none;
+    transform: none;
+  }
+  #inspect.sheet {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: flex-start;
+    min-width: 0;
+    max-width: calc(100vw - 88px - var(--safe-left) - var(--safe-right));
+    gap: 8px;
+  }
+  #inspect .inspect-copy {
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+  #inspect .btn-frame { width: 46px; height: 46px; }
+  #inspect .iconbtn { min-width: 62px; }
 }

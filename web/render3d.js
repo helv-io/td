@@ -273,10 +273,10 @@ function disposeGroup(group) {
 
 export async function towerIcon(kind) {
   const canvas = document.createElement("canvas");
-  canvas.width = 96;
-  canvas.height = 96;
+  canvas.width = 288;
+  canvas.height = 288;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-  renderer.setSize(96, 96, false);
+  renderer.setSize(288, 288, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 20);
@@ -303,9 +303,40 @@ export async function towerIcon(kind) {
   camera.position.set(span * 1.15, span * 0.95, span * 1.25);
   camera.lookAt(0, 0, 0);
   renderer.render(scene, camera);
-  const url = canvas.toDataURL("image/png");
+  const url = centerGlyph(canvas);
   renderer.dispose();
   return url;
+}
+
+function centerGlyph(source) {
+  const copy = document.createElement("canvas");
+  copy.width = source.width;
+  copy.height = source.height;
+  const ctx = copy.getContext("2d");
+  ctx.drawImage(source, 0, 0);
+  const { width, height } = copy;
+  const pixels = ctx.getImageData(0, 0, width, height).data;
+  let minX = width, minY = height, maxX = 0, maxY = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (pixels[(y * width + x) * 4 + 3] < 12) continue;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (maxX < minX) return source.toDataURL("image/png");
+  const glyphW = maxX - minX + 1;
+  const glyphH = maxY - minY + 1;
+  const out = document.createElement("canvas");
+  out.width = 288;
+  out.height = 288;
+  const scale = (288 * 0.92) / Math.max(glyphW, glyphH);
+  const dw = glyphW * scale;
+  const dh = glyphH * scale;
+  out.getContext("2d").drawImage(copy, minX, minY, glyphW, glyphH, (288 - dw) / 2, (288 - dh) / 2, dw, dh);
+  return out.toDataURL("image/png");
 }
 
 export class Board {
