@@ -494,10 +494,9 @@ export class Board {
     }
     const cliffGltf = await loadGLB("/models/nature/cliff_block_rock.glb");
     const cliffMesh = firstMesh(cliffGltf);
-    const cliffMat = cliffMesh.material.clone();
-    if (cliffMat.color) cliffMat.color.lerp(new THREE.Color(cliffColor), 0.35);
+    const cliffMat = new THREE.MeshStandardMaterial({ color: cliffColor, roughness: 0.92, metalness: 0.02 });
     const rimRocks = new THREE.InstancedMesh(cliffMesh.geometry, cliffMat, rim.length);
-    rimRocks.castShadow = true;
+    rimRocks.castShadow = false;
     rimRocks.receiveShadow = true;
     const dummy = new THREE.Object3D();
     rim.forEach((cell, i) => {
@@ -521,7 +520,8 @@ export class Board {
     }
     const largeGltf = await loadGLB("/models/nature/cliff_large_rock.glb");
     const largeMesh = firstMesh(largeGltf);
-    const hangRocks = new THREE.InstancedMesh(largeMesh.geometry, largeMesh.material.clone(), hang.length);
+    const hangRocks = new THREE.InstancedMesh(largeMesh.geometry, new THREE.MeshStandardMaterial({ color: cliffColor, roughness: 0.94 }), hang.length);
+    hangRocks.castShadow = false;
     hang.forEach((cell, i) => {
       dummy.position.set(cell.x, -1.15, cell.z);
       dummy.rotation.set(0.2, cell.rot, 0.1);
@@ -542,23 +542,13 @@ export class Board {
       new THREE.MeshBasicMaterial({ color: "#f7fdff", transparent: true, opacity: 0.92, side: THREE.DoubleSide })
     );
     fall.position.set(COLS * SPAN * 0.38, -1.55, ROWS * SPAN + 0.55);
-    fall.scale.set(1.35, 1.25, 1);
+    fall.scale.set(0.72, 1.05, 1);
+    fall.material.opacity = 0.55;
     fall.rotation.y = 0;
     this.waterfall = fall;
+    fall.visible = false;
     this.board.add(fall);
-    const fall2 = new THREE.Mesh(fall.geometry, fall.material.clone());
-    fall2.scale.set(0.55, 1.15, 1);
-    fall2.position.set(1.1, -1.7, ROWS * SPAN + 0.7);
-    this.board.add(fall2);
-    this.waterfall2 = fall2;
-    for (let i = 0; i < 4; i++) {
-      const streak = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.18, 3.1),
-        new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.7, side: THREE.DoubleSide })
-      );
-      streak.position.set(COLS * SPAN * 0.38 - 0.7 + i * 0.42, -1.45, ROWS * SPAN + 0.58);
-      this.board.add(streak);
-    }
+    this.waterfall2 = null;
     this.mist = [];
     for (let i = 0; i < 6; i++) {
       const puff = new THREE.Mesh(
@@ -617,8 +607,11 @@ export class Board {
         const clipName = e.kind === 5 ? "Dragon_Flying" : e.kind === 2 ? "Bat_Flying" : "Walk";
         const clip = THREE.AnimationClip.findByName(gltf.animations, clipName) || gltf.animations[0];
         if (clip) mixer.clipAction(clip).play();
-        const scale = e.kind === 5 ? 1.15 : e.kind === 1 ? 0.95 : 0.85;
-        root.scale.setScalar(scale);
+        root.updateMatrixWorld(true);
+        const bounds = new THREE.Box3().setFromObject(root);
+        const tall = bounds.getSize(new THREE.Vector3()).y || 1;
+        const want = e.kind === 5 ? 1.7 : e.kind === 1 ? 1.15 : 0.9;
+        root.scale.setScalar(want / tall);
         const tint = ["#3f8f3a", "#8a5a3a", "#6a4a78", "#7dcc62", "#d7e7f2", "#8d3d32"][e.kind] || "#ffffff";
         root.traverse((o) => {
           if (!o.isMesh || !o.material) return;
@@ -1044,26 +1037,34 @@ export async function startDiorama(canvas) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 40);
-  camera.position.set(6, 4.2, 7);
-  camera.lookAt(0, 0.4, 0);
+  camera.position.set(5.2, 3.4, 6.2);
+  camera.lookAt(0, 0.2, 0);
   scene.add(new THREE.HemisphereLight("#ffe6c2", "#4d6a45", 1.1));
   const sun = new THREE.DirectionalLight("#ffd2a0", 1.5);
   sun.position.set(-4, 8, 3);
   scene.add(sun);
-  const ground = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 2.4, 1.4, 18), new THREE.MeshStandardMaterial({ color: "#6aa344", roughness: 0.9 }));
-  ground.position.y = -0.7;
+  const ground = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 2.2, 1.6, 22), new THREE.MeshStandardMaterial({ color: "#6aa344", roughness: 0.9 }));
+  ground.position.y = -0.8;
   scene.add(ground);
-  const cliff = cloneScene(await loadGLB("/models/nature/cliff_block_rock.glb"));
-  cliff.position.set(0.2, -1.3, 2.4);
-  cliff.scale.setScalar(1.4);
+  const cliff = cloneScene(await loadGLB("/models/nature/cliff_large_rock.glb"));
+  cliff.position.set(0.1, -1.5, 2.2);
+  cliff.scale.setScalar(1.8);
   scene.add(cliff);
   const tower = cloneScene(await loadGLB("/models/kenney/tower-round-bottom-a.glb"));
-  tower.scale.setScalar(0.55);
-  tower.position.set(-0.6, 0, 0.2);
+  tower.scale.setScalar(0.7);
+  tower.position.set(-0.7, 0, 0.15);
   scene.add(tower);
+  const gun = cloneScene(await loadGLB("/models/kenney/weapon-turret.glb"));
+  gun.scale.setScalar(0.7);
+  gun.position.set(-0.7, 0.85, 0.15);
+  scene.add(gun);
   const tree = cloneScene(await loadGLB("/models/nature/tree_oak.glb"));
-  tree.position.set(1.3, 0, -0.4);
+  tree.position.set(1.35, 0, -0.35);
+  tree.scale.setScalar(1.15);
   scene.add(tree);
+  const pine = cloneScene(await loadGLB("/models/nature/tree_pineTallA.glb"));
+  pine.position.set(-1.6, 0, -0.8);
+  scene.add(pine);
   const resize = () => {
     const w = canvas.clientWidth || window.innerWidth;
     const h = canvas.clientHeight || window.innerHeight;

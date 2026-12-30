@@ -265,6 +265,7 @@ async function startGame(map, diff) {
   playMusic(biomeOf(map), 1);
   if (handle) wasm.td_destroy(handle);
   const endless = document.getElementById("opt-endless")?.getAttribute("aria-checked") === "true" ? 4 : 0;
+  if (endless) localStorage.setItem("td.endless", "1");
   handle = wasm.td_create(map, diff | endless, (Date.now() & 0xffffffff) >>> 0);
   window.__tdBoard = board;
   wasm.td_tick(handle, 0);
@@ -273,13 +274,20 @@ async function startGame(map, diff) {
   document.getElementById("title").hidden = true;
   document.getElementById("maps").hidden = true;
   const diorama = document.getElementById("diorama");
-  if (diorama) diorama.dataset.stop = "1";
+  if (diorama) {
+    diorama.dataset.stop = "1";
+    diorama.style.display = "none";
+  }
   document.getElementById("map-max").hidden = true;
   previewOn = false;
   clearGhost();
   document.getElementById("hud").hidden = false;
   const hint = document.getElementById("hint");
-  if (hint && !localStorage.getItem("td.hint.v1")) hint.hidden = false;
+  if (hint && !localStorage.getItem("td.hint.v1")) {
+    hint.hidden = false;
+    document.getElementById("hint-text").textContent = "Drag the ground. Pinch to zoom.";
+    document.getElementById("btn-hint").textContent = "Next";
+  }
 }
 
 async function showPortrait(kind, isEnemy) {
@@ -489,11 +497,13 @@ function paintMapDifficulty() {
 function currentMapSlide() {
   const carousel = document.getElementById("map-carousel");
   const slides = [...carousel.querySelectorAll(".map-slide")];
-  const mid = carousel.scrollLeft + carousel.clientWidth / 2;
+  const box = carousel.getBoundingClientRect();
+  const mid = box.left + box.width / 2;
   let best = 0;
   let bestDist = Infinity;
   slides.forEach((slide, i) => {
-    const center = slide.offsetLeft + slide.offsetWidth / 2;
+    const rect = slide.getBoundingClientRect();
+    const center = rect.left + rect.width / 2;
     const dist = Math.abs(center - mid);
     if (dist < bestDist) { bestDist = dist; best = i; }
   });
@@ -583,6 +593,16 @@ function tilesFor(map) {
 async function openMaps() {
   document.getElementById("maps").hidden = false;
   paintMapDifficulty();
+  const carousel = document.getElementById("map-carousel");
+  const first = carousel.querySelector(".map-slide");
+  if (first) {
+    requestAnimationFrame(() => {
+      const box = carousel.getBoundingClientRect();
+      const rect = first.getBoundingClientRect();
+      carousel.scrollLeft += (rect.left + rect.width / 2) - (box.left + box.width / 2);
+      syncMapCarousel();
+    });
+  }
   syncMapCarousel();
   previewOn = true;
   for (const map of [0, 1, 2]) {
@@ -722,7 +742,10 @@ function bindUi() {
   const savedConfirm = localStorage.getItem("td.confirm");
   setConfirmBuilds(savedConfirm == null ? coarse : savedConfirm === "1");
   document.getElementById("opt-confirm").onclick = () => setConfirmBuilds(!confirmBuilds());
-  document.getElementById("btn-settings").onclick = () => { document.getElementById("settings").hidden = false; };
+  document.getElementById("btn-settings").onclick = () => {
+    paintAchievements();
+    document.getElementById("settings").hidden = false;
+  };
   document.getElementById("btn-settings-close").onclick = () => { document.getElementById("settings").hidden = true; };
   document.getElementById("opt-endless").onclick = () => {
     const box = document.getElementById("opt-endless");
@@ -808,9 +831,21 @@ function bindUi() {
     document.getElementById("btn-quality").querySelector("span").textContent = next;
   };
   document.getElementById("btn-build").onclick = () => document.getElementById("dock").classList.toggle("open");
+  const hintSteps = [
+    "Drag the ground. Pinch to zoom.",
+    "Pick a tower, tap grass, then confirm.",
+    "Call a wave when you are ready.",
+  ];
+  let hintStep = 0;
   document.getElementById("btn-hint").onclick = () => {
-    localStorage.setItem("td.hint.v1", "1");
-    document.getElementById("hint").hidden = true;
+    hintStep += 1;
+    if (hintStep >= hintSteps.length) {
+      localStorage.setItem("td.hint.v1", "1");
+      document.getElementById("hint").hidden = true;
+      return;
+    }
+    document.getElementById("hint-text").textContent = hintSteps[hintStep];
+    document.getElementById("btn-hint").textContent = hintStep === hintSteps.length - 1 ? "Got it" : "Next";
   };
   document.getElementById("btn-banner-maps").onclick = () => {
     document.getElementById("banner").hidden = true;
@@ -842,6 +877,7 @@ function recordWin(hud) {
   const key = `td.stars.${hud.map}.${hud.diff}`;
   const prev = Number(localStorage.getItem(key) || 0);
   if (stars > prev) localStorage.setItem(key, String(stars));
+  paintMapDifficulty();
   const wins = Number(localStorage.getItem("td.wins") || 0) + 1;
   localStorage.setItem("td.wins", String(wins));
   document.querySelectorAll(".map-card").forEach((card) => {
@@ -878,6 +914,17 @@ async function shareGame() {
     if (navigator.share) await navigator.share(data);
     else await navigator.clipboard.writeText(data.url);
   } catch {}
+}
+
+function paintAchievements() {
+  const wins = Number(localStorage.getItem("td.wins") || 0);
+  const stars = [0, 1, 2].reduce((sum, map) => sum + Number(localStorage.getItem(`td.stars.${map}.1`) || 0), 0);
+  const rows = [
+    wins > 0 ? "First hold: done" : "First hold: win a map",
+    stars >= 3 ? "Three stars: done" : "Three stars: earn stars on Normal",
+    localStorage.getItem("td.endless") === "1" ? "Endless: done" : "Endless: start an endless run",
+  ];
+  document.getElementById("achievements").innerHTML = rows.map((row) => `<div>${row}</div>`).join("");
 }
 
 function showStars() {
