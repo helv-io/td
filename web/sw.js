@@ -1,4 +1,4 @@
-const VERSION = "td-v1.0.0";
+const VERSION = "td-v1.1.0";
 const CACHE = `td-cache-${VERSION}`;
 const PRECACHE = [
   "/",
@@ -15,6 +15,10 @@ const PRECACHE = [
   "/icons/favicon-32.png",
   "/assets/atlas.png",
   "/assets/atlas.webp",
+  "/assets/logo.png",
+  "/assets/map-0.png",
+  "/assets/map-1.png",
+  "/assets/map-2.png",
   "/assets/panel.png",
   "/assets/button.png",
   "/assets/splash.png",
@@ -37,6 +41,8 @@ const PRECACHE = [
   "/assets/audio/boom.ogg",
   "/assets/audio/invalid.ogg",
   "/assets/audio/music.ogg",
+  "/assets/audio/menu.ogg",
+  "/assets/audio/battle.ogg",
 ];
 
 self.addEventListener("install", (event) => {

@@ -1,4 +1,7 @@
 const MAPS = ["Greenvale", "Ironridge", "Frostmere"];
+const BIOMES = ["Meadow", "Desert", "Snow"];
+const ATLAS_CELL = 128;
+const ATLAS_COLS = 16;
 const TOWERS = [
   { name: "Bolt", role: "Fast shot" },
   { name: "Mortar", role: "Splash" },
@@ -23,7 +26,8 @@ const shop = document.getElementById("shop");
 let wasm, handle = 0n, atlas, running = false, last = 0;
 let hudBuf, drawBuf, sfxBuf;
 let muted = false, musicVol = 0.55, sfxVol = 0.8;
-let musicEl, audioUnlocked = false;
+let musicEl, menuMusic, battleMusic, audioUnlocked = false;
+let shakeX = 0, shakeY = 0;
 let deferredInstall = null;
 let current = { map: 0, diff: 1 };
 
@@ -68,7 +72,24 @@ function playSfx(name) {
   if (muted || !audioUnlocked) return;
   const a = new Audio(`/assets/audio/${name}.ogg`);
   a.volume = sfxVol;
+  a.playbackRate = 0.92 + Math.random() * 0.16;
   a.play().catch(() => {});
+  if (name === "boom" || name === "wave" || name === "mortar") {
+    const b = new Audio(`/assets/audio/${name}.ogg`);
+    b.volume = sfxVol * 0.45;
+    b.playbackRate = 0.78 + Math.random() * 0.1;
+    setTimeout(() => b.play().catch(() => {}), 30);
+  }
+}
+
+function setMusic(which) {
+  if (!menuMusic || !battleMusic) return;
+  const next = which === "battle" ? battleMusic : menuMusic;
+  const other = which === "battle" ? menuMusic : battleMusic;
+  other.pause();
+  musicEl = next;
+  next.volume = muted ? 0 : musicVol;
+  if (audioUnlocked) next.play().catch(() => {});
 }
 
 async function loadWasm() {
@@ -108,6 +129,7 @@ function parseHud(bytes) {
     countdown: f32(), selectedKind: i32(), selectedTower: i32(),
     hoverCol: i32(), hoverRow: i32(), canPlace: u8(),
     map: u32(), diff: u32(), kills: u32(), leaked: u32(),
+    shake: f32(),
     preview: [u8(), u8(), u8(), u8(), u8(), u8()],
   };
   hud.hasSel = u8();
@@ -132,6 +154,8 @@ function rgba(n) {
 
 function drawFrame(bytes) {
   ctx.clearRect(0, 0, 1024, 640);
+  ctx.save();
+  ctx.translate(shakeX, shakeY);
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let o = 0;
   while (o < bytes.length) {
@@ -144,13 +168,13 @@ function drawFrame(bytes) {
       const h = v.getFloat32(o, true); o += 4;
       const rot = v.getFloat32(o, true); o += 4;
       const alpha = bytes[o++] / 255;
-      const sx = (spr % 16) * 64;
-      const sy = Math.floor(spr / 16) * 64;
+      const sx = (spr % ATLAS_COLS) * ATLAS_CELL;
+      const sy = Math.floor(spr / ATLAS_COLS) * ATLAS_CELL;
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.translate(x + w / 2, y + h / 2);
       ctx.rotate(rot);
-      ctx.drawImage(atlas, sx, sy, 64, 64, -w / 2, -h / 2, w, h);
+      ctx.drawImage(atlas, sx, sy, ATLAS_CELL, ATLAS_CELL, -w / 2, -h / 2, w, h);
       ctx.restore();
     } else if (op === 2) {
       const x = v.getFloat32(o, true); o += 4;
@@ -184,10 +208,28 @@ function drawFrame(bytes) {
       ctx.fillRect(x, y, w, h);
       ctx.fillStyle = rgba(fg);
       ctx.fillRect(x, y, w * pct, h);
+    } else if (op === 5) {
+      const x = v.getFloat32(o, true); o += 4;
+      const y = v.getFloat32(o, true); o += 4;
+      const value = v.getInt32(o, true); o += 4;
+      const kind = bytes[o++];
+      const alpha = bytes[o++] / 255;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.font = "bold 18px Trebuchet MS, sans-serif";
+      ctx.textAlign = "center";
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgba(12,20,18,0.85)";
+      ctx.fillStyle = kind === 1 ? "#f0d36a" : "#fff4d2";
+      const label = kind === 1 ? `+${value}` : `${value}`;
+      ctx.strokeText(label, x, y);
+      ctx.fillText(label, x, y);
+      ctx.restore();
     } else {
       break;
     }
   }
+  ctx.restore();
 }
 
 function fitCanvas() {
@@ -211,6 +253,8 @@ function refreshHud() {
   const bytes = copyOut(wasm.td_hud_len, wasm.td_hud_copy);
   if (bytes.length < 16) return null;
   const hud = parseHud(bytes);
+  shakeX = hud.shake ? (Math.random() - 0.5) * hud.shake : 0;
+  shakeY = hud.shake ? (Math.random() - 0.5) * hud.shake : 0;
   document.getElementById("gold").textContent = hud.gold;
   document.getElementById("lives").textContent = hud.lives;
   document.getElementById("wave").textContent = `${hud.wave}/${hud.maxWave}`;
@@ -278,6 +322,8 @@ function startGame(map, diff) {
   running = true;
   last = 0;
   menu.hidden = true;
+  document.getElementById("maps").hidden = true;
+  setMusic("battle");
   fitCanvas();
   requestAnimationFrame(frame);
 }
@@ -289,10 +335,10 @@ function fillMenu() {
   document.getElementById("records").textContent = MAPS.map((n, i) => {
     const bits = [0, 1, 2].map((d) => {
       const r = rec.maps[`${i}:${d}`];
-      return r ? `${["E", "N", "H"][d]} w${r.wave}/${r.stars}★` : `${["E", "N", "H"][d]} -`;
+      return r ? `${["Easy", "Normal", "Hard"][d]} wave ${r.wave}, ${r.stars} stars` : `${["Easy", "Normal", "Hard"][d]} none`;
     });
     return `${n}: ${bits.join("  ")}`;
-  }).join(" · ");
+  }).join(" · ") || "No runs yet. Clear a map to record stars.";
 }
 
 function fillShop() {
@@ -319,13 +365,25 @@ function bind() {
   document.getElementById("vol-sfx").value = Math.round(sfxVol * 100);
   document.getElementById("btn-mute").textContent = muted ? "Muted" : "Sound";
 
-  musicEl = new Audio("/assets/audio/music.ogg");
-  musicEl.loop = true;
-  musicEl.volume = muted ? 0 : musicVol;
+  menuMusic = new Audio("/assets/audio/menu.ogg");
+  battleMusic = new Audio("/assets/audio/battle.ogg");
+  menuMusic.loop = true;
+  battleMusic.loop = true;
+  musicEl = menuMusic;
+  menuMusic.volume = muted ? 0 : musicVol;
+  battleMusic.volume = muted ? 0 : musicVol;
 
   document.getElementById("btn-play").onclick = () => {
-    startGame(+document.getElementById("map").value, +document.getElementById("diff").value);
+    unlockAudio();
+    setMusic("menu");
+    menu.hidden = true;
+    document.getElementById("maps").hidden = false;
   };
+  document.querySelectorAll(".map-card").forEach((card) => {
+    card.addEventListener("click", () => {
+      startGame(+card.dataset.map, +document.getElementById("diff").value);
+    });
+  });
   document.getElementById("btn-pause").onclick = () => wasm.td_action(handle, 7, 0);
   document.getElementById("btn-speed").onclick = () => {
     const hud = refreshHud();
@@ -339,18 +397,22 @@ function bind() {
   document.getElementById("btn-target").onclick = () => wasm.td_action(handle, 11, 0);
   document.getElementById("btn-menu").onclick = () => {
     running = false;
-    menu.hidden = false;
+    menu.hidden = true;
+    document.getElementById("maps").hidden = false;
+    setMusic("menu");
     fillMenu();
   };
   document.getElementById("btn-mute").onclick = () => {
     muted = !muted;
     document.getElementById("btn-mute").textContent = muted ? "Muted" : "Sound";
-    if (musicEl) musicEl.volume = muted ? 0 : musicVol;
+    if (menuMusic) menuMusic.volume = muted ? 0 : musicVol;
+    if (battleMusic) battleMusic.volume = muted ? 0 : musicVol;
     persistSettings();
   };
   document.getElementById("vol-music").oninput = (e) => {
     musicVol = e.target.value / 100;
-    if (musicEl) musicEl.volume = muted ? 0 : musicVol;
+    if (menuMusic) menuMusic.volume = muted ? 0 : musicVol;
+    if (battleMusic) battleMusic.volume = muted ? 0 : musicVol;
     persistSettings();
   };
   document.getElementById("vol-sfx").oninput = (e) => {
@@ -371,7 +433,7 @@ function bind() {
   window.addEventListener("resize", fitCanvas);
   window.addEventListener("orientationchange", fitCanvas);
   window.addEventListener("keydown", (ev) => {
-    if (!handle || menu.hidden === false) return;
+    if (!handle || menu.hidden === false || document.getElementById("maps").hidden === false) return;
     if (ev.key === " ") { ev.preventDefault(); wasm.td_action(handle, 7, 0); }
     if (ev.key === "1") wasm.td_action(handle, 6, 1);
     if (ev.key === "2") wasm.td_action(handle, 6, 2);
@@ -424,7 +486,8 @@ async function boot() {
   fillShop();
   bind();
   atlas = new Image();
-  atlas.src = "/assets/atlas.png";
+  atlas.src = "/assets/atlas.webp";
+  setMusic("menu");
   await atlas.decode();
   await loadWasm();
   registerSW();

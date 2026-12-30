@@ -5,11 +5,15 @@ priv fn empty_tower() -> Tower {
 }
 
 priv fn empty_enemy() -> Enemy {
-    Enemy { alive: false, kind: 0, hp: 0.0, max_hp: 1.0, dist: 0.0, x: 0.0, y: 0.0, slow: 0.0, slow_t: 0.0, heal_cd: 0.0, child: false }
+    Enemy { alive: false, kind: 0, hp: 0.0, max_hp: 1.0, dist: 0.0, x: 0.0, y: 0.0, slow: 0.0, slow_t: 0.0, heal_cd: 0.0, child: false, flash: 0.0 }
 }
 
 priv fn empty_shot() -> Shot {
-    Shot { alive: false, kind: 0, x: 0.0, y: 0.0, tx: 0.0, ty: 0.0, speed: 0.0, damage: 0.0, splash: 0.0, slow: 0.0, target: -1 }
+    Shot { alive: false, kind: 0, x: 0.0, y: 0.0, tx: 0.0, ty: 0.0, speed: 0.0, damage: 0.0, splash: 0.0, slow: 0.0, target: -1, sx: 0.0, sy: 0.0, age: 0.0, dur: 0.2 }
+}
+
+priv fn empty_float() -> FloatNum {
+    FloatNum { alive: false, x: 0.0, y: 0.0, value: 0, life: 0.0, kind: 0 }
 }
 
 priv fn empty_particle() -> Particle {
@@ -91,6 +95,15 @@ priv fn place_enemy(mut g: Game, kind: u8, hp_mul: f32, child: bool, dist: f32) 
         slow_t: 0.0,
         heal_cd: 0.6,
         child,
+        flash: 0.0,
+    }
+}
+
+priv fn push_float(mut g: Game, x: f32, y: f32, value: i32, kind: u8) {
+    for i in 0..g.floats.len() {
+        if g.floats[i].alive { continue }
+        g.floats[i] = FloatNum { alive: true, x, y, value, life: 0.85, kind }
+        return
     }
 }
 
@@ -181,6 +194,8 @@ pub fn new_game(map_id: u32, difficulty: u32, seed: u64) -> Game {
         enemies: Vec.filled<Enemy>(96, empty_enemy()),
         shots: Vec.filled<Shot>(80, empty_shot()),
         particles: Vec.filled<Particle>(160, empty_particle()),
+        floats: Vec.filled<FloatNum>(48, empty_float()),
+        shake: 0.0,
         spawns: [],
         spawn_i: 0,
         rng: std.rand.seeded(if seed == 0 { 7 } else { seed + 3 }),
@@ -259,12 +274,16 @@ priv fn apply_damage(mut g: Game, ei: u64, raw: f32, slow: f32) {
     let def = enemy_base(g.enemies[ei].kind)
     let dmg = raw * armor_mul(def.armor)
     g.enemies[ei].hp -= dmg
+    g.enemies[ei].flash = 0.12
     if slow > 0.0 {
         g.enemies[ei].slow = std.f32.max(g.enemies[ei].slow, slow)
         g.enemies[ei].slow_t = 1.6
+        spawn_particle(mut g, 5, g.enemies[ei].x, g.enemies[ei].y, 4)
     }
+    push_float(mut g, g.enemies[ei].x, g.enemies[ei].y - 10.0, dmg.to_i32(), 0)
     spawn_particle(mut g, 0, g.enemies[ei].x, g.enemies[ei].y, 3)
     push_sfx(mut g, SFX_HIT)
+    if dmg >= 28.0 { g.shake = std.f32.max(g.shake, 4.0) }
     if g.enemies[ei].hp <= 0.0 {
         kill_enemy(mut g, ei)
     }
@@ -279,8 +298,11 @@ priv fn kill_enemy(mut g: Game, ei: u64) {
     g.earned += gold
     g.kills += 1
     g.enemies[ei].alive = false
-    spawn_particle(mut g, 1, e.x, e.y, 8)
+    spawn_particle(mut g, 1, e.x, e.y, 10)
+    spawn_particle(mut g, 6, e.x, e.y, 6)
+    push_float(mut g, e.x, e.y - 18.0, gold.to_i32(), 1)
     push_sfx(mut g, SFX_DEATH)
+    if e.kind == 5 { g.shake = 8.0 }
     if def.split && !e.child {
         place_enemy(mut g, 0, 1.0 + g.wave.to_f32() * 0.08, true, e.dist)
         place_enemy(mut g, 0, 1.0 + g.wave.to_f32() * 0.08, true, std.f32.max(0.0, e.dist - 8.0))
@@ -288,7 +310,9 @@ priv fn kill_enemy(mut g: Game, ei: u64) {
 }
 
 priv fn explode(mut g: Game, x: f32, y: f32, radius: f32, damage: f32, slow: f32) {
-    spawn_particle(mut g, 2, x, y, 12)
+    spawn_particle(mut g, 2, x, y, 14)
+    spawn_particle(mut g, 6, x, y, 8)
+    g.shake = std.f32.max(g.shake, 6.0)
     push_sfx(mut g, SFX_BOOM)
     for i in 0..g.enemies.len() {
         if !g.enemies[i].alive { continue }
@@ -311,6 +335,8 @@ priv fn fire_tower(mut g: Game, ti: u64) {
     g.towers[ti].cd = def.cooldown / (1.0 + buff * 0.5)
     let slot = find_shot_slot(g.shots.clone())
     if slot >= g.shots.len() { return }
+    let dist = std.f32.hypot(g.enemies[ei].x - t.x, g.enemies[ei].y - t.y)
+    let dur = std.f32.max(0.08, dist / std.f32.max(80.0, def.proj_speed))
     g.shots[slot] = Shot {
         alive: true,
         kind: t.kind,
@@ -323,7 +349,12 @@ priv fn fire_tower(mut g: Game, ti: u64) {
         splash: def.splash,
         slow: def.slow,
         target: target,
+        sx: t.x,
+        sy: t.y,
+        age: 0.0,
+        dur,
     }
+    spawn_particle(mut g, 4, t.x + std.f32.cos(g.towers[ti].angle) * 18.0, t.y + std.f32.sin(g.towers[ti].angle) * 18.0, 2)
     let sfx = match t.kind {
         0 => SFX_BOLT,
         1 => SFX_MORTAR,
@@ -343,21 +374,34 @@ priv fn tick_shots(mut g: Game, dt: f32) {
                 g.shots[i].ty = g.enemies[ei].y
             }
         }
-        let dx = g.shots[i].tx - g.shots[i].x
-        let dy = g.shots[i].ty - g.shots[i].y
-        let dist = std.f32.hypot(dx, dy)
-        let step = g.shots[i].speed * dt
-        if dist <= step + 6.0 {
-            let s = g.shots[i]
-            g.shots[i].alive = false
-            if s.splash > 1.0 {
+        g.shots[i].age += dt
+        if g.shots[i].kind == 1 {
+            let t = std.f32.clamp(g.shots[i].age / g.shots[i].dur, 0.0, 1.0)
+            g.shots[i].x = std.f32.lerp(g.shots[i].sx, g.shots[i].tx, t)
+            let ground = std.f32.lerp(g.shots[i].sy, g.shots[i].ty, t)
+            g.shots[i].y = ground - std.f32.sin(t * std.f32.PI) * 46.0
+            if t >= 1.0 {
+                let s = g.shots[i]
+                g.shots[i].alive = false
                 explode(mut g, s.tx, s.ty, s.splash, s.damage, s.slow)
-            } else if s.target >= 0 {
-                apply_damage(mut g, s.target.to_u64(), s.damage, s.slow)
             }
         } else {
-            g.shots[i].x += dx / dist * step
-            g.shots[i].y += dy / dist * step
+            let dx = g.shots[i].tx - g.shots[i].x
+            let dy = g.shots[i].ty - g.shots[i].y
+            let dist = std.f32.hypot(dx, dy)
+            let step = g.shots[i].speed * dt
+            if dist <= step + 6.0 {
+                let s = g.shots[i]
+                g.shots[i].alive = false
+                if s.splash > 1.0 {
+                    explode(mut g, s.tx, s.ty, s.splash, s.damage, s.slow)
+                } else if s.target >= 0 {
+                    apply_damage(mut g, s.target.to_u64(), s.damage, s.slow)
+                }
+            } else {
+                g.shots[i].x += dx / dist * step
+                g.shots[i].y += dy / dist * step
+            }
         }
     }
 }
@@ -369,6 +413,7 @@ priv fn tick_enemies(mut g: Game, dt: f32) {
             g.enemies[i].slow_t -= dt
             if g.enemies[i].slow_t <= 0.0 { g.enemies[i].slow = 0.0 }
         }
+        if g.enemies[i].flash > 0.0 { g.enemies[i].flash -= dt }
         let def = enemy_base(g.enemies[i].kind)
         let spd = def.speed * diff_speed(g.difficulty) * (1.0 - g.enemies[i].slow)
         g.enemies[i].dist += spd * dt
@@ -415,6 +460,13 @@ priv fn tick_particles(mut g: Game, dt: f32) {
         g.particles[i].y += g.particles[i].vy * dt
         if g.particles[i].life <= 0.0 { g.particles[i].alive = false }
     }
+    for i in 0..g.floats.len() {
+        if !g.floats[i].alive { continue }
+        g.floats[i].life -= dt
+        g.floats[i].y -= 28.0 * dt
+        if g.floats[i].life <= 0.0 { g.floats[i].alive = false }
+    }
+    if g.shake > 0.0 { g.shake = std.f32.max(0.0, g.shake - dt * 18.0) }
 }
 
 priv fn tick_spawn(mut g: Game, dt: f32) {

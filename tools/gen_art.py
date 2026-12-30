@@ -1,21 +1,48 @@
 #!/usr/bin/env python3
-"""Procedural raster atlas, icons, and UI chrome for td. No SVG."""
+"""2x raster atlas, biome tiles, logo, thumbnails, icons. No SVG."""
 from __future__ import annotations
 
 import math
 import os
 import random
-from PIL import Image, ImageDraw, ImageFilter, ImageEnhance, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 OUT = os.path.join(ROOT, "web", "assets")
 ICONS = os.path.join(ROOT, "web", "icons")
-CELL = 64
+CELL = 128
 COLS = 16
-ROWS = 4
+ROWS = 12
 
 os.makedirs(OUT, exist_ok=True)
 os.makedirs(ICONS, exist_ok=True)
+
+BIOMES = {
+    0: {  # meadow
+        "ground": [(62, 124, 58), (52, 112, 50), (74, 136, 66)],
+        "path": (168, 128, 74),
+        "path_dark": (112, 82, 44),
+        "water": (42, 108, 158),
+        "rock": (118, 116, 110),
+        "decor": "tree",
+    },
+    1: {  # desert
+        "ground": [(196, 154, 86), (184, 140, 74), (210, 168, 98)],
+        "path": (150, 108, 62),
+        "path_dark": (96, 64, 34),
+        "water": (46, 132, 128),
+        "rock": (150, 112, 78),
+        "decor": "cactus",
+    },
+    2: {  # snow
+        "ground": [(214, 226, 234), (198, 214, 226), (230, 238, 244)],
+        "path": (156, 168, 178),
+        "path_dark": (96, 108, 120),
+        "water": (92, 150, 186),
+        "rock": (132, 140, 150),
+        "decor": "pine",
+    },
+}
 
 
 def clamp(v, a=0, b=255):
@@ -27,10 +54,14 @@ def mix(a, b, t):
 
 
 def rgba(c, a=255):
-    return (c[0], c[1], c[2], a)
+    return (int(c[0]), int(c[1]), int(c[2]), int(a))
 
 
-def noise_fill(img, rng, amp=10):
+def new_cell():
+    return Image.new("RGBA", (CELL, CELL), (0, 0, 0, 0))
+
+
+def noise(img, rng, amp=9):
     px = img.load()
     w, h = img.size
     for y in range(h):
@@ -42,226 +73,301 @@ def noise_fill(img, rng, amp=10):
             px[x, y] = (clamp(r + n), clamp(g + n), clamp(b + n), a)
 
 
-def shade_ellipse(draw, box, base, light, dark):
+def drop_shadow(base, ox=6, oy=8, blur=6, alpha=110):
+    shadow = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    mask = base.split()[-1]
+    sh = Image.new("RGBA", base.size, (0, 0, 0, alpha))
+    shadow.paste(sh, (ox, oy), mask)
+    shadow = shadow.filter(ImageFilter.GaussianBlur(blur))
+    out = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    out.alpha_composite(shadow)
+    out.alpha_composite(base)
+    return out
+
+
+def outline_ellipse(d, box, fill, outline, width=3):
     x0, y0, x1, y1 = box
-    draw.ellipse(box, fill=rgba(dark))
-    inset = 2
-    draw.ellipse((x0 + inset, y0 + inset, x1 - inset, y1 - 1), fill=rgba(base))
-    hx0 = x0 + (x1 - x0) * 0.18
-    hy0 = y0 + (y1 - y0) * 0.12
-    hx1 = x0 + (x1 - x0) * 0.62
-    hy1 = y0 + (y1 - y0) * 0.48
-    draw.ellipse((hx0, hy0, hx1, hy1), fill=rgba(light, 170))
+    d.ellipse((x0 - width, y0 - width, x1 + width, y1 + width), fill=rgba(outline))
+    d.ellipse(box, fill=rgba(fill))
 
 
-def tile_grass(rng, variant):
-    img = Image.new("RGBA", (CELL, CELL), (0, 0, 0, 0))
+def shade_blob(d, box, base, light, dark):
+    x0, y0, x1, y1 = box
+    d.ellipse(box, fill=rgba(dark))
+    d.ellipse((x0 + 3, y0 + 3, x1 - 3, y1 - 2), fill=rgba(base))
+    d.ellipse((x0 + (x1 - x0) * 0.18, y0 + (y1 - y0) * 0.12,
+               x0 + (x1 - x0) * 0.58, y0 + (y1 - y0) * 0.46), fill=rgba(light, 180))
+    # ambient occlusion along the bottom
+    d.arc((x0 + 4, y0 + 8, x1 - 4, y1 - 2), 20, 160, fill=rgba(dark, 140), width=4)
+
+
+def tile_ground(biome, variant, rng):
+    pal = BIOMES[biome]
+    img = Image.new("RGBA", (CELL, CELL), (0, 0, 0, 255))
     px = img.load()
-    bases = [(62, 122, 58), (54, 114, 52), (70, 130, 64)]
-    base = bases[variant % 3]
+    base = pal["ground"][variant % 3]
     for y in range(CELL):
         for x in range(CELL):
-            n = rng.randint(-12, 12)
-            blade = 8 if ((x * 3 + y * 5 + variant) % 7 == 0) else 0
-            px[x, y] = (
-                clamp(base[0] + n - blade),
-                clamp(base[1] + n + blade // 2),
-                clamp(base[2] + n - blade),
-                255,
-            )
+            n = rng.randint(-11, 11)
+            ao = int(10 * (y / CELL))
+            px[x, y] = (clamp(base[0] + n - ao), clamp(base[1] + n - ao), clamp(base[2] + n - ao // 2), 255)
     d = ImageDraw.Draw(img)
-    for _ in range(10):
-        x = rng.randint(2, 60)
-        y = rng.randint(2, 60)
-        d.line((x, y, x + rng.randint(-2, 2), y - rng.randint(3, 7)), fill=(90, 150, 70, 180), width=1)
-    if variant == 2:
-        d.ellipse((40, 18, 48, 26), fill=(210, 90, 110, 230))
-        d.ellipse((42, 20, 46, 24), fill=(240, 210, 90, 230))
+    if biome == 0:
+        for _ in range(18):
+            x, y = rng.randint(4, 120), rng.randint(4, 120)
+            d.line((x, y, x + rng.randint(-3, 3), y - rng.randint(6, 12)), fill=(92, 158, 74, 190), width=2)
+        if variant == 2:
+            d.ellipse((86, 34, 102, 50), fill=(214, 86, 108, 230))
+            d.ellipse((90, 38, 98, 46), fill=(244, 214, 92, 230))
+    elif biome == 1:
+        for _ in range(14):
+            x, y = rng.randint(6, 118), rng.randint(6, 118)
+            d.ellipse((x, y, x + rng.randint(2, 5), y + rng.randint(2, 4)), fill=(168, 124, 64, 160))
+        if variant == 1:
+            d.polygon([(30, 90), (38, 70), (46, 90)], fill=(120, 150, 70, 200))
+    else:
+        for _ in range(16):
+            x, y = rng.randint(4, 120), rng.randint(4, 120)
+            d.ellipse((x, y, x + 3, y + 2), fill=(255, 255, 255, 160))
+        d.arc((10, 80, 70, 120), 200, 340, fill=(180, 200, 214, 120), width=2)
+    noise(img, rng, 6)
     return img
 
 
-def tile_path(rng):
-    img = Image.new("RGBA", (CELL, CELL), (0, 0, 0, 0))
+def tile_path(biome, rng, mask=0):
+    pal = BIOMES[biome]
+    img = Image.new("RGBA", (CELL, CELL), rgba(pal["path"]))
     px = img.load()
     for y in range(CELL):
         for x in range(CELL):
             n = rng.randint(-10, 10)
-            px[x, y] = (clamp(156 + n), clamp(122 + n), clamp(74 + n), 255)
+            px[x, y] = (clamp(pal["path"][0] + n), clamp(pal["path"][1] + n), clamp(pal["path"][2] + n), 255)
     d = ImageDraw.Draw(img)
-    for _ in range(18):
-        x = rng.randint(0, 63)
-        y = rng.randint(0, 63)
-        r = rng.randint(1, 3)
-        d.ellipse((x, y, x + r, y + r), fill=(120, 90, 52, 160))
+    for _ in range(22):
+        x, y = rng.randint(4, 120), rng.randint(4, 120)
+        r = rng.randint(2, 5)
+        d.ellipse((x, y, x + r, y + r), fill=rgba(pal["path_dark"], 80))
+    fringe = pal["ground"][1]
+    dark = pal["path_dark"]
+    if mask & 1:
+        d.polygon([(0, 0), (127, 0), (127, 14), (96, 20), (64, 12), (32, 20), (0, 14)], fill=rgba(fringe))
+        d.line([(0, 16), (32, 22), (64, 14), (96, 22), (127, 16)], fill=rgba(dark, 160), width=3)
+    if mask & 2:
+        d.polygon([(127, 0), (127, 127), (112, 127), (106, 96), (114, 64), (106, 32), (112, 0)], fill=rgba(fringe))
+        d.line([(110, 0), (104, 32), (112, 64), (104, 96), (110, 127)], fill=rgba(dark, 160), width=3)
+    if mask & 4:
+        d.polygon([(0, 127), (127, 127), (127, 112), (96, 106), (64, 114), (32, 106), (0, 112)], fill=rgba(fringe))
+        d.line([(0, 110), (32, 104), (64, 112), (96, 104), (127, 110)], fill=rgba(dark, 160), width=3)
+    if mask & 8:
+        d.polygon([(0, 0), (0, 127), (16, 127), (22, 96), (14, 64), (22, 32), (16, 0)], fill=rgba(fringe))
+        d.line([(18, 0), (24, 32), (16, 64), (24, 96), (18, 127)], fill=rgba(dark, 160), width=3)
     return img
 
 
-def tile_water(rng):
-    img = Image.new("RGBA", (CELL, CELL), (0, 0, 0, 0))
+def tile_water(biome, rng):
+    pal = BIOMES[biome]
+    img = Image.new("RGBA", (CELL, CELL), (0, 0, 0, 255))
     px = img.load()
+    base = pal["water"]
     for y in range(CELL):
         for x in range(CELL):
-            wave = int(10 * math.sin((x + y) * 0.35))
-            px[x, y] = (clamp(36 + wave), clamp(92 + wave), clamp(148 + wave), 255)
+            wave = int(12 * math.sin((x + y) * 0.18))
+            px[x, y] = (clamp(base[0] + wave), clamp(base[1] + wave), clamp(base[2] + wave), 255)
     d = ImageDraw.Draw(img)
-    for i in range(4):
-        y = 10 + i * 14
-        d.arc((4, y, 60, y + 10), 200, 340, fill=(170, 220, 240, 140), width=2)
+    for i in range(5):
+        y = 16 + i * 22
+        d.arc((8, y, 120, y + 16), 200, 340, fill=(210, 236, 246, 150), width=3)
     return img
 
 
-def tile_rock(rng):
-    img = tile_grass(rng, 0)
+def tile_rock(biome, rng):
+    img = tile_ground(biome, 0, rng)
     d = ImageDraw.Draw(img)
-    shade_ellipse(d, (10, 16, 54, 52), (118, 116, 112), (168, 166, 160), (70, 68, 66))
-    d.polygon([(18, 28), (30, 18), (40, 30)], fill=(150, 148, 142, 220))
-    return img
+    shade_blob(d, (22, 34, 108, 108), BIOMES[biome]["rock"], mix(BIOMES[biome]["rock"], (255, 255, 255), 0.28), mix(BIOMES[biome]["rock"], (0, 0, 0), 0.35))
+    d.polygon([(40, 58), (62, 38), (84, 60)], fill=rgba(mix(BIOMES[biome]["rock"], (255, 255, 255), 0.2), 220))
+    return drop_shadow(img, 4, 6, 5, 80)
 
 
-def tile_tree(rng):
-    img = tile_grass(rng, 1)
-    d = ImageDraw.Draw(img)
-    d.rectangle((29, 38, 35, 56), fill=(92, 58, 32, 255))
-    shade_ellipse(d, (12, 8, 52, 46), (36, 102, 48), (78, 150, 72), (20, 64, 30))
-    shade_ellipse(d, (18, 4, 46, 32), (44, 118, 54), (96, 168, 80), (24, 72, 34))
-    return img
-
-
-def tile_spawn(rng):
-    img = tile_path(rng)
-    d = ImageDraw.Draw(img)
-    d.ellipse((16, 16, 48, 48), outline=(220, 70, 50, 255), width=4)
-    d.polygon([(32, 20), (44, 40), (20, 40)], fill=(230, 90, 60, 230))
-    return img
-
-
-def tile_exit(rng):
-    img = tile_path(rng)
-    d = ImageDraw.Draw(img)
-    d.rectangle((18, 14, 46, 50), outline=(80, 180, 230, 255), width=3)
-    d.polygon([(24, 32), (40, 22), (40, 42)], fill=(90, 200, 240, 230))
-    return img
-
-
-def tower_base_plate(d, color):
-    shade_ellipse(d, (10, 40, 54, 58), color, mix(color, (255, 255, 255), 0.25), mix(color, (0, 0, 0), 0.35))
-
-
-def draw_tower(kind, tier, rng):
-    img = Image.new("RGBA", (CELL, CELL), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    palettes = [
-        ((196, 154, 72), (90, 58, 28), (230, 210, 140)),
-        ((120, 78, 52), (60, 40, 28), (180, 180, 186)),
-        ((70, 150, 190), (30, 70, 110), (190, 230, 245)),
-        ((150, 70, 62), (70, 32, 30), (220, 190, 120)),
-        ((170, 120, 50), (90, 50, 90), (240, 210, 90)),
-    ]
-    body, dark, accent = palettes[kind]
-    body = mix(body, (255, 255, 255), tier * 0.08)
-    tower_base_plate(d, dark)
-    if kind == 0:
-        d.rectangle((26, 18, 38, 46), fill=rgba(body))
-        d.polygon([(22, 22), (32, 8 - tier), (42, 22)], fill=rgba(accent))
-        d.rectangle((30, 12, 34, 28), fill=rgba(dark))
-        d.ellipse((28, 6, 36, 14), fill=rgba(mix(accent, (255, 80, 40), 0.3)))
-    elif kind == 1:
-        d.rectangle((18, 28, 46, 48), fill=rgba(body))
-        d.ellipse((16, 16, 48, 40), fill=rgba(dark))
-        d.ellipse((22, 20, 42, 36), fill=rgba((40, 40, 44)))
-        d.rectangle((40, 22, 56, 28), fill=rgba(accent))
-    elif kind == 2:
-        d.polygon([(32, 6), (50, 28), (32, 50), (14, 28)], fill=rgba(body))
-        d.polygon([(32, 12), (44, 28), (32, 44), (20, 28)], fill=rgba(accent, 200))
-        d.ellipse((26, 22, 38, 34), fill=rgba((230, 250, 255)))
-    elif kind == 3:
-        d.rectangle((28, 14, 36, 48), fill=rgba(body))
-        d.polygon([(18, 20), (32, 8), (46, 20), (32, 26)], fill=rgba(accent))
-        d.rectangle((14, 24, 50, 28), fill=rgba(dark))
-        d.polygon([(46, 22), (60, 26), (46, 30)], fill=rgba((230, 230, 230)))
+def tile_decor(biome, rng, kind):
+    img = tile_ground(biome, 1, rng)
+    layer = new_cell()
+    d = ImageDraw.Draw(layer)
+    if BIOMES[biome]["decor"] == "tree" or kind == 0 and biome == 0:
+        d.rectangle((58, 78, 70, 112), fill=(96, 60, 32, 255))
+        shade_blob(d, (24, 18, 104, 92), (36, 108, 50), (86, 160, 78), (18, 64, 30))
+        shade_blob(d, (36, 8, 92, 64), (46, 124, 56), (104, 176, 86), (22, 74, 34))
+    elif biome == 1:
+        d.rounded_rectangle((56, 40, 74, 112), radius=8, fill=(46, 122, 62, 255))
+        d.rounded_rectangle((34, 58, 56, 74), radius=6, fill=(46, 122, 62, 255))
+        d.rounded_rectangle((74, 50, 98, 66), radius=6, fill=(46, 122, 62, 255))
+        d.ellipse((60, 34, 70, 44), fill=(220, 80, 70, 255))
     else:
-        d.rectangle((29, 16, 35, 48), fill=rgba(dark))
-        d.polygon([(35, 16), (56, 24), (35, 34)], fill=rgba(accent))
-        d.ellipse((22, 8, 42, 22), fill=rgba(body))
-        d.rectangle((24, 44, 40, 50), fill=rgba(body))
-    if tier >= 1:
-        d.ellipse((8, 8, 16, 16), fill=rgba(accent))
-    if tier >= 2:
-        d.ellipse((48, 8, 56, 16), fill=rgba((255, 230, 120)))
-    img = img.filter(ImageFilter.SMOOTH)
+        d.rectangle((60, 86, 70, 114), fill=(92, 64, 40, 255))
+        d.polygon([(64, 10), (104, 70), (24, 70)], fill=(36, 92, 58, 255))
+        d.polygon([(64, 28), (96, 86), (32, 86)], fill=(28, 78, 50, 255))
+        d.polygon([(64, 48), (90, 104), (38, 104)], fill=(22, 66, 44, 255))
+        d.polygon([(50, 40), (64, 18), (78, 40)], fill=(230, 238, 244, 200))
+    img.alpha_composite(drop_shadow(layer, 5, 8, 6, 120))
     return img
 
 
-def draw_enemy(kind, frame, rng):
-    img = Image.new("RGBA", (CELL, CELL), (0, 0, 0, 0))
+def tile_spawn(biome, rng):
+    img = tile_path(biome, rng)
     d = ImageDraw.Draw(img)
-    bob = int(2 * math.sin(frame * math.pi / 2))
+    d.ellipse((34, 34, 94, 94), outline=(220, 72, 52, 255), width=6)
+    d.polygon([(64, 40), (88, 82), (40, 82)], fill=(232, 92, 62, 235))
+    return img
+
+
+def tile_exit(biome, rng):
+    img = tile_path(biome, rng)
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((36, 28, 92, 100), radius=8, outline=(80, 186, 230, 255), width=5)
+    d.polygon([(48, 64), (82, 44), (82, 84)], fill=(96, 206, 240, 235))
+    return img
+
+
+def tower_base(kind, tier, rng):
+    img = new_cell()
+    d = ImageDraw.Draw(img)
+    stones = [(92, 78, 58), (78, 70, 64), (70, 96, 120), (110, 62, 54), (120, 96, 52)]
+    c = mix(stones[kind], (255, 255, 255), tier * 0.08)
+    shade_blob(d, (22, 78, 106, 116), c, mix(c, (255, 255, 255), 0.25), mix(c, (0, 0, 0), 0.4))
+    d.ellipse((40, 86, 88, 108), fill=rgba(mix(c, (0, 0, 0), 0.25)))
+    if tier >= 1:
+        d.rectangle((28, 92, 40, 104), fill=(210, 180, 80, 255))
+    if tier >= 2:
+        d.rectangle((88, 92, 100, 104), fill=(240, 210, 90, 255))
+    return drop_shadow(img, 4, 7, 5, 100)
+
+
+def tower_turret(kind, tier, rng):
+    img = new_cell()
+    d = ImageDraw.Draw(img)
     pal = [
-        ((80, 170, 70), (40, 90, 40)),
-        ((120, 90, 70), (60, 44, 34)),
-        ((150, 120, 210), (70, 50, 120)),
-        ((200, 110, 50), (110, 50, 24)),
-        ((70, 170, 150), (30, 90, 80)),
-        ((150, 40, 50), (70, 16, 24)),
+        ((206, 164, 74), (92, 58, 28), (236, 214, 140)),
+        ((128, 84, 54), (58, 38, 26), (186, 186, 192)),
+        ((74, 158, 196), (28, 72, 112), (196, 234, 246)),
+        ((158, 72, 64), (72, 32, 30), (226, 194, 122)),
+        ((176, 124, 52), (92, 50, 92), (244, 214, 92)),
+    ]
+    body, dark, accent = pal[kind]
+    body = mix(body, (255, 255, 255), tier * 0.1)
+    if kind == 0:
+        d.rounded_rectangle((52, 40, 76, 96), radius=6, fill=rgba(body))
+        d.polygon([(44, 48), (64, 18 - tier * 2), (84, 48)], fill=rgba(accent))
+        d.rectangle((60, 22, 68, 58), fill=rgba(dark))
+        d.ellipse((56, 12, 72, 28), fill=rgba((240, 90, 50)))
+    elif kind == 1:
+        d.ellipse((28, 36, 100, 100), fill=rgba(dark))
+        d.ellipse((40, 46, 88, 90), fill=rgba((36, 36, 40)))
+        d.rounded_rectangle((78, 54, 118, 70), radius=4, fill=rgba(accent))
+        d.rectangle((36, 88, 92, 104), fill=rgba(body))
+    elif kind == 2:
+        d.polygon([(64, 12), (104, 64), (64, 112), (24, 64)], fill=rgba(body))
+        d.polygon([(64, 26), (90, 64), (64, 100), (38, 64)], fill=rgba(accent, 210))
+        d.ellipse((52, 52, 76, 76), fill=rgba((236, 250, 255)))
+    elif kind == 3:
+        d.rectangle((56, 28, 72, 104), fill=rgba(body))
+        d.polygon([(30, 40), (64, 14), (98, 40), (64, 52)], fill=rgba(accent))
+        d.rectangle((22, 50, 106, 60), fill=rgba(dark))
+        d.polygon([(100, 46), (124, 55), (100, 64)], fill=rgba((236, 236, 236)))
+    else:
+        d.rectangle((58, 28, 70, 104), fill=rgba(dark))
+        d.polygon([(70, 30), (116, 48), (70, 68)], fill=rgba(accent))
+        d.ellipse((42, 14, 86, 46), fill=rgba(body))
+    if tier >= 1:
+        d.ellipse((16, 16, 32, 32), fill=rgba(accent))
+    if tier >= 2:
+        d.ellipse((96, 16, 112, 32), fill=rgba((255, 230, 120)))
+        d.ellipse((56, 56, 72, 72), outline=rgba((255, 255, 255), 180), width=2)
+    return drop_shadow(img, 3, 6, 4, 90)
+
+
+def enemy_frame(kind, frame, rng):
+    img = new_cell()
+    d = ImageDraw.Draw(img)
+    bob = int(4 * math.sin(frame * math.pi / 3))
+    pal = [
+        ((78, 176, 72), (36, 92, 40)),
+        ((126, 92, 70), (62, 44, 34)),
+        ((156, 124, 214), (72, 50, 124)),
+        ((206, 112, 50), (112, 52, 24)),
+        ((68, 174, 152), (28, 92, 82)),
+        ((158, 40, 52), (72, 16, 24)),
     ]
     body, dark = pal[kind]
-    cy = 34 + bob
+    cy = 70 + bob
     if kind == 2:
-        shade_ellipse(d, (14, 16 + bob, 50, 48 + bob), body, mix(body, (255, 255, 255), 0.4), dark)
-        d.polygon([(10, 30 + bob), (22, 24 + bob), (22, 38 + bob)], fill=rgba(mix(body, (255, 255, 255), 0.2)))
-        d.polygon([(54, 30 + bob), (42, 24 + bob), (42, 38 + bob)], fill=rgba(mix(body, (255, 255, 255), 0.2)))
+        shade_blob(d, (28, 32 + bob, 100, 96 + bob), body, mix(body, (255, 255, 255), 0.4), dark)
+        wing = 10 if frame % 2 == 0 else -8
+        d.polygon([(18, 64 + bob), (40, 50 + bob + wing), (40, 78 + bob)], fill=rgba(mix(body, (255, 255, 255), 0.2)))
+        d.polygon([(110, 64 + bob), (88, 50 + bob + wing), (88, 78 + bob)], fill=rgba(mix(body, (255, 255, 255), 0.2)))
     elif kind == 5:
-        shade_ellipse(d, (8, 14 + bob, 56, 56 + bob), body, mix(body, (255, 180, 80), 0.25), dark)
-        d.polygon([(16, 18 + bob), (24, 6 + bob), (30, 18 + bob)], fill=rgba((220, 190, 70)))
-        d.polygon([(34, 18 + bob), (42, 6 + bob), (50, 18 + bob)], fill=rgba((220, 190, 70)))
+        shade_blob(d, (16, 28 + bob, 112, 112 + bob), body, mix(body, (255, 180, 80), 0.25), dark)
+        d.polygon([(32, 36 + bob), (48, 10 + bob), (60, 36 + bob)], fill=rgba((226, 194, 72)))
+        d.polygon([(68, 36 + bob), (84, 10 + bob), (100, 36 + bob)], fill=rgba((226, 194, 72)))
     else:
-        shade_ellipse(d, (14, 18 + bob, 50, 52 + bob), body, mix(body, (255, 255, 255), 0.3), dark)
-        leg = 4 if frame % 2 == 0 else -3
-        d.rectangle((20, 48 + bob, 26, 58 + bob + leg), fill=rgba(dark))
-        d.rectangle((38, 48 + bob, 44, 58 + bob - leg), fill=rgba(dark))
-    d.ellipse((24, cy - 10, 30, cy - 4), fill=(20, 16, 16, 255))
-    d.ellipse((36, cy - 10, 42, cy - 4), fill=(20, 16, 16, 255))
+        shade_blob(d, (28, 36 + bob, 100, 104 + bob), body, mix(body, (255, 255, 255), 0.3), dark)
+        step = 8 if frame % 2 == 0 else -6
+        d.rounded_rectangle((40, 96 + bob, 54, 118 + bob + step), radius=4, fill=rgba(dark))
+        d.rounded_rectangle((74, 96 + bob, 88, 118 + bob - step), radius=4, fill=rgba(dark))
+    d.ellipse((48, cy - 18, 60, cy - 6), fill=(18, 14, 14, 255))
+    d.ellipse((70, cy - 18, 82, cy - 6), fill=(18, 14, 14, 255))
+    d.ellipse((51, cy - 16, 55, cy - 12), fill=(240, 240, 240, 220))
     if kind == 4:
-        d.ellipse((28, 12 + bob, 36, 20 + bob), fill=(180, 255, 210, 230))
+        d.ellipse((56, 24 + bob, 72, 40 + bob), fill=(180, 255, 210, 230))
     if kind == 3:
-        d.polygon([(32, 10 + bob), (38, 22 + bob), (26, 22 + bob)], fill=rgba((240, 200, 80)))
-    return img
+        d.polygon([(64, 18 + bob), (76, 42 + bob), (52, 42 + bob)], fill=rgba((242, 204, 82)))
+    return drop_shadow(img, 4, 7, 5, 100)
 
 
-def draw_shot(kind):
-    img = Image.new("RGBA", (CELL, CELL), (0, 0, 0, 0))
+def shot_sprite(kind):
+    img = new_cell()
     d = ImageDraw.Draw(img)
-    colors = [(240, 220, 90), (80, 80, 86), (140, 220, 245), (230, 80, 60)]
+    colors = [(242, 222, 92), (78, 78, 84), (142, 222, 246), (232, 82, 62)]
     c = colors[kind]
     if kind == 1:
-        shade_ellipse(d, (18, 18, 46, 46), c, (140, 140, 146), (30, 30, 34))
+        shade_blob(d, (36, 36, 92, 92), c, (150, 150, 156), (28, 28, 32))
     elif kind == 3:
-        d.polygon([(8, 32), (50, 26), (56, 32), (50, 38)], fill=rgba(c))
+        d.polygon([(16, 64), (100, 52), (116, 64), (100, 76)], fill=rgba(c))
     else:
-        shade_ellipse(d, (20, 20, 44, 44), c, mix(c, (255, 255, 255), 0.5), mix(c, (0, 0, 0), 0.3))
+        shade_blob(d, (40, 40, 88, 88), c, mix(c, (255, 255, 255), 0.5), mix(c, (0, 0, 0), 0.3))
     return img
 
 
-def draw_fx(kind):
-    img = Image.new("RGBA", (CELL, CELL), (0, 0, 0, 0))
+def fx_sprite(kind):
+    img = new_cell()
     d = ImageDraw.Draw(img)
     if kind == 0:
-        d.ellipse((18, 18, 46, 46), fill=(255, 230, 120, 180))
-        d.ellipse((24, 24, 40, 40), fill=(255, 255, 220, 220))
+        d.ellipse((36, 36, 92, 92), fill=(255, 230, 120, 180))
+        d.ellipse((48, 48, 80, 80), fill=(255, 255, 220, 230))
     elif kind == 1:
-        d.ellipse((8, 8, 56, 56), fill=(255, 140, 40, 90))
-        d.ellipse((16, 16, 48, 48), fill=(255, 200, 80, 160))
-        d.ellipse((24, 24, 40, 40), fill=(255, 250, 220, 220))
+        d.ellipse((16, 16, 112, 112), fill=(255, 140, 40, 90))
+        d.ellipse((32, 32, 96, 96), fill=(255, 200, 80, 160))
+        d.ellipse((48, 48, 80, 80), fill=(255, 250, 220, 230))
     elif kind == 2:
-        d.ellipse((12, 12, 52, 52), outline=(160, 230, 255, 200), width=3)
-        d.arc((16, 16, 48, 48), 20, 200, fill=(220, 250, 255, 220), width=2)
-    else:
-        d.ellipse((16, 16, 48, 48), fill=(80, 220, 160, 90))
-        d.polygon([(32, 14), (36, 30), (32, 28), (28, 30)], fill=(180, 255, 210, 230))
+        d.ellipse((24, 24, 104, 104), outline=(160, 230, 255, 210), width=5)
+        d.arc((32, 32, 96, 96), 20, 220, fill=(220, 250, 255, 230), width=4)
+    elif kind == 3:
+        d.ellipse((32, 32, 96, 96), fill=(80, 220, 160, 100))
+        d.polygon([(64, 28), (72, 60), (64, 56), (56, 60)], fill=(180, 255, 210, 230))
+    elif kind == 4:  # muzzle
+        d.polygon([(20, 64), (70, 40), (108, 64), (70, 88)], fill=(255, 230, 120, 220))
+        d.ellipse((78, 50, 112, 78), fill=(255, 255, 230, 240))
+    elif kind == 5:  # shadow
+        d.ellipse((28, 48, 100, 84), fill=(0, 0, 0, 90))
+    else:  # burst
+        for i in range(8):
+            a = i * math.pi / 4
+            x = 64 + math.cos(a) * 36
+            y = 64 + math.sin(a) * 36
+            d.ellipse((x - 8, y - 8, x + 8, y + 8), fill=(255, 180, 70, 200))
+        d.ellipse((44, 44, 84, 84), fill=(255, 240, 180, 230))
     return img
 
 
-def paste_cell(atlas, img, index):
+def paste(atlas, img, index):
     r, c = divmod(index, COLS)
     atlas.paste(img, (c * CELL, r * CELL), img)
 
@@ -269,32 +375,70 @@ def paste_cell(atlas, img, index):
 def make_atlas():
     rng = random.Random(21)
     atlas = Image.new("RGBA", (COLS * CELL, ROWS * CELL), (0, 0, 0, 0))
-    sprites = [None] * 64
-    sprites[0] = tile_grass(rng, 0)
-    sprites[1] = tile_grass(rng, 1)
-    sprites[2] = tile_grass(rng, 2)
-    sprites[3] = tile_path(rng)
-    sprites[4] = tile_water(rng)
-    sprites[5] = tile_rock(rng)
-    sprites[6] = tile_spawn(rng)
-    sprites[7] = tile_exit(rng)
-    sprites[8] = tile_tree(rng)
+    sprites = {}
+    for b in range(3):
+        base = b * 32
+        sprites[base + 0] = tile_ground(b, 0, rng)
+        sprites[base + 1] = tile_ground(b, 1, rng)
+        sprites[base + 2] = tile_ground(b, 2, rng)
+        sprites[base + 3] = tile_path(b, rng, 0)
+        sprites[base + 4] = tile_water(b, rng)
+        sprites[base + 5] = tile_rock(b, rng)
+        sprites[base + 6] = tile_spawn(b, rng)
+        sprites[base + 7] = tile_exit(b, rng)
+        sprites[base + 8] = tile_decor(b, rng, 0)
+        sprites[base + 9] = tile_decor(b, rng, 1)
+        sprites[base + 10] = tile_decor(b, rng, 2)
+        for m in range(16):
+            sprites[base + 16 + m] = tile_path(b, rng, m)
     for k in range(5):
         for t in range(3):
-            sprites[16 + k * 3 + t] = draw_tower(k, t, rng)
+            sprites[96 + k * 6 + t] = tower_base(k, t, rng)
+            sprites[96 + k * 6 + 3 + t] = tower_turret(k, t, rng)
     for k in range(6):
-        for f in range(4):
-            sprites[32 + k * 4 + f] = draw_enemy(k, f, rng)
+        for f in range(6):
+            sprites[128 + k * 6 + f] = enemy_frame(k, f, rng)
     for k in range(4):
-        sprites[56 + k] = draw_shot(k)
-    for k in range(4):
-        sprites[60 + k] = draw_fx(k)
-    for i, spr in enumerate(sprites):
-        if spr is not None:
-            paste_cell(atlas, spr, i)
+        sprites[164 + k] = shot_sprite(k)
+    for k in range(7):
+        sprites[168 + k] = fx_sprite(k)
+    for i, spr in sprites.items():
+        paste(atlas, spr, i)
     atlas.save(os.path.join(OUT, "atlas.png"), "PNG")
-    atlas.save(os.path.join(OUT, "atlas.webp"), "WEBP", quality=90, method=6)
+    atlas.save(os.path.join(OUT, "atlas.webp"), "WEBP", quality=92, method=6)
     return atlas
+
+
+def make_logo():
+    img = Image.new("RGBA", (768, 256), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((8, 8, 760, 248), radius=28, fill=(18, 48, 40, 230))
+    # path
+    d.line([(60, 170), (180, 170), (180, 80), (340, 80), (340, 180), (520, 180)], fill=(176, 132, 74, 255), width=28)
+    # tower
+    d.rectangle((400, 90, 470, 190), fill=(214, 176, 82, 255))
+    d.polygon([(380, 96), (435, 36), (490, 96)], fill=(236, 214, 130, 255))
+    d.ellipse((418, 18, 452, 52), fill=(240, 90, 50, 255))
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 92)
+    except Exception:
+        font = ImageFont.load_default()
+    d.text((540, 78), "TD", fill=(236, 244, 238, 255), font=font)
+    img.save(os.path.join(OUT, "logo.png"))
+
+
+def make_thumbs():
+    colors = [((62, 124, 58), (168, 128, 74)), ((196, 154, 86), (150, 108, 62)), ((214, 226, 234), (156, 168, 178))]
+    paths = [
+        [(0, 90), (60, 90), (60, 30), (140, 30), (140, 150), (240, 150), (240, 70), (319, 70)],
+        [(0, 30), (280, 30), (280, 70), (40, 70), (40, 110), (280, 110), (280, 150), (20, 150), (20, 180), (319, 180)],
+        [(0, 170), (40, 170), (40, 40), (120, 40), (120, 130), (200, 130), (200, 30), (260, 30), (260, 170), (319, 170)],
+    ]
+    for i, ((g, p), path) in enumerate(zip(colors, paths)):
+        img = Image.new("RGB", (320, 200), g)
+        d = ImageDraw.Draw(img)
+        d.line(path, fill=p, width=28)
+        img.save(os.path.join(OUT, f"map-{i}.png"))
 
 
 def icon_image(size, maskable=False):
@@ -302,7 +446,6 @@ def icon_image(size, maskable=False):
     d = ImageDraw.Draw(img)
     pad = int(size * (0.18 if maskable else 0.08))
     d.rounded_rectangle((pad, pad, size - pad, size - pad), radius=size // 8, fill=(34, 92, 70, 255))
-    # path
     path = [
         (pad + size * 0.12, size * 0.62),
         (size * 0.38, size * 0.62),
@@ -311,8 +454,7 @@ def icon_image(size, maskable=False):
         (size * 0.70, size * 0.70),
         (size - pad - size * 0.08, size * 0.70),
     ]
-    d.line(path, fill=(176, 132, 74, 255), width=max(6, size // 14))
-    # tower
+    d.line(path, fill=(176, 132, 74, 255), width=max(8, size // 12))
     tx, ty = size * 0.52, size * 0.50
     tw = size * 0.16
     d.rectangle((tx - tw * 0.35, ty - tw * 0.2, tx + tw * 0.35, ty + tw * 0.9), fill=(214, 176, 82, 255))
@@ -326,10 +468,8 @@ def save_icons():
     icon_image(512).save(os.path.join(ICONS, "icon-512.png"))
     icon_image(512, maskable=True).save(os.path.join(ICONS, "icon-512-maskable.png"))
     icon_image(180).save(os.path.join(ICONS, "apple-touch-icon.png"))
-    ico = icon_image(64)
-    ico.save(os.path.join(ROOT, "web", "favicon.ico"), sizes=[(16, 16), (32, 32), (48, 48)])
+    icon_image(64).save(os.path.join(ROOT, "web", "favicon.ico"), sizes=[(16, 16), (32, 32), (48, 48)])
     icon_image(32).save(os.path.join(ICONS, "favicon-32.png"))
-    # splash-ish background
     splash = Image.new("RGB", (1280, 720), (12, 28, 26))
     sd = ImageDraw.Draw(splash)
     sd.rectangle((0, 480, 1280, 720), fill=(28, 70, 52))
@@ -342,7 +482,6 @@ def save_ui():
     for y in range(256):
         shade = 18 + y // 16
         d.line((0, y, 255, y), fill=(shade, shade + 10, shade + 8, 230))
-    noise_fill(panel, random.Random(3), 6)
     panel.save(os.path.join(OUT, "panel.png"))
     btn = Image.new("RGBA", (128, 48), (0, 0, 0, 0))
     bd = ImageDraw.Draw(btn)
@@ -353,9 +492,11 @@ def save_ui():
 
 def main():
     make_atlas()
+    make_logo()
+    make_thumbs()
     save_icons()
     save_ui()
-    print("wrote atlas, icons, ui")
+    print("wrote 2x atlas, logo, thumbs, icons")
 
 
 if __name__ == "__main__":

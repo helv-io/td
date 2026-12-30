@@ -62,43 +62,46 @@ priv fn cmd_bar(mut b: Vec<u8>, x: f32, y: f32, w: f32, h: f32, pct: f32, fg: u3
     put_u32(mut b, bg)
 }
 
-priv fn tile_sprite(tile: u8, col: u64, row: u64) -> u16 {
+priv fn pathish(tile: u8) -> bool {
+    tile == TILE_PATH || tile == TILE_SPAWN || tile == TILE_EXIT
+}
+
+priv fn path_mask(tiles: Vec<u8>, col: u64, row: u64) -> u16 {
+    let m: u16 = 0
+    if row == 0 || !pathish(tiles[idx(col, row - 1)]) { m = m | 1 }
+    if col + 1 >= COLS || !pathish(tiles[idx(col + 1, row)]) { m = m | 2 }
+    if row + 1 >= ROWS || !pathish(tiles[idx(col, row + 1)]) { m = m | 4 }
+    if col == 0 || !pathish(tiles[idx(col - 1, row)]) { m = m | 8 }
+    m
+}
+
+priv fn tile_sprite(map_id: u32, tiles: Vec<u8>, tile: u8, col: u64, row: u64) -> u16 {
+    let base = map_id.to_u16() * SPR_BIOME
     match tile {
-        1 => SPR_PATH,
-        2 => SPR_WATER,
-        3 => SPR_ROCK,
-        4 => SPR_SPAWN,
-        5 => SPR_EXIT,
-        6 => SPR_TREE,
+        1 => base + 16 + path_mask(tiles, col, row),
+        2 => base + 4,
+        3 => base + 5,
+        4 => base + 6,
+        5 => base + 7,
+        6 => base + 8 + ((col + row) % 3).to_u16(),
         _ => {
             let v = (col * 3 + row * 7) % 3
-            if v == 0 { SPR_GRASS0 } else if v == 1 { SPR_GRASS1 } else { SPR_GRASS2 }
+            base + v.to_u16()
         },
     }
 }
 
-priv fn tower_sprite(kind: u8, tier: u8) -> u16 {
-    let base = match kind {
-        0 => SPR_BOLT0,
-        1 => SPR_MORTAR0,
-        2 => SPR_FROST0,
-        3 => SPR_LANCE0,
-        _ => SPR_BANNER0,
-    }
-    base + tier.to_u16()
+priv fn tower_base_sprite(kind: u8, tier: u8) -> u16 {
+    SPR_TOWER + kind.to_u16() * 6 + tier.to_u16()
+}
+
+priv fn tower_turret_sprite(kind: u8, tier: u8) -> u16 {
+    SPR_TOWER + kind.to_u16() * 6 + 3 + tier.to_u16()
 }
 
 priv fn enemy_sprite(kind: u8, dist: f32) -> u16 {
-    let frame = ((dist / 10.0).to_u16()) % 4
-    let base = match kind {
-        0 => SPR_RUNNER0,
-        1 => SPR_BRUTE0,
-        2 => SPR_WISP0,
-        3 => SPR_SPLIT0,
-        4 => SPR_MENDER0,
-        _ => SPR_BOSS0,
-    }
-    base + frame
+    let frame = ((dist / 8.0).to_u16()) % 6
+    SPR_ENEMY + kind.to_u16() * 6 + frame
 }
 
 priv fn shot_sprite(kind: u8) -> u16 {
@@ -115,7 +118,7 @@ pub fn build_draw(mut g: Game) {
     for row in 0..ROWS {
         for col in 0..COLS {
             let tile = g.tiles[idx(col, row)]
-            let spr = tile_sprite(tile, col, row)
+            let spr = tile_sprite(g.map_id, g.tiles.clone(), tile, col, row)
             cmd_sprite(mut g.draw, spr, col.to_f32() * TILE, row.to_f32() * TILE, TILE, TILE, 0.0, 255)
         }
     }
@@ -125,7 +128,8 @@ pub fn build_draw(mut g: Game) {
         cmd_rect(mut g.draw, g.hover_col.to_f32() * TILE, g.hover_row.to_f32() * TILE, TILE, TILE, rgba)
         let def = tower_base(g.selected_kind.to_u8())
         cmd_circle(mut g.draw, g.hover_col.to_f32() * TILE + TILE * 0.5, g.hover_row.to_f32() * TILE + TILE * 0.5, def.range, if ok { 0x8833ee88 } else { 0x88ee5555 }, 0)
-        cmd_sprite(mut g.draw, tower_sprite(g.selected_kind.to_u8(), 0), g.hover_col.to_f32() * TILE + 6.0, g.hover_row.to_f32() * TILE + 6.0, TILE - 12.0, TILE - 12.0, 0.0, 170)
+        cmd_sprite(mut g.draw, tower_base_sprite(g.selected_kind.to_u8(), 0), g.hover_col.to_f32() * TILE + 6.0, g.hover_row.to_f32() * TILE + 6.0, TILE - 12.0, TILE - 12.0, 0.0, 170)
+        cmd_sprite(mut g.draw, tower_turret_sprite(g.selected_kind.to_u8(), 0), g.hover_col.to_f32() * TILE + 6.0, g.hover_row.to_f32() * TILE + 2.0, TILE - 12.0, TILE - 12.0, 0.0, 170)
     }
     if g.selected_tower >= 0 {
         let i = g.selected_tower.to_u64()
@@ -133,26 +137,36 @@ pub fn build_draw(mut g: Game) {
             let t = g.towers[i]
             let def = tower_tier(t.kind, t.tier)
             cmd_circle(mut g.draw, t.x, t.y, def.range, 0xaa88ddff, 0)
-            cmd_rect(mut g.draw, t.col.to_f32() * TILE + 2.0, t.row.to_f32() * TILE + 2.0, TILE - 4.0, TILE - 4.0, 0x3333aaff)
         }
     }
     for t in g.towers {
         if !t.alive { continue }
-        cmd_sprite(mut g.draw, tower_sprite(t.kind, t.tier), t.x - 26.0, t.y - 30.0, 52.0, 56.0, t.angle, 255)
+        cmd_sprite(mut g.draw, tower_base_sprite(t.kind, t.tier), t.x - 28.0, t.y - 22.0, 56.0, 48.0, 0.0, 255)
+        cmd_sprite(mut g.draw, tower_turret_sprite(t.kind, t.tier), t.x - 28.0, t.y - 34.0, 56.0, 56.0, t.angle, 255)
     }
     for e in g.enemies {
         if !e.alive { continue }
         let def = enemy_base(e.kind)
         let bob = std.f32.sin(g.time * 8.0 + e.dist * 0.05) * 2.0
-        cmd_sprite(mut g.draw, enemy_sprite(e.kind, e.dist), e.x - def.radius - 4.0, e.y - def.radius - 8.0 + bob, def.radius * 2.0 + 8.0, def.radius * 2.0 + 10.0, 0.0, 255)
+        let flash_a = if e.flash > 0.0 { 255 } else { 255 }
+        cmd_sprite(mut g.draw, enemy_sprite(e.kind, e.dist), e.x - def.radius - 4.0, e.y - def.radius - 8.0 + bob, def.radius * 2.0 + 8.0, def.radius * 2.0 + 10.0, 0.0, flash_a)
+        if e.flash > 0.0 {
+            cmd_circle(mut g.draw, e.x, e.y, def.radius + 4.0, 0x88ffffff, 1)
+        }
         if e.slow > 0.05 {
             cmd_sprite(mut g.draw, SPR_FX_SLOW, e.x - 16.0, e.y - 16.0, 32.0, 32.0, g.time, 180)
         }
         let pct = std.f32.clamp(e.hp / e.max_hp, 0.0, 1.0)
-        cmd_bar(mut g.draw, e.x - 16.0, e.y - def.radius - 14.0, 32.0, 5.0, pct, 0xff3dcc6e, 0xff2a1a1a)
+        cmd_bar(mut g.draw, e.x - 12.0, e.y - def.radius - 10.0, 24.0, 4.0, pct, 0xff3dcc6e, 0xff2a1a1a)
     }
     for s in g.shots {
         if !s.alive { continue }
+        if s.kind == 1 {
+            let t = std.f32.clamp(s.age / s.dur, 0.0, 1.0)
+            let gx = std.f32.lerp(s.sx, s.tx, t)
+            let gy = std.f32.lerp(s.sy, s.ty, t)
+            cmd_sprite(mut g.draw, SPR_FX_SHADOW, gx - 12.0, gy - 6.0, 24.0, 12.0, 0.0, 160)
+        }
         let ang = std.f32.atan2(s.ty - s.y, s.tx - s.x)
         cmd_sprite(mut g.draw, shot_sprite(s.kind), s.x - 8.0, s.y - 8.0, 16.0, 16.0, ang, 255)
     }
@@ -163,9 +177,21 @@ pub fn build_draw(mut g: Game) {
             1 => SPR_FX_BOOM,
             2 => SPR_FX_BOOM,
             3 => SPR_FX_HEAL,
+            4 => SPR_FX_MUZZLE,
+            5 => SPR_FX_SLOW,
+            6 => SPR_FX_BURST,
             _ => SPR_FX_HIT,
         }
         cmd_sprite(mut g.draw, spr, p.x - p.size, p.y - p.size, p.size * 2.0, p.size * 2.0, p.life * 4.0, a)
+    }
+    for f in g.floats {
+        if !f.alive { continue }
+        put_u8(mut g.draw, 5)
+        put_f32(mut g.draw, f.x)
+        put_f32(mut g.draw, f.y)
+        put_i32(mut g.draw, f.value)
+        put_u8(mut g.draw, f.kind)
+        put_u8(mut g.draw, (std.f32.clamp(f.life / 0.85, 0.0, 1.0) * 255.0).to_u8())
     }
 }
 
@@ -189,6 +215,7 @@ pub fn build_hud(mut g: Game) {
     put_u32(mut g.hud, g.difficulty)
     put_u32(mut g.hud, g.kills)
     put_u32(mut g.hud, g.leaked)
+    put_f32(mut g.hud, g.shake)
     let preview = next_wave_preview(g)
     for c in preview { put_u8(mut g.hud, c) }
     if g.selected_tower >= 0 {

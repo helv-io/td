@@ -10,6 +10,8 @@
   --safe-bot: env(safe-area-inset-bottom, 0px);
 }
 * { box-sizing: border-box; }
+body:has(#menu:not([hidden])) #app,
+body:has(#maps:not([hidden])) #app { visibility: hidden; }
 html, body {
   margin: 0;
   height: 100%;
@@ -81,11 +83,12 @@ button { cursor: pointer; }
 .overlay {
   position: fixed;
   inset: 0;
-  background: rgba(6, 14, 12, .78);
+  background: rgba(6, 14, 12, .94);
   display: grid;
   place-items: center;
   padding: 16px;
   z-index: 5;
+  overflow: auto;
 }
 .overlay[hidden], [hidden] { display: none !important; }
 .card {
@@ -97,7 +100,29 @@ button { cursor: pointer; }
   display: grid;
   gap: 10px;
 }
-.card h1 { margin: 0; font-size: 42px; letter-spacing: .08em; }
+.card h1, .card h2 { margin: 0; font-size: 42px; letter-spacing: .08em; }
+.logo { width: 100%; height: auto; display: block; }
+.title-card, .map-card-wrap { animation: rise .35s ease; }
+.map-grid { display: grid; gap: 10px; grid-template-columns: 1fr; }
+@media (min-width: 800px) {
+  .map-card-wrap { width: min(920px, 100%); }
+  .map-grid { grid-template-columns: repeat(3, 1fr); }
+}
+.map-card {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  padding: 8px;
+  transition: transform .18s ease, outline-color .18s ease;
+}
+.map-card img { width: 100%; height: auto; max-height: 120px; object-fit: cover; border-radius: 8px; display: block; }
+.map-card:hover, .map-card:focus { transform: translateY(-2px); outline: 2px solid var(--accent); }
+button, .tower-btn, select { transition: transform .15s ease, background .15s ease, outline-color .15s ease; }
+#inspect, #banner, .overlay { transition: opacity .2s ease; }
+@keyframes rise {
+  from { transform: translateY(12px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
 .card p { margin: 0; color: var(--muted); }
 .card label { display: grid; gap: 4px; }
 .card .row { grid-template-columns: 70px 1fr; align-items: center; }
