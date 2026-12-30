@@ -1,19 +1,20 @@
 import { Board, portrait, towerIcon } from "./render3d.js";
+import { MapPreview } from "./preview.js";
 
 const TOWERS = [
-  { name: "Bolt", role: "Fast single shot", lore: "A stone keep with a ballista that never stops firing.", stats: "Damage 11 · Range 118 · Reload 0.38s" },
-  { name: "Mortar", role: "Splash", lore: "A square battery whose shells break packed ranks.", stats: "Damage 22 · Range 132 · Splash 52" },
-  { name: "Frost", role: "Slow", lore: "A crystal spire that rimes the road.", stats: "Damage 6 · Range 124 · Slow 45%" },
-  { name: "Lance", role: "Sniper", lore: "A long ballista that picks the furthest threat.", stats: "Damage 38 · Range 210 · Reload 1.35s" },
-  { name: "Banner", role: "Buff", lore: "A timber standard that steadies nearby crews.", stats: "Aura range 108 · Damage bonus 18%" },
+  { name: "Bolt", stats: "11 dmg · 118 rng", range: 118 },
+  { name: "Mortar", stats: "22 dmg · 52 splash", range: 132 },
+  { name: "Frost", stats: "6 dmg · 45% slow", range: 124 },
+  { name: "Lance", stats: "38 dmg · 210 rng", range: 210 },
+  { name: "Banner", stats: "+18% · 108 aura", range: 108 },
 ];
 const ENEMIES = [
-  { name: "Runner", lore: "A small raider that sprints the bends.", stats: "HP 36 · Speed 78 · Armor 0" },
-  { name: "Brute", lore: "Armored and slow, built to soak arrows.", stats: "HP 120 · Speed 38 · Armor 18" },
-  { name: "Wisp", lore: "A bat that cuts straight across the island.", stats: "HP 48 · Speed 70 · Flying" },
-  { name: "Splitter", lore: "Bursts into runners when it falls.", stats: "HP 70 · Speed 52 · Splits" },
-  { name: "Mender", lore: "Knits wounds in anything standing close.", stats: "HP 64 · Speed 46 · Heals 14" },
-  { name: "Boss", lore: "A dragon that walks the road on banner waves.", stats: "HP 620 · Speed 32 · Armor 22" },
+  { name: "Runner", stats: "HP 36 · Fast" },
+  { name: "Brute", stats: "HP 120 · Armor 18" },
+  { name: "Wisp", stats: "HP 48 · Flying" },
+  { name: "Splitter", stats: "HP 70 · Splits" },
+  { name: "Mender", stats: "HP 64 · Heals" },
+  { name: "Boss", stats: "HP 620 · Armor 22" },
 ];
 const SFX = {
   1: "click", 2: "place", 3: "upgrade", 4: "sell", 5: "wave", 6: "leak",
@@ -141,6 +142,7 @@ function refreshHud() {
   document.getElementById("wave").textContent = `${hud.wave}/${hud.maxWave}`;
   document.getElementById("fps").textContent = `${board.fps.toFixed(0)} fps`;
   document.getElementById("preview").textContent = hud.waveActive ? "Wave underway" : `Next ${hud.preview.filter((n) => n).join(" · ") || "—"}`;
+  document.getElementById("fps").hidden = !new URLSearchParams(location.search).has("debug");
   document.querySelectorAll(".tower-card").forEach((btn, i) => {
     btn.classList.toggle("active", hud.selectedKind === i);
     btn.querySelector("small").textContent = `${hud.costs[i]}`;
@@ -148,15 +150,24 @@ function refreshHud() {
   const sheet = document.getElementById("inspect");
   if (hud.hasSel) {
     sheet.hidden = false;
+    const rangeKey = `${hud.hoverCol},${hud.hoverRow},${hud.sel.range}`;
+    if (!ghost && world && board.rangeKey !== rangeKey) {
+      board.rangeKey = rangeKey;
+      board.showRange(hud.hoverCol, hud.hoverRow, hud.sel.range, world.tiles);
+    }
     document.getElementById("inspect-title").textContent = `${TOWERS[hud.sel.kind].name} · tier ${hud.sel.tier + 1}`;
     document.getElementById("inspect-stats").textContent = `Damage ${hud.sel.damage.toFixed(0)} · Range ${hud.sel.range.toFixed(0)}`;
-    document.getElementById("btn-upgrade").querySelector("span").textContent = hud.sel.upgrade ? `${hud.sel.upgrade}` : "Max";
-    document.getElementById("btn-sell").querySelector("span").textContent = `${hud.sel.sell}`;
-  } else sheet.hidden = true;
+    if (armed !== "upgrade") document.getElementById("btn-upgrade").querySelector("span").textContent = hud.sel.upgrade ? `${hud.sel.upgrade}` : "Max";
+    if (armed !== "sell") document.getElementById("btn-sell").querySelector("span").textContent = `${hud.sel.sell}`;
+  } else {
+    sheet.hidden = true;
+    armed = null;
+    if (!ghost) board.clearMarks();
+  }
   const banner = document.getElementById("banner");
   if (hud.phase === 1 || hud.phase === 2) {
     banner.hidden = false;
-    banner.textContent = hud.phase === 1 ? "The island holds." : "The gate fell.";
+    document.getElementById("banner-title").textContent = hud.phase === 1 ? "The island holds." : "The gate fell.";
     running = false;
   } else banner.hidden = true;
   return hud;
@@ -185,6 +196,8 @@ async function frame(ts) {
     pumpSfx();
   }
   board.render(dt, world);
+  tickPreview(ts);
+  if (ghost) placeConfirmAt(ghost.col, ghost.row);
   requestAnimationFrame(frame);
 }
 
@@ -193,12 +206,18 @@ async function startGame(map, diff) {
   playMusic("battle");
   if (handle) wasm.td_destroy(handle);
   handle = wasm.td_create(map, diff, (Date.now() & 0xffffffff) >>> 0);
+  window.__tdBoard = board;
   wasm.td_tick(handle, 0);
   builtMap = -1;
   running = true;
   document.getElementById("title").hidden = true;
   document.getElementById("maps").hidden = true;
+  document.getElementById("map-max").hidden = true;
+  previewOn = false;
+  clearGhost();
   document.getElementById("hud").hidden = false;
+  const hint = document.getElementById("hint");
+  if (hint && !localStorage.getItem("td.hint.v1")) hint.hidden = false;
 }
 
 async function showPortrait(kind, isEnemy) {
@@ -210,8 +229,8 @@ async function showPortrait(kind, isEnemy) {
 function fillCompendium() {
   const root = document.getElementById("compendium-body");
   const card = (item, i, unlocked, enemy) => unlocked
-    ? `<button class="entry" data-kind="${i}" data-enemy="${enemy ? 1 : 0}" type="button"><strong>${item.name}</strong><span>${item.stats}</span><p>${item.lore}</p></button>`
-    : `<article class="locked"><strong>Unknown</strong><p>Encounter this to unlock the entry.</p></article>`;
+    ? `<button class="entry" data-kind="${i}" data-enemy="${enemy ? 1 : 0}" type="button"><strong>${item.name}</strong><span>${item.stats}</span></button>`
+    : `<article class="locked"><strong>Unknown</strong></article>`;
   root.innerHTML = `<h2>Towers</h2>${TOWERS.map((t, i) => card(t, i, seen.towers.includes(i), false)).join("")}
     <h2>Monsters</h2>${ENEMIES.map((e, i) => card(e, i, seen.enemies.includes(i), true)).join("")}`;
   root.querySelectorAll(".entry").forEach((btn) => {
@@ -221,37 +240,57 @@ function fillCompendium() {
   if (first) first.click();
 }
 
+function capturePointer(el, id) {
+  try { el.setPointerCapture(id); } catch { /* synthetic events have no active pointer */ }
+}
+
 function bindCamera() {
   const pointers = new Map();
-  let lastPan = null;
+  let grab = null;
   let pinch = null;
   let moved = false;
   let pressTimer = 0;
   let lastTap = 0;
   let rightDrag = null;
+  let fling = { x: 0, z: 0, t: 0 };
+
+  const holdGround = (clientX, clientY) => {
+    const now = board.groundWorld(clientX, clientY);
+    if (!grab || !now) return;
+    const dx = grab.x - now.x;
+    const dz = grab.z - now.z;
+    const t = performance.now();
+    const dt = Math.max(0.008, (t - (fling.t || t)) / 1000);
+    board.panWorld(dx, dz);
+    fling = { x: dx / dt, z: dz / dt, t };
+  };
 
   canvas.addEventListener("pointerdown", (ev) => {
-    canvas.setPointerCapture(ev.pointerId);
+    capturePointer(canvas, ev.pointerId);
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     moved = false;
+    board.dragging = true;
     board.vel.tx = 0;
     board.vel.tz = 0;
-    lastPan = { x: ev.clientX, y: ev.clientY, t: performance.now() };
+    board.snapCamera();
+    grab = board.groundWorld(ev.clientX, ev.clientY);
+    fling = { x: 0, z: 0, t: performance.now() };
     if (ev.button === 2) rightDrag = { x: ev.clientX, y: ev.clientY };
     pressTimer = setTimeout(() => {
       if (!moved) {
         const hit = board.groundHit(ev.clientX, ev.clientY);
         const info = document.getElementById("info");
         info.hidden = false;
-        info.textContent = hit && hit.col >= 0 ? `Tile ${hit.col}, ${hit.row}. Drag to pan, pinch to zoom, twist to rotate.` : "Drag to pan, pinch to zoom, twist to rotate.";
+        info.textContent = hit && hit.col >= 0 ? `Tile ${hit.col}, ${hit.row}` : "Drag the ground to pan.";
       }
     }, 480);
   });
   canvas.addEventListener("pointermove", (ev) => {
     if (rightDrag && (ev.buttons & 2)) {
-      board.goal.yaw += (ev.clientX - rightDrag.x) * 0.008;
+      board.goal.yaw -= (ev.clientX - rightDrag.x) * 0.008;
       board.goal.pitch += (ev.clientY - rightDrag.y) * 0.006;
       board.clampTarget();
+      board.snapCamera();
       rightDrag = { x: ev.clientX, y: ev.clientY };
       moved = true;
       return;
@@ -263,29 +302,36 @@ function bindCamera() {
     }
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     const pts = [...pointers.values()];
-    if (pts.length === 1 && lastPan) {
-      const dx = ev.clientX - lastPan.x;
-      const dy = ev.clientY - lastPan.y;
-      if (Math.hypot(dx, dy) > 6) { moved = true; clearTimeout(pressTimer); }
-      const scale = board.dist * 0.0016;
-      const mx = (-dx * Math.cos(board.yaw) + dy * Math.sin(board.yaw)) * scale;
-      const mz = (dx * Math.sin(board.yaw) + dy * Math.cos(board.yaw)) * scale;
-      board.nudgePan(mx, mz);
-      lastPan = { x: ev.clientX, y: ev.clientY, t: performance.now() };
+    if (pts.length === 1) {
+      const start = grab;
+      holdGround(ev.clientX, ev.clientY);
+      if (start) {
+        const now = board.groundWorld(ev.clientX, ev.clientY);
+        if (now && Math.hypot(now.x - start.x, now.z - start.z) > 0.08) {
+          moved = true;
+          clearTimeout(pressTimer);
+        }
+      }
     } else if (pts.length === 2) {
       moved = true;
       clearTimeout(pressTimer);
+      grab = null;
       const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
       const ang = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
+      const midX = (pts[0].x + pts[1].x) / 2;
       const midY = (pts[0].y + pts[1].y) / 2;
       if (pinch) {
+        const anchor = pinch.anchor;
         board.userZoomed = true;
         board.goal.dist *= pinch.d / Math.max(24, d);
-        board.goal.yaw += ang - pinch.ang;
+        board.goal.yaw -= ang - pinch.ang;
         board.goal.pitch += (midY - pinch.midY) * 0.004;
         board.clampTarget();
+        board.snapCamera();
+        const after = board.groundWorld(midX, midY);
+        if (anchor && after) board.panWorld(anchor.x - after.x, anchor.z - after.z);
       }
-      pinch = { d, ang, midY };
+      pinch = { d, ang, midY, anchor: board.groundWorld(midX, midY) };
     }
   });
   const end = (ev) => {
@@ -294,6 +340,16 @@ function bindCamera() {
     const was = pointers.size;
     pointers.delete(ev.pointerId);
     if (pointers.size < 2) pinch = null;
+    if (pointers.size === 1) {
+      const left = [...pointers.values()][0];
+      board.snapCamera();
+      grab = board.groundWorld(left.x, left.y);
+    }
+    if (pointers.size === 0) {
+      board.dragging = false;
+      if (moved && performance.now() - fling.t < 90) board.fling(fling.x, fling.z);
+      grab = null;
+    }
     if (!moved && was === 1 && handle) {
       const now = performance.now();
       const hit = board.groundHit(ev.clientX, ev.clientY);
@@ -304,7 +360,7 @@ function bindCamera() {
         board.goal.dist = Math.max(9, board.goal.dist * 0.72);
         board.clampTarget();
       } else if (hit) {
-        wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 1);
+        onBoardTap(hit);
       }
       lastTap = now;
     }
@@ -335,6 +391,157 @@ function bindCamera() {
   });
 }
 
+let ghost = null;
+let armed = null;
+const preview = new MapPreview();
+let previewOn = false;
+let previewFocus = 0;
+let previewLast = 0;
+const coarse = matchMedia("(pointer: coarse)").matches;
+
+function confirmBuilds() {
+  const box = document.getElementById("opt-confirm");
+  if (box) return box.checked;
+  return coarse;
+}
+
+function buildable(col, row) {
+  if (!world || col < 0 || row < 0 || col > 15 || row > 9) return false;
+  const tile = world.tiles[row * 16 + col];
+  if (tile !== 0 && tile !== 6) return false;
+  return !world.towers.some((t) => t.col === col && t.row === row);
+}
+
+function placeConfirmAt(col, row) {
+  const box = document.getElementById("place-confirm");
+  const at = board.screenOf(col, row);
+  box.hidden = false;
+  box.style.left = `${Math.max(8, at.x + 28)}px`;
+  box.style.top = `${Math.max(8, at.y - 28)}px`;
+}
+
+async function showGhost(kind, col, row) {
+  ghost = { kind, col, row };
+  const valid = buildable(col, row);
+  await board.setGhost(kind, col, row, valid, TOWERS[kind].range, world.tiles);
+  if (confirmBuilds()) placeConfirmAt(col, row);
+  else document.getElementById("place-confirm").hidden = true;
+}
+
+function clearGhost() {
+  ghost = null;
+  board.clearMarks();
+  document.getElementById("place-confirm").hidden = true;
+}
+
+function commitPlace() {
+  if (!ghost || !handle) return;
+  wasm.td_pointer(handle, (ghost.col + 0.5) * 64, (ghost.row + 0.5) * 64, 0);
+  wasm.td_action(handle, 2, 0);
+  clearGhost();
+}
+
+function onBoardTap(hit) {
+  const col = hit.col;
+  const row = hit.row;
+  const hud = refreshHud();
+  if (hud && hud.selectedKind >= 0) {
+    if (!confirmBuilds() && buildable(col, row)) {
+      wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 0);
+      wasm.td_action(handle, 2, 0);
+      clearGhost();
+      return;
+    }
+    showGhost(hud.selectedKind, col, row);
+    return;
+  }
+  wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 1);
+}
+
+function tilesFor(map) {
+  const h = wasm.td_create(map, 1, 1);
+  wasm.td_tick(h, 0);
+  const len = wasm.td_world_len(h);
+  const ptr = wasm.blood_alloc(len, 16) >>> 0;
+  const n = wasm.td_world_copy(h, ptr, len);
+  const bytes = new Uint8Array(wasm.memory.buffer, ptr, n).slice();
+  wasm.blood_free(ptr, len);
+  wasm.td_destroy(h);
+  return parseWorld(bytes).tiles;
+}
+
+async function openMaps() {
+  document.getElementById("maps").hidden = false;
+  previewOn = true;
+  for (const map of [0, 1, 2]) {
+    try { await preview.load(map, tilesFor(map)); }
+    catch (err) { console.warn("preview", map, err); }
+  }
+}
+
+function tickPreview(ts) {
+  if (!previewOn) return;
+  const dt = previewLast ? Math.min(0.05, (ts - previewLast) / 1000) : 0.016;
+  previewLast = ts;
+  preview.tick(dt);
+  const max = document.getElementById("map-max");
+  if (!max.hidden) {
+    const canvas = document.getElementById("map-max-canvas");
+    canvas.width = Math.max(320, canvas.clientWidth || window.innerWidth);
+    canvas.height = Math.max(180, canvas.clientHeight || window.innerHeight);
+    const view = preview.maps[previewFocus];
+    if (view) preview.draw(view, canvas);
+    return;
+  }
+  document.querySelectorAll(".map-live").forEach((canvas) => {
+    const view = preview.maps[+canvas.dataset.map];
+    if (view) preview.draw(view, canvas);
+  });
+}
+
+function bindPreviewCanvas(canvas, mapOf) {
+  let last = null;
+  let pinch = 0;
+  canvas.addEventListener("pointerdown", (ev) => {
+    capturePointer(canvas, ev.pointerId);
+    last = { x: ev.clientX, y: ev.clientY };
+    const view = preview.maps[mapOf()];
+    if (view) view.held = true;
+  });
+  canvas.addEventListener("pointermove", (ev) => {
+    const view = preview.maps[mapOf()];
+    if (!view || !last) return;
+      if (preview.simKind >= 0 && canvas.id === "map-max-canvas") {
+      const hit = preview.hitTile(view, canvas, ev.clientX, ev.clientY);
+      if (hit) preview.setSim(view, preview.simKind, hit.col, hit.row, TOWERS[preview.simKind].range);
+      return;
+    }
+    view.yaw -= (ev.clientX - last.x) * 0.008;
+    view.pitch = Math.max(0.45, Math.min(1.2, view.pitch + (ev.clientY - last.y) * 0.006));
+    last = { x: ev.clientX, y: ev.clientY };
+  });
+  canvas.addEventListener("pointerup", () => {
+    last = null;
+    const view = preview.maps[mapOf()];
+    if (view) view.held = false;
+  });
+  canvas.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    const view = preview.maps[mapOf()];
+    if (!view) return;
+    view.dist = Math.max(10, Math.min(28, view.dist * (ev.deltaY > 0 ? 1.08 : 0.92)));
+  }, { passive: false });
+  canvas.addEventListener("touchmove", (ev) => {
+    if (ev.touches.length !== 2) return;
+    const view = preview.maps[mapOf()];
+    if (!view) return;
+    const d = Math.hypot(ev.touches[0].clientX - ev.touches[1].clientX, ev.touches[0].clientY - ev.touches[1].clientY);
+    if (pinch) view.dist = Math.max(10, Math.min(28, view.dist * (pinch / Math.max(24, d))));
+    pinch = d;
+  }, { passive: true });
+  canvas.addEventListener("touchend", () => { pinch = 0; });
+}
+
 function bindUi() {
   menuMusic = new Audio("/assets/audio/menu.ogg");
   battleMusic = new Audio("/assets/audio/battle.ogg");
@@ -342,13 +549,46 @@ function bindUi() {
   document.getElementById("btn-play").onclick = () => {
     unlockAudio();
     document.getElementById("title").hidden = true;
-    document.getElementById("maps").hidden = false;
+    openMaps();
   };
-  document.querySelectorAll(".map-card").forEach((card) => {
-    card.onclick = () => startGame(+card.dataset.map, +document.getElementById("diff").value);
+  document.querySelectorAll("[data-start]").forEach((btn) => {
+    btn.onclick = () => startGame(+btn.dataset.start, +document.getElementById("diff").value);
   });
+  document.querySelectorAll("[data-max]").forEach((btn) => {
+    btn.onclick = () => {
+      previewFocus = +btn.dataset.max;
+      preview.simKind = -1;
+      document.getElementById("map-max").hidden = false;
+    };
+  });
+  document.querySelectorAll("[data-sim]").forEach((btn) => {
+    btn.onclick = () => { preview.simKind = +btn.dataset.sim; };
+  });
+  document.getElementById("btn-max-close").onclick = () => { document.getElementById("map-max").hidden = true; };
+  document.querySelectorAll(".map-live").forEach((canvas) => bindPreviewCanvas(canvas, () => +canvas.dataset.map));
+  bindPreviewCanvas(document.getElementById("map-max-canvas"), () => previewFocus);
+  const confirmBox = document.getElementById("opt-confirm");
+  confirmBox.checked = coarse || localStorage.getItem("td.confirm") === "1";
+  confirmBox.onchange = () => localStorage.setItem("td.confirm", confirmBox.checked ? "1" : "0");
+  document.getElementById("btn-place-ok").onclick = () => commitPlace();
+  document.getElementById("btn-place-no").onclick = () => {
+    clearGhost();
+    if (handle) wasm.td_action(handle, 10, 0);
+  };
   document.querySelectorAll(".tower-card").forEach((btn) => {
     btn.onclick = () => { unlockAudio(); if (handle) wasm.td_action(handle, 1, +btn.dataset.kind); };
+    btn.addEventListener("pointerdown", (ev) => {
+      capturePointer(btn, ev.pointerId);
+      btn.dataset.drag = "1";
+    });
+    btn.addEventListener("pointerup", (ev) => {
+      if (btn.dataset.drag !== "1" || !handle || !world) return;
+      btn.dataset.drag = "0";
+      const hit = board.groundHit(ev.clientX, ev.clientY);
+      if (!hit || hit.col < 0 || hit.row < 0 || hit.col > 15 || hit.row > 9) return;
+      wasm.td_action(handle, 1, +btn.dataset.kind);
+      showGhost(+btn.dataset.kind, hit.col, hit.row);
+    });
   });
   document.getElementById("btn-pause").onclick = () => wasm.td_action(handle, 7, 0);
   document.getElementById("btn-speed").onclick = () => {
@@ -356,8 +596,24 @@ function bindUi() {
     wasm.td_action(handle, 6, hud ? (hud.speed % 3) + 1 : 1);
   };
   document.getElementById("btn-wave").onclick = () => wasm.td_action(handle, 5, 0);
-  document.getElementById("btn-upgrade").onclick = () => wasm.td_action(handle, 3, 0);
-  document.getElementById("btn-sell").onclick = () => wasm.td_action(handle, 4, 0);
+  document.getElementById("btn-upgrade").onclick = () => {
+    if (armed !== "upgrade") {
+      armed = "upgrade";
+      document.getElementById("btn-upgrade").querySelector("span").textContent = "OK";
+      return;
+    }
+    armed = null;
+    wasm.td_action(handle, 3, 0);
+  };
+  document.getElementById("btn-sell").onclick = () => {
+    if (armed !== "sell") {
+      armed = "sell";
+      document.getElementById("btn-sell").querySelector("span").textContent = "OK";
+      return;
+    }
+    armed = null;
+    wasm.td_action(handle, 4, 0);
+  };
   document.getElementById("btn-book").onclick = () => { fillCompendium(); document.getElementById("compendium").hidden = false; };
   document.getElementById("btn-close-book").onclick = () => {
     document.getElementById("compendium").hidden = true;
@@ -367,7 +623,7 @@ function bindUi() {
   document.getElementById("btn-menu").onclick = () => {
     running = false;
     document.getElementById("hud").hidden = true;
-    document.getElementById("maps").hidden = false;
+    openMaps();
     playMusic("menu");
   };
   document.getElementById("btn-mute").onclick = () => {
@@ -382,6 +638,16 @@ function bindUi() {
     document.getElementById("btn-quality").querySelector("span").textContent = next;
   };
   document.getElementById("btn-build").onclick = () => document.getElementById("dock").classList.toggle("open");
+  document.getElementById("btn-hint").onclick = () => {
+    localStorage.setItem("td.hint.v1", "1");
+    document.getElementById("hint").hidden = true;
+  };
+  document.getElementById("btn-banner-maps").onclick = () => {
+    document.getElementById("banner").hidden = true;
+    document.getElementById("hud").hidden = true;
+    openMaps();
+    playMusic("menu");
+  };
   window.addEventListener("resize", () => board.resize());
 }
 
@@ -401,6 +667,7 @@ async function boot() {
   bindUi();
   bindCamera();
   await board.ready;
+  window.__tdBoard = board;
   const icons = await Promise.all([0, 1, 2, 3, 4].map((kind) => towerIcon(kind)));
   document.querySelectorAll(".tower-card").forEach((btn, i) => {
     btn.querySelector("img").src = icons[i];
@@ -410,6 +677,7 @@ async function boot() {
   requestAnimationFrame(frame);
 }
 boot().catch((err) => {
-  document.getElementById("banner").hidden = false;
-  document.getElementById("banner").textContent = String(err);
+  const banner = document.getElementById("banner");
+  banner.hidden = false;
+  document.getElementById("banner-title").textContent = "Could not start";
 });

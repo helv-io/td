@@ -24,7 +24,7 @@
       <div class="chip"><img src="/ui/icon-coin.png" alt=""><strong id="gold">0</strong></div>
       <div class="chip"><img src="/ui/icon-heart.png" alt=""><strong id="lives">0</strong></div>
       <div class="chip"><img src="/ui/icon-wave.png" alt=""><strong id="wave">0/20</strong></div>
-      <div class="chip fps" id="fps">60 fps</div>
+      <div class="chip fps" id="fps" hidden>60 fps</div>
       <button class="iconbtn" id="btn-pause" type="button" aria-label="Pause"><img src="/ui/icon-pause.png" alt=""><span>Pause</span></button>
       <button class="iconbtn" id="btn-speed" type="button" aria-label="Speed"><img src="/ui/icon-fast.png" alt=""><span>1x</span></button>
       <button class="iconbtn" id="btn-mute" type="button" aria-label="Sound"><img src="/ui/icon-speaker.png" alt=""><span>Sound</span></button>
@@ -52,38 +52,85 @@
     </div>
   </div>
 
-  <div id="banner" hidden></div>
-  <div id="info" class="sheet" hidden></div>
+  <div id="banner" class="ribbon" hidden>
+    <h2 id="banner-title">The island holds.</h2>
+    <button class="play" id="btn-banner-maps" type="button">Maps</button>
+  </div>
+  <div id="info" class="glass tip" hidden></div>
+  <div id="hint" class="glass tip" hidden>
+    <p>Drag the ground. Pinch to zoom.</p>
+    <button class="play" id="btn-hint" type="button">Got it</button>
+  </div>
 
   <div id="title" class="overlay">
     <img class="keyart" src="/assets/keyart.jpg" alt="">
     <div class="title-stack">
       <img class="logo" src="/ui/logo.png" alt="TD">
-      <label class="diff">Difficulty
-        <select id="diff">
-          <option value="0">Easy</option>
-          <option value="1" selected>Normal</option>
-          <option value="2">Hard</option>
-        </select>
-      </label>
-      <button class="play" id="btn-play" type="button">Play</button>
+      <div class="glass title-card rise">
+        <label class="diff">Difficulty
+          <select id="diff">
+            <option value="0">Easy</option>
+            <option value="1" selected>Normal</option>
+            <option value="2">Hard</option>
+          </select>
+        </label>
+        <button class="play" id="btn-play" type="button">Play</button>
+      </div>
     </div>
   </div>
 
   <div id="maps" class="overlay" hidden>
-    <div class="panel">
-      <h2>Choose a road</h2>
-      <button class="map-card" data-map="0" type="button"><img src="/assets/map-0.png" alt=""><div><strong>Greenvale</strong><span>Meadow island</span></div></button>
-      <button class="map-card" data-map="1" type="button"><img src="/assets/map-1.png" alt=""><div><strong>Ironridge</strong><span>Desert switchbacks</span></div></button>
-      <button class="map-card" data-map="2" type="button"><img src="/assets/map-2.png" alt=""><div><strong>Frostmere</strong><span>Snow switchbacks</span></div></button>
+    <div class="panel rise">
+      <h2>Maps</h2>
+      <label class="confirm-opt"><input id="opt-confirm" type="checkbox"> Confirm builds</label>
+      <article class="map-card" data-map="0">
+        <canvas class="map-live" data-map="0" width="320" height="180"></canvas>
+        <div><strong>Greenvale</strong></div>
+        <div class="map-actions">
+          <button class="iconbtn" data-max="0" type="button" aria-label="Maximize"><span>Max</span></button>
+          <button class="play" data-start="0" type="button">Start</button>
+        </div>
+      </article>
+      <article class="map-card" data-map="1">
+        <canvas class="map-live" data-map="1" width="320" height="180"></canvas>
+        <div><strong>Ironridge</strong></div>
+        <div class="map-actions">
+          <button class="iconbtn" data-max="1" type="button" aria-label="Maximize"><span>Max</span></button>
+          <button class="play" data-start="1" type="button">Start</button>
+        </div>
+      </article>
+      <article class="map-card" data-map="2">
+        <canvas class="map-live" data-map="2" width="320" height="180"></canvas>
+        <div><strong>Frostmere</strong></div>
+        <div class="map-actions">
+          <button class="iconbtn" data-max="2" type="button" aria-label="Maximize"><span>Max</span></button>
+          <button class="play" data-start="2" type="button">Start</button>
+        </div>
+      </article>
     </div>
   </div>
 
   <div id="compendium" class="overlay" hidden>
-    <div class="panel wide">
+    <div class="panel wide rise">
       <button class="iconbtn" id="btn-close-book" type="button"><img src="/ui/icon-book.png" alt=""><span>Close</span></button>
       <canvas id="portrait" width="280" height="280"></canvas>
       <div id="compendium-body"></div>
+    </div>
+  </div>
+
+  <div id="place-confirm" hidden>
+    <button class="iconbtn" id="btn-place-ok" type="button" aria-label="Confirm"><span>OK</span></button>
+    <button class="iconbtn" id="btn-place-no" type="button" aria-label="Cancel"><span>X</span></button>
+  </div>
+  <div id="map-max" hidden>
+    <canvas id="map-max-canvas"></canvas>
+    <div class="max-bar">
+      <button class="iconbtn" data-sim="0" type="button"><span>Bolt</span></button>
+      <button class="iconbtn" data-sim="1" type="button"><span>Mortar</span></button>
+      <button class="iconbtn" data-sim="2" type="button"><span>Frost</span></button>
+      <button class="iconbtn" data-sim="3" type="button"><span>Lance</span></button>
+      <button class="iconbtn" data-sim="4" type="button"><span>Banner</span></button>
+      <button class="play" id="btn-max-close" type="button">Close</button>
     </div>
   </div>
 

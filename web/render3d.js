@@ -139,6 +139,7 @@ export class Board {
     this.dist = 22;
     this.goal = { yaw: 0.62, pitch: 0.98, dist: 22, tx: 8.16, tz: 5.1 };
     this.vel = { tx: 0, tz: 0 };
+    this.dragging = false;
     this.userZoomed = false;
     this.quality = matchMedia("(max-width: 820px)").matches ? "medium" : "high";
     this.board = new THREE.Group();
@@ -493,25 +494,10 @@ export class Board {
   nudgePan(dx, dz) {
     this.goal.tx += dx;
     this.goal.tz += dz;
-    this.vel.tx = dx;
-    this.vel.tz = dz;
     this.clampTarget();
   }
 
-  updateCamera(dt) {
-    if (Math.abs(this.vel.tx) + Math.abs(this.vel.tz) > 0.0004) {
-      this.goal.tx += this.vel.tx;
-      this.goal.tz += this.vel.tz;
-      this.vel.tx *= Math.pow(0.08, dt);
-      this.vel.tz *= Math.pow(0.08, dt);
-      this.clampTarget();
-    }
-    const k = 1 - Math.pow(0.0008, dt);
-    this.yaw += (this.goal.yaw - this.yaw) * k;
-    this.pitch += (this.goal.pitch - this.pitch) * k;
-    this.dist += (this.goal.dist - this.dist) * k;
-    this.target.x += (this.goal.tx - this.target.x) * k;
-    this.target.z += (this.goal.tz - this.target.z) * k;
+  placeCamera() {
     const cp = Math.cos(this.pitch);
     this.camera.position.set(
       this.target.x + Math.sin(this.yaw) * cp * this.dist,
@@ -519,6 +505,57 @@ export class Board {
       this.target.z + Math.cos(this.yaw) * cp * this.dist
     );
     this.camera.lookAt(this.target);
+    this.camera.updateMatrixWorld();
+  }
+
+  snapCamera() {
+    this.yaw = this.goal.yaw;
+    this.pitch = this.goal.pitch;
+    this.dist = this.goal.dist;
+    this.target.x = this.goal.tx;
+    this.target.z = this.goal.tz;
+    this.placeCamera();
+  }
+
+  panWorld(dx, dz) {
+    this.goal.tx += dx;
+    this.goal.tz += dz;
+    this.clampTarget();
+    this.target.x = this.goal.tx;
+    this.target.z = this.goal.tz;
+    this.placeCamera();
+  }
+
+  groundWorld(clientX, clientY) {
+    const hit = this.groundHit(clientX, clientY);
+    if (!hit) return null;
+    return { x: hit.x * SPAN, z: hit.z * SPAN };
+  }
+
+  fling(vx, vz) {
+    const speed = Math.hypot(vx, vz);
+    const cap = 18;
+    const scale = speed > cap ? cap / speed : 1;
+    this.vel.tx = vx * scale;
+    this.vel.tz = vz * scale;
+  }
+
+  updateCamera(dt) {
+    if (!this.dragging && Math.hypot(this.vel.tx, this.vel.tz) > 0.02) {
+      this.goal.tx += this.vel.tx * dt;
+      this.goal.tz += this.vel.tz * dt;
+      const damp = Math.pow(0.08, dt);
+      this.vel.tx *= damp;
+      this.vel.tz *= damp;
+      this.clampTarget();
+    }
+    const k = this.dragging ? 1 : 1 - Math.pow(0.0008, dt);
+    this.yaw += (this.goal.yaw - this.yaw) * k;
+    this.pitch += (this.goal.pitch - this.pitch) * k;
+    this.dist += (this.goal.dist - this.dist) * k;
+    this.target.x += (this.goal.tx - this.target.x) * k;
+    this.target.z += (this.goal.tz - this.target.z) * k;
+    this.placeCamera();
   }
 
   blocks(cam, tx, tz, ox, oz) {
@@ -601,6 +638,92 @@ export class Board {
       if (this.fps < 48 && this.quality === "high") this.setQuality("medium");
       else if (this.fps < 40 && this.quality === "medium") this.setQuality("low");
     }
+  }
+
+  screenOf(col, row) {
+    const v = new THREE.Vector3((col + 0.5) * SPAN, 0.8, (row + 0.5) * SPAN).project(this.camera);
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      x: (v.x * 0.5 + 0.5) * rect.width + rect.left,
+      y: (-v.y * 0.5 + 0.5) * rect.height + rect.top,
+    };
+  }
+
+  clearMarks() {
+    this.rangeKey = "";
+    if (this.ghost) {
+      this.scene.remove(this.ghost);
+      this.ghost = null;
+    }
+    if (this.ring) {
+      this.scene.remove(this.ring);
+      this.ring = null;
+    }
+    if (this.cover) {
+      this.scene.remove(this.cover);
+      this.cover = null;
+    }
+  }
+
+  showRange(col, row, range, tiles) {
+    if (this.ring) this.scene.remove(this.ring);
+    if (this.cover) this.scene.remove(this.cover);
+    this.ring = null;
+    this.cover = null;
+    const radius = (range / 64) * SPAN;
+    const x = (col + 0.5) * SPAN;
+    const z = (row + 0.5) * SPAN;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(radius * 0.96, radius, 48),
+      new THREE.MeshBasicMaterial({ color: "#f0d36a", transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, 0.08, z);
+    this.ring = ring;
+    this.scene.add(ring);
+    const cover = new THREE.Group();
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (!pathish(tiles[r * COLS + c])) continue;
+        const px = (c + 0.5) * SPAN;
+        const pz = (r + 0.5) * SPAN;
+        if (Math.hypot(px - x, pz - z) > radius) continue;
+        const mark = new THREE.Mesh(
+          new THREE.CircleGeometry(0.28, 12),
+          new THREE.MeshBasicMaterial({ color: "#ffe08a", transparent: true, opacity: 0.55 })
+        );
+        mark.rotation.x = -Math.PI / 2;
+        mark.position.set(px, 0.07, pz);
+        cover.add(mark);
+      }
+    }
+    this.cover = cover;
+    this.scene.add(cover);
+  }
+
+  async setGhost(kind, col, row, valid, range, tiles) {
+    this.showRange(col, row, range, tiles);
+    const root = new THREE.Group();
+    const base = cloneScene(await loadGLB(`/models/kenney/${kind === 1 ? "tower-square-bottom-a.glb" : "tower-round-bottom-a.glb"}`));
+    const weapon = ["weapon-turret.glb", "weapon-cannon.glb", "detail-crystal.glb", "weapon-ballista.glb", "wood-structure-high.glb"][kind];
+    const gun = cloneScene(await loadGLB(`/models/kenney/${weapon}`));
+    gun.position.y = 1.05;
+    root.add(base, gun);
+    root.scale.setScalar(0.48);
+    root.position.set((col + 0.5) * SPAN, 0.02, (row + 0.5) * SPAN);
+    const tint = new THREE.Color(valid ? "#7dcc62" : "#d4533e");
+    root.traverse((o) => {
+      if (o.isMesh && o.material) {
+        o.material = o.material.clone();
+        o.material.transparent = true;
+        o.material.opacity = 0.72;
+        if (o.material.color) o.material.color.lerp(tint, 0.55);
+        if (o.material.emissive) o.material.emissive.copy(tint);
+      }
+    });
+    if (this.ghost) this.scene.remove(this.ghost);
+    this.ghost = root;
+    this.scene.add(root);
   }
 }
 
