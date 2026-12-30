@@ -1,0 +1,5 @@
+.git
+.github
+.blood
+**/*.md
+web/td.wasm
