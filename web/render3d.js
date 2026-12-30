@@ -3,7 +3,7 @@ import { GLTFLoader } from "./vendor/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./vendor/addons/utils/SkeletonUtils.js";
 import { mergeGeometries } from "./vendor/addons/utils/BufferGeometryUtils.js";
 import { buildRoadMesh, cellCenters, orderPathCells } from "./road.js";
-import { makeRangeOverlay, pulseRange, makeBuildGrid } from "./overlay.js";
+import { makeRangeOverlay, pulseRange, makeBuildGrid, paintBuildGrid, setBuildGridTarget, fadeBuildGrid } from "./overlay.js";
 import { EffectComposer } from "./vendor/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "./vendor/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "./vendor/addons/postprocessing/UnrealBloomPass.js";
@@ -304,7 +304,9 @@ export async function towerIcon(kind) {
 export class Board {
   constructor(canvas) {
     this.canvas = canvas;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: "high-performance" });
+    const startDpr = Math.min(devicePixelRatio || 1, 1.5);
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: startDpr <= 1.25, alpha: false, powerPreference: "high-performance" });
+    this.pixelCap = startDpr;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene();
@@ -418,13 +420,13 @@ export class Board {
   setQuality(q) {
     this.quality = q;
     const phone = matchMedia("(max-width: 820px)").matches;
-    const dpr = q === "low" ? 1 : q === "medium" ? Math.min(devicePixelRatio, phone ? 1.15 : 1.35) : Math.min(devicePixelRatio, 1.5);
-    this.renderer.setPixelRatio(dpr);
+    const dpr = q === "low" ? 1 : q === "medium" ? Math.min(this.pixelCap, phone ? 1.15 : 1.35) : this.pixelCap;
+    this.renderer.setPixelRatio(Math.min(1.5, dpr));
     this.renderer.shadowMap.enabled = q !== "low";
     if (this.bloom) this.bloom.enabled = q === "high";
     if (this.sun) {
       this.sun.castShadow = q !== "low";
-      const size = q === "high" ? 1024 : 512;
+      const size = q === "high" ? 512 : 256;
       this.sun.shadow.mapSize.set(size, size);
     }
     this.resize();
@@ -537,7 +539,8 @@ export class Board {
       return this.heightAt(c, r, tiles);
     };
     if (this.grid) this.scene.remove(this.grid);
-    this.grid = makeBuildGrid(SPAN, COLS, ROWS);
+    this.grid = makeBuildGrid(SPAN, COLS, ROWS, this.heightAtWorld);
+    paintBuildGrid(this.grid, tiles, []);
     this.scene.add(this.grid);
 
     const flowerBuckets = new Map();
@@ -644,7 +647,7 @@ export class Board {
           if ("metalness" in mat) mat.metalness = 0.04;
           if ("roughness" in mat) mat.roughness = 0.78;
           o.material = mat;
-          o.frustumCulled = false;
+          o.frustumCulled = true;
         });
         const bar = healthSprite();
         this.scene.add(bar);
@@ -661,8 +664,8 @@ export class Board {
         this.scene.add(root);
         this.enemies[e.id] = actor;
       }
-      const nx = e.x * SPAN;
-      const nz = e.y * SPAN;
+      const nx = (e.rx ?? e.x) * SPAN;
+      const nz = (e.ry ?? e.y) * SPAN;
       if (actor.prev) {
         const dx = nx - actor.prev.x;
         const dz = nz - actor.prev.z;
@@ -791,12 +794,17 @@ export class Board {
   }
 
   spawnDust(x, z) {
+    if (!this.dustGeo) {
+      this.dustGeo = new THREE.SphereGeometry(0.12, 6, 6);
+      this.dustMat = new THREE.MeshBasicMaterial({ color: "#d8c3a0", transparent: true, opacity: 0.7 });
+    }
     for (let i = 0; i < 8; i++) {
-      const puff = new THREE.Mesh(
-        new THREE.SphereGeometry(0.12, 6, 6),
-        new THREE.MeshBasicMaterial({ color: "#d8c3a0", transparent: true, opacity: 0.7 })
-      );
+      let puff = this.dustPool?.pop();
+      if (!puff) puff = new THREE.Mesh(this.dustGeo, this.dustMat.clone());
+      puff.visible = true;
       puff.position.set(x + (Math.random() - 0.5) * 0.6, 0.15, z + (Math.random() - 0.5) * 0.6);
+      puff.scale.setScalar(1);
+      puff.material.opacity = 0.7;
       puff.userData.life = 0.45;
       this.scene.add(puff);
       this.dust.push(puff);
@@ -994,6 +1002,8 @@ export class Board {
       if (puff.userData.life <= 0) {
         this.scene.remove(puff);
         this.dust.splice(i, 1);
+        this.dustPool = this.dustPool || [];
+        this.dustPool.push(puff);
       }
     }
     if (this.water) this.water.position.y = -1.85 + Math.sin(performance.now() / 900) * 0.04;
@@ -1010,6 +1020,7 @@ export class Board {
     const sway = performance.now() / 1000;
     for (const obj of this.occluders) obj.rotation.z = Math.sin(sway * 1.15 + obj.position.x) * 0.025;
     pulseRange(this.ring, sway);
+    fadeBuildGrid(this.grid, dt);
     window.__draws = this.renderer.info.render.calls;
     if (this.quality === "high" && this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
@@ -1019,8 +1030,12 @@ export class Board {
       this.fps = this.frames / this.fpsTime;
       this.frames = 0;
       this.fpsTime = 0;
-      if (this.fps < 48 && this.quality === "high") this.setQuality("medium");
-      else if (this.fps < 40 && this.quality === "medium") this.setQuality("low");
+      if (this.fps < 50 && this.quality === "high") this.setQuality("medium");
+      else if (this.fps < 42 && this.quality === "medium") this.setQuality("low");
+      else if (this.fps > 58 && this.quality === "low") this.setQuality("medium");
+      else if (this.fps > 58 && this.quality === "medium" && !matchMedia("(max-width: 820px)").matches) this.setQuality("high");
+      if (this.fps < 45) this.renderer.setPixelRatio(Math.max(1, this.renderer.getPixelRatio() * 0.9));
+      else if (this.fps > 58) this.renderer.setPixelRatio(Math.min(this.pixelCap, this.renderer.getPixelRatio() * 1.04));
     }
   }
 
@@ -1043,11 +1058,15 @@ export class Board {
       this.scene.remove(this.ring);
       this.ring = null;
     }
-    if (this.grid) this.grid.visible = false;
+    setBuildGridTarget(this.grid, false);
   }
 
   setBuildGrid(on) {
-    if (this.grid) this.grid.visible = !!on;
+    setBuildGridTarget(this.grid, on);
+  }
+
+  syncBuildGrid(tiles, towers) {
+    paintBuildGrid(this.grid, tiles, towers);
   }
 
   showRange(col, row, range, tiles) {
@@ -1055,7 +1074,6 @@ export class Board {
     const heightAt = this.heightAtWorld || (() => 0.02);
     this.ring = makeRangeOverlay(col, row, range, tiles, SPAN, heightAt);
     this.scene.add(this.ring);
-    this.setBuildGrid(true);
   }
 
   async setGhost(kind, col, row, valid, range, tiles) {

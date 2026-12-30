@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "./vendor/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./vendor/addons/utils/SkeletonUtils.js";
 import { buildRoadMesh } from "./road.js";
-import { makeRangeOverlay, pulseRange } from "./overlay.js";
+import { makeRangeOverlay, pulseRange, makeBuildGrid, paintBuildGrid, setBuildGridTarget, fadeBuildGrid } from "./overlay.js";
 
 const COLS = 16;
 const ROWS = 10;
@@ -124,7 +124,10 @@ export class MapPreview {
       return { root, mixer, offset, foot: -grounded.min.y };
     });
     const camera = new THREE.PerspectiveCamera(38, 16 / 9, 0.1, 80);
-    const view = { yaw: 0.62, pitch: 0.52, dist: 18.5, tiles, route, cells, walkers, scene, camera, sky, t: 0 };
+    const grid = makeBuildGrid(SPAN, COLS, ROWS, () => 0.02);
+    paintBuildGrid(grid, tiles, []);
+    scene.add(grid);
+    const view = { yaw: 0.62, pitch: 0.52, dist: 18.5, tiles, route, cells, walkers, scene, camera, sky, grid, t: 0 };
     this.maps[map] = view;
     return view;
   }
@@ -171,6 +174,10 @@ export class MapPreview {
       }
       pulseRange(view.mark, view.t);
       for (const sim of view.sims || []) pulseRange(sim.mark, view.t);
+      const ranging = !!(view.draft || (view.sims && view.sims.length));
+      setBuildGridTarget(view.grid, ranging);
+      fadeBuildGrid(view.grid, dt);
+      if (ranging) paintBuildGrid(view.grid, view.tiles, [...(view.sims || []), view.draft].filter(Boolean));
     }
   }
 
