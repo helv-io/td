@@ -245,7 +245,7 @@ function healthSprite() {
   const tex = new THREE.CanvasTexture(canvas);
   const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(0.72, 0.1, 1);
+  sprite.scale.set(0.38, 0.038, 1);
   sprite.renderOrder = 4;
   sprite.userData.canvas = canvas;
   sprite.userData.tex = tex;
@@ -347,6 +347,8 @@ export class Board {
     this.nums = [];
     this.mist = [];
     this.shake = 0;
+    this.shakeAge = 0;
+    this.shakeEnabled = true;
     this.fps = 60;
     this.frames = 0;
     this.fpsTime = 0;
@@ -411,7 +413,7 @@ export class Board {
     this.shotMats = [
       new THREE.MeshStandardMaterial({ color: "#f2e2b0", emissive: "#c9a24a", emissiveIntensity: 0.4 }),
       new THREE.MeshStandardMaterial({ color: "#3a3a3a" }),
-      new THREE.MeshStandardMaterial({ color: "#9fe7ff", emissive: "#4aa0c8", emissiveIntensity: 0.5 }),
+      new THREE.MeshStandardMaterial({ color: "#b7d7e4", emissive: "#4aa0c8", emissiveIntensity: 0.16 }),
       new THREE.MeshStandardMaterial({ color: "#f0d48a" }),
       new THREE.MeshStandardMaterial({ color: "#d7b56a" }),
     ];
@@ -713,41 +715,39 @@ export class Board {
       const y = (actor.flying ? SPAN * 0.6 : 0.02) + (actor.foot || 0);
       actor.root.position.set(nx, y, nz);
       if (actor.shadow) actor.shadow.position.set(nx, 0.03, nz);
-      actor.bar.position.set(nx, y + (e.kind === 5 ? 1.5 : 0.85), nz);
+      actor.bar.position.set(nx, y + (e.kind === 5 ? 1.15 : 0.62), nz);
+      actor.bar.userData.baseY = actor.bar.position.y;
       paintHealth(actor.bar, e.hp, e.max);
-      actor.mixer.update(dt * (e.slow > 0 ? 0.55 : 1));
+      actor.mixer.update(dt * (e.slow > 0 ? 0.7 : 1));
       const flash = e.flash > 0;
+      const ice = new THREE.Color("#c5e4f2");
       actor.root.traverse((o) => {
         if (!o.isMesh || !o.material) return;
-        if (o.material.emissive) o.material.emissive.set(flash ? "#fff4d0" : e.slow > 0 ? "#7ec8ff" : "#000000");
-        if (o.material.color && !o.material.map) o.material.color.set(e.slow > 0 ? "#cfefff" : "#ffffff");
+        if (o.material.color) {
+          if (!o.userData.baseColor) o.userData.baseColor = o.material.color.clone();
+          o.material.color.copy(o.userData.baseColor);
+          if (e.slow > 0) o.material.color.lerp(ice, 0.28);
+        }
+        if (o.material.emissive) o.material.emissive.set(flash ? "#fff4d0" : e.slow > 0 ? "#163040" : "#000000");
       });
-      if (flash) this.shake = Math.max(this.shake, e.kind === 5 ? 0.22 : 0.08);
-      let covered = false;
-      for (const obj of this.occluders) {
-        if (this.blocks(this.camera.position, nx, nz, obj.position.x, obj.position.z)) { covered = true; break; }
-      }
-      if (!actor.sil) {
-        actor.sil = new THREE.Sprite(new THREE.SpriteMaterial({
-          color: ["#7dff6a", "#e0b080", "#d7b6ff", "#b6f08a", "#e8f6ff", "#ff8a72"][e.kind] || "#ffffff",
-          transparent: true,
-          opacity: 0,
-          depthTest: false,
-        }));
-        actor.sil.scale.set(0.42, 0.55, 1);
-        this.scene.add(actor.sil);
-      }
-      actor.sil.position.set(nx, y + 0.45, nz);
-      actor.sil.material.opacity = covered ? 0.82 : 0;
-      actor.sil.visible = covered;
     }
     this.enemies.forEach((actor, id) => {
       if (!actor || seenE.has(id)) return;
       this.scene.remove(actor.root, actor.bar);
       if (actor.shadow) this.scene.remove(actor.shadow);
-      if (actor.sil) this.scene.remove(actor.sil);
       this.enemies[id] = null;
     });
+    const bars = this.enemies.filter(Boolean).map((actor) => actor.bar).sort((a, b) => a.position.x - b.position.x || a.position.z - b.position.z);
+    for (let i = 0; i < bars.length; i++) {
+      bars[i].position.y = bars[i].userData.baseY || bars[i].position.y;
+      for (let j = 0; j < i; j++) {
+        const dx = bars[i].position.x - bars[j].position.x;
+        const dz = bars[i].position.z - bars[j].position.z;
+        if (dx * dx + dz * dz < 0.55 && Math.abs(bars[i].position.y - bars[j].position.y) < 0.08) {
+          bars[i].position.y = bars[j].position.y + 0.08;
+        }
+      }
+    }
 
     const seenT = new Set();
     for (const t of world.towers) {
@@ -820,7 +820,7 @@ export class Board {
   syncParticles(particles) {
     if (!this.sparkGeo) {
       this.sparkGeo = new THREE.SphereGeometry(0.07, 6, 5);
-      this.sparkMats = ["#ffe08a", "#f0c070", "#ff8a3a", "#9ad7ff", "#fff4c8", "#d8c3a0", "#c9a36a"].map((color) => (
+      this.sparkMats = ["#ffe08a", "#f0c070", "#ff8a3a", "#9ad7ff", "#fff4c8", "#c5e8f6", "#c9a36a"].map((color) => (
         new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false })
       ));
       this.sparks = [];
@@ -836,7 +836,7 @@ export class Board {
       if (!p) return;
       mesh.material = this.sparkMats[p.kind] || this.sparkMats[0];
       mesh.position.set(p.x * SPAN, 0.35 + p.life * 0.4, p.y * SPAN);
-      const s = Math.max(0.35, (p.size || 4) / 8) * Math.max(0.2, p.life * 2);
+      const s = (p.kind === 5 ? 0.22 : Math.max(0.35, (p.size || 4) / 8)) * Math.max(0.2, p.life * 2);
       mesh.scale.setScalar(s);
       mesh.material.opacity = Math.max(0.15, Math.min(0.95, p.life * 2));
     });
@@ -876,7 +876,16 @@ export class Board {
   }
 
   setShake(amount) {
-    this.shake = Math.max(this.shake, amount || 0);
+    if (!this.shakeEnabled) {
+      this.shake = 0;
+      this.shakeAge = 0;
+      return;
+    }
+    const next = Math.min(0.04, Math.max(0, amount || 0));
+    if (next > this.shake) {
+      this.shake = next;
+      this.shakeAge = 0;
+    }
   }
 
   spawnDust(x, z) {
@@ -1016,11 +1025,17 @@ export class Board {
     this.target.x += (this.goal.tx - this.target.x) * k;
     this.target.z += (this.goal.tz - this.target.z) * k;
     this.placeCamera();
-    if (this.shake > 0.01) {
-      this.camera.position.x += (Math.random() - 0.5) * this.shake;
-      this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.4;
-      this.shake *= Math.pow(0.04, dt);
-    } else this.shake = 0;
+    if (this.shakeEnabled && this.shake > 0.002 && this.shakeAge < 0.15) {
+      this.shakeAge += dt;
+      const fade = Math.max(0, 1 - this.shakeAge / 0.15);
+      const amp = this.shake * fade;
+      this.camera.position.x += (Math.random() - 0.5) * amp;
+      this.camera.position.y += (Math.random() - 0.5) * amp * 0.35;
+      this.shake *= Math.pow(0.0008, dt);
+    } else {
+      this.shake = 0;
+      this.shakeAge = 0;
+    }
   }
 
   blocks(cam, tx, tz, ox, oz) {
