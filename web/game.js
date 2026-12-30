@@ -244,11 +244,11 @@ function refreshHud() {
   lastGold = hud.gold;
   document.getElementById("wave").textContent = hud.maxWave ? `${hud.wave}/${hud.maxWave}` : `${hud.wave}`;
   if (!hud.maxWave && hud.wave >= 25) unlockAch("endless");
-  const speedBtn = document.getElementById("btn-speed").querySelector("span");
+  const speedBtn = document.getElementById("btn-speed").querySelector(".btn-label");
   if (speedBtn) speedBtn.textContent = `${hud.speed || 1}x`;
   const pauseBtn = document.getElementById("btn-pause");
-  const pauseLabel = pauseBtn.querySelector("span");
-  const pauseIcon = pauseBtn.querySelector("img");
+  const pauseLabel = pauseBtn.querySelector(".btn-label");
+  const pauseIcon = pauseBtn.querySelector(".btn-icon");
   const paused = !!hud.paused;
   if (pauseLabel) pauseLabel.textContent = paused ? "Play" : "Pause";
   pauseBtn.setAttribute("aria-label", paused ? "Play" : "Pause");
@@ -263,9 +263,17 @@ function refreshHud() {
   document.getElementById("fps").hidden = !new URLSearchParams(location.search).has("debug");
   document.querySelectorAll(".dock .tower-card").forEach((btn, i) => {
     btn.classList.toggle("active", hud.selectedKind === i);
-    const price = btn.querySelector("small");
-    if (price) price.textContent = `${hud.costs[i]}`;
+    const price = btn.querySelector(".btn-cost");
+    if (price) {
+      [...price.childNodes].forEach((node) => { if (node.nodeName !== "IMG") node.remove(); });
+      const num = document.createElement("b");
+      num.textContent = `${hud.costs[i]}`;
+      price.append(num);
+    }
+    btn.classList.toggle("poor", hud.costs[i] > hud.gold);
   });
+  document.getElementById("btn-meteor").classList.toggle("poor", hud.gold < 45);
+  document.getElementById("btn-guard").classList.toggle("poor", hud.gold < 35);
   const sheet = document.getElementById("inspect");
   if (hud.hasSel) {
     sheet.hidden = false;
@@ -281,24 +289,38 @@ function refreshHud() {
     const modes = ["First", "Last", "Strong", "Close", "Weak"];
     document.getElementById("inspect-stats").textContent = inspectStats(hud.sel);
     const aim = document.getElementById("btn-aim");
-    if (aim) aim.querySelector("span").textContent = `Target: ${modes[hud.sel.mode] || "First"}`;
+    if (aim) {
+      aim.querySelector(".btn-label").textContent = modes[hud.sel.mode] || "First";
+      aim.setAttribute("aria-label", `Target: ${modes[hud.sel.mode] || "First"}`);
+    }
     const upgradeBtn = document.getElementById("btn-upgrade");
     const sellBtn = document.getElementById("btn-sell");
-    const upgradeCost = upgradeBtn.querySelector("small");
-    const sellCost = sellBtn.querySelector("small");
+    const upgradeCost = upgradeBtn.querySelector(".btn-cost");
+    const sellCost = sellBtn.querySelector(".btn-cost");
     const maxed = !hud.sel.upgrade;
     const poor = hud.sel.upgrade > hud.gold;
     if (maxed && armed === "upgrade") armed = null;
-    upgradeBtn.classList.toggle("locked", maxed || poor);
-    upgradeBtn.querySelector("img").src = maxed || poor ? "/ui/icon-lock.png" : "/ui/icon-upgrade.png";
+    upgradeBtn.classList.toggle("locked", maxed);
+    upgradeBtn.classList.toggle("poor", poor && !maxed);
+    upgradeBtn.querySelector(".btn-icon").src = "/ui/icon-upgrade.png";
     if (upgradeCost) {
       upgradeCost.hidden = maxed;
-      upgradeCost.textContent = maxed ? "" : `${hud.sel.upgrade}`;
+      [...upgradeCost.childNodes].forEach((node) => { if (node.nodeName !== "IMG") node.remove(); });
+      const num = document.createElement("b");
+      num.textContent = maxed ? "" : `${hud.sel.upgrade}`;
+      upgradeCost.append(num);
     }
-    upgradeBtn.querySelector("span").textContent = maxed ? "Max" : armed === "upgrade" ? "OK" : "Upgrade";
-    if (armed !== "sell" && sellCost) sellCost.textContent = `${hud.sel.sell}`;
-    sellBtn.querySelector("span").textContent = armed === "sell" ? "OK" : "Sell";
-    sellBtn.querySelector("img").src = "/ui/icon-sell.png";
+    upgradeBtn.querySelector(".btn-label").textContent = maxed ? "Max" : armed === "upgrade" ? "OK" : "Upgrade";
+    if (sellCost) {
+      if (armed !== "sell") {
+        [...sellCost.childNodes].forEach((node) => { if (node.nodeName !== "IMG") node.remove(); });
+        const num = document.createElement("b");
+        num.textContent = `${hud.sel.sell}`;
+        sellCost.append(num);
+      }
+    }
+    sellBtn.querySelector(".btn-label").textContent = armed === "sell" ? "OK" : "Sell";
+    sellBtn.querySelector(".btn-icon").src = "/ui/icon-sell.png";
     lastInspectHud = hud;
     placeInspect(hud);
   } else {
@@ -311,6 +333,8 @@ function refreshHud() {
   const banner = document.getElementById("banner");
   if (hud.phase === 1 || hud.phase === 2) {
     banner.hidden = false;
+    sheet.hidden = true;
+    lastInspectHud = null;
     document.getElementById("banner-title").textContent = hud.phase === 1 ? "The island holds." : "The gate fell.";
     if (!stingerPlayed) {
       stingerPlayed = true;
@@ -746,8 +770,26 @@ function placeConfirmAt(col, row) {
   const box = document.getElementById("place-confirm");
   const at = board.screenOf(col, row);
   box.hidden = false;
-  box.style.left = `${Math.max(8, at.x + 28)}px`;
-  box.style.top = `${Math.max(8, at.y - 28)}px`;
+  const topbar = document.querySelector(".topbar")?.getBoundingClientRect();
+  const actions = document.getElementById("actions")?.getBoundingClientRect();
+  const dock = document.getElementById("dock");
+  const dockBox = dock && getComputedStyle(dock).display !== "none" ? dock.getBoundingClientRect() : null;
+  const w = box.offsetWidth || 168;
+  const h = box.offsetHeight || 84;
+  const preview = document.getElementById("preview");
+  const previewBox = preview && getComputedStyle(preview).display !== "none" ? preview.getBoundingClientRect() : null;
+  const minTop = Math.max(8, (topbar ? topbar.bottom : 0) + 8);
+  const maxLeft = Math.max(8, (actions ? actions.left : window.innerWidth) - w - 8);
+  const maxTop = Math.max(minTop, (dockBox ? dockBox.top : window.innerHeight) - h - 8);
+  let left = Math.max(8, Math.min(at.x + 28, maxLeft));
+  let top = Math.max(minTop, Math.min(at.y - h - 8, maxTop));
+  if (previewBox && left < previewBox.right && left + w > previewBox.left && top < previewBox.bottom && top + h > previewBox.top) {
+    const leftOfPreview = previewBox.left - w - 8;
+    if (leftOfPreview >= 8) left = leftOfPreview;
+    else top = Math.min(maxTop, previewBox.bottom + 8);
+  }
+  box.style.left = `${Math.round(left)}px`;
+  box.style.top = `${Math.round(top)}px`;
 }
 
 async function showGhost(kind, col, row) {
@@ -1034,10 +1076,10 @@ function bindUi() {
   };
   document.getElementById("btn-wave").onclick = () => { wasm.td_action(handle, 5, 0); noteTutorial("wave"); };
   document.getElementById("btn-upgrade").onclick = () => {
-    if (document.getElementById("btn-upgrade").classList.contains("locked") && document.getElementById("btn-upgrade").querySelector("span").textContent === "Max") return;
+    if (document.getElementById("btn-upgrade").querySelector(".btn-label").textContent === "Max") return;
     if (armed !== "upgrade") {
       armed = "upgrade";
-      document.getElementById("btn-upgrade").querySelector("span").textContent = "OK";
+      document.getElementById("btn-upgrade").querySelector(".btn-label").textContent = "OK";
       return;
     }
     armed = null;
@@ -1046,15 +1088,20 @@ function bindUi() {
   document.getElementById("btn-sell").onclick = () => {
     if (armed !== "sell") {
       armed = "sell";
-      document.getElementById("btn-sell").querySelector("span").textContent = "OK";
+      document.getElementById("btn-sell").querySelector(".btn-label").textContent = "OK";
       return;
     }
     armed = null;
     wasm.td_action(handle, 4, 0);
   };
-  document.getElementById("btn-book").onclick = () => { fillCompendium(); document.getElementById("compendium").hidden = false; };
+  document.getElementById("btn-book").onclick = () => {
+    fillCompendium();
+    document.getElementById("compendium").hidden = false;
+    document.getElementById("hud").hidden = true;
+  };
   document.getElementById("btn-close-book").onclick = () => {
     document.getElementById("compendium").hidden = true;
+    document.getElementById("hud").hidden = false;
     if (portraitStop) portraitStop();
     portraitStop = null;
   };
@@ -1068,13 +1115,19 @@ function bindUi() {
     muted = !muted;
     setSfxGain(muted ? 0 : 1);
     applyMusicGain();
+    document.getElementById("btn-mute").querySelector(".btn-label").textContent = muted ? "Muted" : "Sound";
   };
-  document.getElementById("btn-quality").onclick = () => {
+  const cycleQuality = () => {
     const order = ["high", "medium", "low"];
     const next = order[(order.indexOf(board.quality) + 1) % 3];
     board.setQuality(next);
-    document.getElementById("btn-quality").querySelector("span").textContent = next;
+    const label = next === "high" ? "Quality" : next === "medium" ? "Medium" : "Low";
+    document.getElementById("btn-quality").querySelector(".btn-label").textContent = label;
+    const settingsQuality = document.getElementById("btn-quality-settings");
+    if (settingsQuality) settingsQuality.textContent = `Quality: ${label}`;
   };
+  document.getElementById("btn-quality").onclick = cycleQuality;
+  document.getElementById("btn-quality-settings").onclick = cycleQuality;
   document.getElementById("btn-build").onclick = () => document.getElementById("dock").classList.toggle("open");
   document.getElementById("btn-hint").onclick = () => {
     if (hintSteps[hintStep]?.wait === "next") advanceTutorial();
@@ -1120,14 +1173,14 @@ function inspectStats(sel) {
   const range = sel.range.toFixed(0);
   if (sel.kind === 4) {
     const buff = Math.round((0.18 + sel.tier * 0.08) * 100);
-    return `+${buff}% tower damage · Range ${range}`;
+    return `+${buff}% damage\nRange ${range}`;
   }
-  if (sel.kind === 1) return `Damage ${sel.damage.toFixed(0)} · Splash · Range ${range}`;
+  if (sel.kind === 1) return `Damage ${sel.damage.toFixed(0)} · Splash\nRange ${range}`;
   if (sel.kind === 2) {
     const slow = Math.round(Math.min(0.75, 0.45 + sel.tier * 0.1) * 100);
-    return `Damage ${sel.damage.toFixed(0)} · Slow ${slow}% · Range ${range}`;
+    return `Damage ${sel.damage.toFixed(0)} · Slow ${slow}%\nRange ${range}`;
   }
-  return `Damage ${sel.damage.toFixed(0)} · Range ${range}`;
+  return `Damage ${sel.damage.toFixed(0)}\nRange ${range}`;
 }
 
 function rectsOverlap(a, b, gap = 8) {
@@ -1169,10 +1222,14 @@ function placeInspect(hud) {
   const toastBox = toast && !toast.hidden ? toast.getBoundingClientRect() : null;
   sheet.style.visibility = "hidden";
   sheet.hidden = false;
+  const viewW = window.innerWidth;
+  const portraitSheet = viewW <= 820 && window.innerHeight >= viewW;
+  const railReserve = actions ? Math.max(72, Math.ceil(viewW - actions.left + 10)) : 80;
+  sheet.style.maxWidth = portraitSheet ? `${Math.max(200, viewW - railReserve - 12)}px` : "";
+  sheet.style.minWidth = portraitSheet ? "0" : "";
   const box = sheet.getBoundingClientRect();
   const w = box.width;
   const h = box.height;
-  const viewW = window.innerWidth;
   const viewH = window.innerHeight;
   const minTop = Math.max(safe.top, topbar ? topbar.bottom + 8 : safe.top);
   const floor = Math.min(
@@ -1202,7 +1259,7 @@ function placeInspect(hud) {
         { left: Math.max(safe.left, (viewW - w) / 2), top: selectedBox.top - h - 10 },
         { left: Math.max(safe.left, (viewW - w) / 2), top: selectedBox.bottom + 10 },
         ...sideFirst,
-        { left: Math.max(safe.left, (viewW - w) / 2), top: floor - h },
+        { left: Math.max(safe.left, (viewW - w) / 2), top: (dockBox ? dockBox.top - 10 : floor) - h },
       ]
     : [
         ...sideFirst,
@@ -1235,6 +1292,36 @@ function placeInspect(hud) {
       ? Math.min(viewW - safe.right - w, selectedBox.right + 12)
       : Math.max(safe.left, selectedBox.left - w - 12);
     top = Math.max(minTop, Math.min(floor - h, at.y - h / 2));
+  }
+  if (actions) {
+    const placedNow = { left, top, right: left + w, bottom: top + h };
+    if (rectsOverlap(placedNow, actions, 8)) {
+      left = Math.max(safe.left, actions.left - w - 10);
+    }
+  }
+  const placedFinal = { left, top, right: left + w, bottom: top + h };
+  const rangeBox = {
+    left: selectedBox.left - 36,
+    right: selectedBox.right + 36,
+    top: selectedBox.top - 24,
+    bottom: selectedBox.bottom + 24,
+  };
+  if (rectsOverlap(placedFinal, rangeBox, 4) || (dockBox && rectsOverlap(placedFinal, dockBox, 4))) {
+    const rightSlot = rangeBox.right + 12;
+    const railLeft = actions ? actions.left - 10 : viewW - safe.right;
+    if (rightSlot + w <= railLeft) {
+      left = rightSlot;
+      top = Math.max(minTop, Math.min(floor - h, at.y - h / 2));
+    } else if (selectedBox.left - w - 12 >= safe.left) {
+      left = selectedBox.left - w - 12;
+      top = Math.max(minTop, Math.min(floor - h, at.y - h / 2));
+    } else {
+      top = Math.max(minTop, (dockBox ? dockBox.top - 8 : floor) - h);
+      left = Math.max(safe.left, Math.min(railLeft - w, safe.left));
+    }
+  }
+  if (actions && left + w > actions.left - 8) {
+    left = Math.max(safe.left, actions.left - w - 10);
   }
   sheet.style.left = `${Math.round(left)}px`;
   sheet.style.top = `${Math.round(top)}px`;
@@ -1406,10 +1493,10 @@ async function boot() {
   const icons = await Promise.all([0, 1, 2, 3, 4].map((kind) => towerIcon(kind)));
   document.querySelectorAll(".tower-card").forEach((btn) => {
     const kind = +(btn.dataset.kind ?? btn.dataset.sim);
-    if (btn.querySelector("img") && icons[kind]) btn.querySelector("img").src = icons[kind];
+    if (btn.querySelector(".btn-icon") && icons[kind]) btn.querySelector(".btn-icon").src = icons[kind];
   });
-  const upgrade = document.getElementById("btn-upgrade").querySelector("img");
-  const sell = document.getElementById("btn-sell").querySelector("img");
+  const upgrade = document.getElementById("btn-upgrade").querySelector(".btn-icon");
+  const sell = document.getElementById("btn-sell").querySelector(".btn-icon");
   if (upgrade) upgrade.dataset.fallback = upgrade.src;
   if (sell) sell.dataset.fallback = sell.src;
   if (new URLSearchParams(location.search).has("carve")) {
