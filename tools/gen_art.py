@@ -492,11 +492,14 @@ def save_ui():
 
 def main():
     make_atlas()
-    make_logo()
     make_thumbs()
-    save_icons()
     save_ui()
-    print("wrote 2x atlas, logo, thumbs, icons")
+    # The v2 logo and icons are chroma-keyed from the incoming art and committed.
+    # Regenerating them would replace that painted logo with the old procedural mark.
+    if not os.path.exists(os.path.join(ROOT, "web", "ui", "logo.png")):
+        make_logo()
+        save_icons()
+    print("wrote atlas and thumbs")
 
 
 if __name__ == "__main__":

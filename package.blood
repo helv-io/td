@@ -1,6 +1,6 @@
 Package {
     name: "td"
-    version: "1.1.0"
+    version: "2.0.0"
     toolchain: "0.0.28"
     ffi: Ffi {
         symbols: [
@@ -15,7 +15,9 @@ Package {
             "td_draw_copy",
             "td_sfx_len",
             "td_sfx_copy",
-            "td_sfx_clear"
+            "td_sfx_clear",
+            "td_world_len",
+            "td_world_copy"
         ]
     }
 }

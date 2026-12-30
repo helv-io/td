@@ -26,7 +26,7 @@ pub fn td_destroy(h: u64) {
 pub fn td_tick(h: u64, dt_ms: f32) {
     let .Some(g) = handle_of(h) else { return }
     tick_game(mut g, dt_ms)
-    build_draw(mut g)
+    build_world(mut g)
     build_hud(mut g)
     store(h, move g)
 }
@@ -35,7 +35,7 @@ pub fn td_tick(h: u64, dt_ms: f32) {
 pub fn td_action(h: u64, act: u32, arg: i32) {
     let .Some(g) = handle_of(h) else { return }
     action_game(mut g, act, arg)
-    build_draw(mut g)
+    build_world(mut g)
     build_hud(mut g)
     store(h, move g)
 }
@@ -44,7 +44,7 @@ pub fn td_action(h: u64, act: u32, arg: i32) {
 pub fn td_pointer(h: u64, x: f32, y: f32, kind: u32) {
     let .Some(g) = handle_of(h) else { return }
     pointer_game(mut g, x, y, kind)
-    build_draw(mut g)
+    build_world(mut g)
     build_hud(mut g)
     store(h, move g)
 }
@@ -87,6 +87,20 @@ pub fn td_sfx_copy(h: u64, mut out: [u8]) -> u32 {
     let .Some(g) = handle_of(h) else { return 0 }
     let n = std.num.min(out.len(), g.sfx.len())
     for i in 0..n { out[i] = g.sfx[i] }
+    store(h, move g)
+    n.to_u32()
+}
+
+@export("td_world_len")
+pub fn td_world_len(h: u64) -> u32 {
+    std.hot.try_with_box<Game, u32>(h, { g => g.draw.len().to_u32() }) ?? 0
+}
+
+@export("td_world_copy")
+pub fn td_world_copy(h: u64, mut out: [u8]) -> u32 {
+    let .Some(g) = handle_of(h) else { return 0 }
+    let n = std.num.min(out.len(), g.draw.len())
+    for i in 0..n { out[i] = g.draw[i] }
     store(h, move g)
     n.to_u32()
 }

@@ -25,7 +25,9 @@ Progress (best wave and stars per map and difficulty) and volume settings live i
 
 ## Build
 
-Blood `0.0.28` compiles the simulation, pathing, targeting, waves, economy, and render-command buffer to `web/td.wasm`. The browser host draws the atlas, plays audio, and registers the service worker.
+Blood `0.0.28` compiles the simulation, pathing, targeting, waves, and economy to `web/td.wasm`. The browser host draws a WebGL island, plays audio, and registers the service worker. Design notes are in `docs/DESIGN.md`.
+
+3D tiles and props are Kenney Tower Defense Kit and Nature Kit (CC0). Animated creatures are Quaternius models (CC0). The logo, key art, and painted UI kit were generated for this project.
 
 ```sh
 curl -fsSL https://blood-lang.org/install.sh | sh
