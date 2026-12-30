@@ -85,7 +85,7 @@ function pathPiece(mask) {
 }
 
 function grassMaterial(map) {
-  const color = map === 2 ? "#e7eef4" : map === 1 ? "#d2ae6a" : "#6aa344";
+  const color = map === 2 ? "#e7eef4" : map === 1 ? "#d2ae6a" : "#6faf45";
   const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.94, metalness: 0 });
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = "varying vec3 vWorld;\n" + shader.vertexShader.replace(
@@ -270,6 +270,16 @@ export class Board {
     this.water = water;
     this.scene.add(water);
 
+    this.clouds = new THREE.Group();
+    const cloudMat = new THREE.MeshBasicMaterial({ color: "#fff7ec", transparent: true, opacity: 0.62, depthWrite: false });
+    for (let i = 0; i < 7; i++) {
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(1.5, 8, 6), cloudMat);
+      puff.scale.set(1.5 + (i % 3) * 0.25, 0.45, 0.9);
+      puff.position.set(-10 + i * 6.4, 14 + (i % 2), -16 + (i % 3) * 4);
+      this.clouds.add(puff);
+    }
+    this.scene.add(this.clouds);
+
     const names = [
       "tile.glb", "tile-straight.glb", "tile-corner-round.glb", "tile-end-round.glb", "tile-crossing.glb", "tile-split.glb",
       "snow-tile.glb", "snow-tile-straight.glb", "snow-tile-corner-round.glb", "snow-tile-end-round.glb",
@@ -329,7 +339,7 @@ export class Board {
     const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
     const distH = (spanW * 0.72) / Math.tan(hFov / 2);
     const distV = (spanD * 0.92) / Math.tan(vFov / 2);
-    const fit = Math.max(distH, distV) * (aspect < 0.75 ? 0.92 : aspect > 1.7 ? 0.62 : 0.74);
+    const fit = Math.max(distH, distV) * (aspect < 0.75 ? 0.78 : aspect > 1.7 ? 0.52 : 0.64);
     return Math.max(14, Math.min(40, fit));
   }
 
@@ -370,7 +380,7 @@ export class Board {
   heightAt(c, r, tiles) {
     const t = tiles[r * COLS + c];
     if (pathish(t)) return 0;
-    return 0.04 + ((c * 5 + r * 3) % 5) * 0.035;
+    return 0.02 + ((c * 5 + r * 3) % 5) * 0.012;
   }
 
   async buildMap(tiles, map) {
@@ -385,8 +395,8 @@ export class Board {
       color: map === 2 ? "#d9c7a4" : map === 1 ? "#c49658" : "#b8884c",
       roughness: 1,
     });
-    const linkGeo = new THREE.BoxGeometry(SPAN * 1.02, 0.06, 0.62);
-    const padGeo = new THREE.CircleGeometry(0.58, 14);
+    const linkGeo = new THREE.BoxGeometry(SPAN * 1.04, 0.05, 0.7);
+    const padGeo = new THREE.CircleGeometry(0.36, 16);
     const pathGeos = [];
     const stamp = (geo, x, y, z, rotY = 0) => {
       const g = geo.clone();
@@ -467,57 +477,67 @@ export class Board {
 
     const cliffColor = map === 2 ? "#c5d0da" : map === 1 ? "#b08968" : "#8d7a68";
     const body = new THREE.Mesh(
-      new THREE.BoxGeometry(COLS * SPAN + 0.2, 2.1, ROWS * SPAN + 0.2),
-      new THREE.MeshStandardMaterial({ color: cliffColor, roughness: 0.95 })
+      new THREE.CylinderGeometry(1, 0.62, 2.8, 36),
+      new THREE.MeshStandardMaterial({ color: cliffColor, roughness: 0.96 })
     );
-    body.position.set(COLS * SPAN * 0.5, -1.15, ROWS * SPAN * 0.5);
+    body.scale.set(COLS * SPAN * 0.56, 1, ROWS * SPAN * 0.62);
+    body.position.set(COLS * SPAN * 0.5, -1.7, ROWS * SPAN * 0.5);
     body.receiveShadow = true;
     body.castShadow = true;
     this.board.add(body);
-
-    const cliff = await loadGLB("/models/nature/cliff_block_rock.glb");
     const rim = [];
     for (let c = 0; c < COLS; c++) {
-      rim.push({ x: (c + 0.5) * SPAN, y: -1.15, z: -0.7, scale: 1.05, rot: 0 });
-      rim.push({ x: (c + 0.5) * SPAN, y: -1.15, z: ROWS * SPAN + 0.7, scale: 1.05, rot: Math.PI });
+      rim.push({ x: (c + 0.5) * SPAN, z: -0.42 });
+      rim.push({ x: (c + 0.5) * SPAN, z: ROWS * SPAN + 0.42 });
     }
     for (let r = 0; r < ROWS; r++) {
-      rim.push({ x: -0.7, y: -1.15, z: (r + 0.5) * SPAN, scale: 1.05, rot: Math.PI / 2 });
-      rim.push({ x: COLS * SPAN + 0.7, y: -1.15, z: (r + 0.5) * SPAN, scale: 1.05, rot: -Math.PI / 2 });
+      rim.push({ x: -0.42, z: (r + 0.5) * SPAN });
+      rim.push({ x: COLS * SPAN + 0.42, z: (r + 0.5) * SPAN });
     }
-    const cliffMesh = firstMesh(cliff);
-    if (cliffMesh) {
-      const mat = cliffMesh.material.clone();
-      if ("metalness" in mat) mat.metalness = 0.04;
-      if ("roughness" in mat) mat.roughness = 0.9;
-      if (map === 1 && mat.color) mat.color.offsetHSL(0.04, 0.1, -0.02);
-      if (map === 2 && mat.color) mat.color.offsetHSL(0.05, -0.2, 0.12);
-      const inst = new THREE.InstancedMesh(cliffMesh.geometry, mat, rim.length);
-      inst.castShadow = true;
-      inst.receiveShadow = true;
-      const dummy = new THREE.Object3D();
-      rim.forEach((cell, i) => {
-        const h = 1.45 + ((cell.x * 3 + cell.z * 5) % 4) * 0.28;
-        dummy.position.set(cell.x, cell.y, cell.z);
-        dummy.rotation.set(0, cell.rot, 0);
-        dummy.scale.set(1.2, h, 1.2);
-        dummy.updateMatrix();
-        inst.setMatrixAt(i, dummy.matrix);
-      });
-      this.board.add(inst);
-    }
+    const rockMat = new THREE.MeshStandardMaterial({ color: cliffColor, roughness: 0.94, metalness: 0.02 });
+    const rockGeo = new THREE.BoxGeometry(1.08, 1, 0.72);
+    const rimRocks = new THREE.InstancedMesh(rockGeo, rockMat, rim.length);
+    rimRocks.castShadow = true;
+    rimRocks.receiveShadow = true;
+    const dummy = new THREE.Object3D();
+    rim.forEach((cell, i) => {
+      const h = 1.55 + ((Math.round(cell.x * 3) + Math.round(cell.z * 5)) % 5) * 0.22;
+      dummy.position.set(cell.x, -h * 0.5, cell.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, h, 1);
+      dummy.updateMatrix();
+      rimRocks.setMatrixAt(i, dummy.matrix);
+    });
+    rimRocks.instanceMatrix.needsUpdate = true;
+    this.board.add(rimRocks);
 
     const fallModel = cloneScene(await loadGLB("/models/kenney/tile-river-waterfall.glb"));
-    fallModel.position.set(COLS * SPAN - 0.4, -1.6, ROWS * SPAN + 0.2);
+    fallModel.position.set(COLS * SPAN * 0.72, -1.7, ROWS * SPAN + 0.15);
+    fallModel.rotation.y = Math.PI;
     fallModel.scale.setScalar(1.3);
     this.board.add(fallModel);
     const fall = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.3, 2.6),
-      new THREE.MeshStandardMaterial({ color: "#e7f7ff", transparent: true, opacity: 0.78, roughness: 0.15, metalness: 0.05 })
+      new THREE.PlaneGeometry(2.4, 3.6),
+      new THREE.MeshBasicMaterial({ color: "#f7fdff", transparent: true, opacity: 0.92, side: THREE.DoubleSide })
     );
-    fall.position.set(COLS * SPAN - 0.2, -1.5, ROWS * SPAN + 0.85);
+    fall.position.set(COLS * SPAN * 0.38, -1.55, ROWS * SPAN + 0.55);
+    fall.scale.set(1.35, 1.25, 1);
+    fall.rotation.y = 0;
     this.waterfall = fall;
     this.board.add(fall);
+    const fall2 = new THREE.Mesh(fall.geometry, fall.material.clone());
+    fall2.scale.set(0.55, 1.15, 1);
+    fall2.position.set(1.1, -1.7, ROWS * SPAN + 0.7);
+    this.board.add(fall2);
+    this.waterfall2 = fall2;
+    for (let i = 0; i < 4; i++) {
+      const streak = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.18, 3.1),
+        new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.7, side: THREE.DoubleSide })
+      );
+      streak.position.set(COLS * SPAN * 0.38 - 0.7 + i * 0.42, -1.45, ROWS * SPAN + 0.58);
+      this.board.add(streak);
+    }
 
     this.userZoomed = false;
     this.goal.tx = COLS * SPAN * 0.5;
@@ -565,28 +585,28 @@ export class Board {
         const clipName = e.kind === 5 ? "Dragon_Flying" : e.kind === 2 ? "Bat_Flying" : "Walk";
         const clip = THREE.AnimationClip.findByName(gltf.animations, clipName) || gltf.animations[0];
         if (clip) mixer.clipAction(clip).play();
-        const scale = e.kind === 5 ? 1.9 : e.kind === 1 ? 1.45 : 1.2;
+        const scale = e.kind === 5 ? 1.15 : e.kind === 1 ? 0.95 : 0.85;
         root.scale.setScalar(scale);
         const tint = ["#3f8f3a", "#8a5a3a", "#6a4a78", "#7dcc62", "#d7e7f2", "#8d3d32"][e.kind] || "#ffffff";
         root.traverse((o) => {
-          if (o.isMesh && o.material && o.material.color) {
-            o.material = o.material.clone();
-            o.material.color.lerp(new THREE.Color(tint), 0.28);
+          if (!o.isMesh || !o.material) return;
+          const src = Array.isArray(o.material) ? o.material[0] : o.material;
+          const mat = src.clone();
+          if (mat.map) {
+            mat.map = src.map;
+            mat.color.set("#ffffff");
+          } else if (mat.color) {
+            mat.color.lerp(new THREE.Color(tint), 0.35);
           }
+          if ("metalness" in mat) mat.metalness = 0.04;
+          if ("roughness" in mat) mat.roughness = 0.78;
+          o.material = mat;
+          o.frustumCulled = false;
         });
         const bar = healthSprite();
         this.scene.add(bar);
-        const sil = cloneSkinned(root);
-        sil.traverse((o) => {
-          if (o.isMesh) {
-            o.material = new THREE.MeshBasicMaterial({
-              color: "#fff4d2", transparent: true, opacity: 0, depthTest: false, depthWrite: false,
-            });
-            o.renderOrder = 3;
-          }
-        });
-        actor = { root, mixer, sil, bar, kind: e.kind, flying };
-        this.scene.add(root, sil);
+        actor = { root, mixer, bar, kind: e.kind, flying };
+        this.scene.add(root);
         this.enemies[e.id] = actor;
       }
       const nx = e.x * SPAN;
@@ -599,10 +619,8 @@ export class Board {
       actor.prev = { x: nx, z: nz };
       const y = actor.flying ? 0.85 : 0.06;
       actor.root.position.set(nx, y, nz);
-      actor.sil.position.copy(actor.root.position);
-      actor.bar.position.set(nx, y + (e.kind === 5 ? 2.6 : 1.7), nz);
+      actor.bar.position.set(nx, y + (e.kind === 5 ? 2.1 : 1.35), nz);
       paintHealth(actor.bar, e.hp, e.max);
-      actor.sil.rotation.y = actor.root.rotation.y;
       actor.mixer.update(dt * (e.slow > 0 ? 0.55 : 1));
       const flash = e.flash > 0;
       actor.root.traverse((o) => {
@@ -611,7 +629,7 @@ export class Board {
     }
     this.enemies.forEach((actor, id) => {
       if (!actor || seenE.has(id)) return;
-      this.scene.remove(actor.root, actor.sil, actor.bar);
+      this.scene.remove(actor.root, actor.bar);
       this.enemies[id] = null;
     });
 
@@ -629,7 +647,7 @@ export class Board {
       }
       const age = (performance.now() - (actor.born || 0)) / 1000;
       const pop = age < 0.35 ? 0.35 + 0.65 * Math.min(1, age / 0.35) : 1;
-      actor.root.scale.setScalar(0.48 * pop);
+      actor.root.scale.setScalar(0.95 * pop);
       actor.root.position.set(t.x * SPAN, 0.02, t.y * SPAN);
       if (actor.turret) actor.turret.rotation.y = -t.angle;
     }
@@ -709,7 +727,7 @@ export class Board {
     const turret = cloneScene(await loadGLB(`/models/kenney/${weaponName}`));
     turret.position.y = 1.15 + t.tier * 0.72;
     root.add(turret);
-    root.scale.setScalar(0.48);
+    root.scale.setScalar(0.95);
     return { root, turret, kind: t.kind, tier: t.tier };
   }
 
@@ -797,7 +815,7 @@ export class Board {
     if (u < 0.08 || u > 0.96) return false;
     const px = cam.x + vx * u;
     const pz = cam.z + vz * u;
-    return (px - ox) ** 2 + (pz - oz) ** 2 < 0.38;
+    return (px - ox) ** 2 + (pz - oz) ** 2 < 0.85;
   }
 
   fadeOccluders(world) {
@@ -823,17 +841,6 @@ export class Board {
         }
       });
     }
-    world.enemies.forEach((e) => {
-      const actor = this.enemies[e.id];
-      if (!actor) return;
-      let covered = false;
-      for (const obj of this.occluders) {
-        if (this.blocks(cam, e.x * SPAN, e.y * SPAN, obj.position.x, obj.position.z)) covered = true;
-      }
-      actor.sil.traverse((o) => {
-        if (o.isMesh) o.material.opacity = covered ? 0.28 : 0;
-      });
-    });
     return hidden;
   }
 
@@ -868,6 +875,10 @@ export class Board {
     if (this.water) this.water.position.y = -1.85 + Math.sin(performance.now() / 900) * 0.04;
     if (this.sky) this.sky.position.copy(this.camera.position);
     if (this.waterfall) this.waterfall.material.opacity = 0.62 + Math.sin(performance.now() / 180) * 0.1;
+    if (this.waterfall2) this.waterfall2.material.opacity = 0.5 + Math.sin(performance.now() / 160 + 1) * 0.12;
+    if (this.clouds) this.clouds.position.x = Math.sin(performance.now() / 8000) * 1.4;
+    const sway = performance.now() / 1000;
+    for (const obj of this.occluders) obj.rotation.z = Math.sin(sway * 1.15 + obj.position.x) * 0.025;
     window.__draws = this.renderer.info.render.calls;
     if (this.quality === "high" && this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);

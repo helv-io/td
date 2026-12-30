@@ -79,6 +79,9 @@ def layer(*parts):
 
 
 def sfx():
+    if os.path.exists(os.path.join(OUT, "bolt_1.ogg")):
+        print("keeping layered sfx variants")
+        return
     specs = {
         "click": layer((0, tone(920, 0.05, 0.22, "square")), (0.01, tone(1400, 0.04, 0.1, "sine"))),
         "place": layer((0, tone(280, 0.1, 0.28, "sine", 160)), (0.04, tone(520, 0.08, 0.16, "tri"))),
