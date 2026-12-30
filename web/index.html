@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
   <title>TD</title>
-  <meta name="theme-color" content="#c9843a">
+  <meta name="theme-color" content="#8ebfe0">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -42,7 +42,7 @@
     </div>
     <div class="actions" id="actions">
       <button class="iconbtn" id="btn-wave" type="button"><img src="/ui/icon-wave.png" alt=""><span>Wave</span></button>
-      <button class="iconbtn" id="btn-menu" type="button"><img src="/ui/btn-stone.png" alt=""><span>Maps</span></button>
+      <button class="iconbtn" id="btn-menu" type="button" aria-label="Maps"><img src="/ui/icon-expand.png" alt=""><span>Maps</span></button>
       <button class="iconbtn" id="btn-quality" type="button"><img src="/ui/icon-fast.png" alt=""><span>high</span></button>
     </div>
     <div id="inspect" class="sheet" hidden>
@@ -83,34 +83,62 @@
     </div>
   </div>
 
-  <div id="maps" class="overlay" hidden>
-    <div class="panel rise">
-      <h2>Maps</h2>
-      <label class="confirm-opt"><input id="opt-confirm" type="checkbox"> Confirm builds</label>
-      <article class="map-card" data-map="0">
-        <canvas class="map-live" data-map="0" width="320" height="180"></canvas>
-        <div><strong>Greenvale</strong></div>
-        <div class="map-actions">
-          <button class="iconbtn" data-max="0" type="button" aria-label="Maximize"><span>Max</span></button>
-          <button class="play" data-start="0" type="button">Start</button>
+  <div id="maps" class="overlay map-overlay" hidden>
+    <div class="map-sky" id="map-sky"></div>
+    <div class="map-vignette"></div>
+    <header class="map-ribbon">
+      <img class="map-ribbon-logo" src="/ui/logo.png" alt="TD">
+      <button class="iconbtn" id="btn-settings" type="button" aria-label="Settings"><img src="/ui/icon-settings.png" alt=""><span>Settings</span></button>
+    </header>
+    <div class="map-carousel" id="map-carousel">
+      <article class="map-slide" data-map="0">
+        <div class="map-frame">
+          <canvas class="map-live" data-map="0" width="640" height="400"></canvas>
+          <img class="map-frame-art" src="/ui/mapcard-frame.png" alt="">
+          <button class="map-max" data-max="0" type="button" aria-label="Maximize"><img src="/ui/icon-expand.png" alt=""></button>
+          <div class="map-nameplate"><strong>Greenvale</strong><span class="map-stars" data-stars="0">☆☆☆</span></div>
         </div>
       </article>
-      <article class="map-card" data-map="1">
-        <canvas class="map-live" data-map="1" width="320" height="180"></canvas>
-        <div><strong>Ironridge</strong></div>
-        <div class="map-actions">
-          <button class="iconbtn" data-max="1" type="button" aria-label="Maximize"><span>Max</span></button>
-          <button class="play" data-start="1" type="button">Start</button>
+      <article class="map-slide" data-map="1">
+        <div class="map-frame">
+          <canvas class="map-live" data-map="1" width="640" height="400"></canvas>
+          <img class="map-frame-art" src="/ui/mapcard-frame.png" alt="">
+          <button class="map-max" data-max="1" type="button" aria-label="Maximize"><img src="/ui/icon-expand.png" alt=""></button>
+          <div class="map-nameplate"><strong>Ironridge</strong><span class="map-stars" data-stars="1">☆☆☆</span></div>
         </div>
       </article>
-      <article class="map-card" data-map="2">
-        <canvas class="map-live" data-map="2" width="320" height="180"></canvas>
-        <div><strong>Frostmere</strong></div>
-        <div class="map-actions">
-          <button class="iconbtn" data-max="2" type="button" aria-label="Maximize"><span>Max</span></button>
-          <button class="play" data-start="2" type="button">Start</button>
+      <article class="map-slide" data-map="2">
+        <div class="map-frame">
+          <canvas class="map-live" data-map="2" width="640" height="400"></canvas>
+          <img class="map-frame-art" src="/ui/mapcard-frame.png" alt="">
+          <button class="map-max" data-max="2" type="button" aria-label="Maximize"><img src="/ui/icon-expand.png" alt=""></button>
+          <div class="map-nameplate"><strong>Frostmere</strong><span class="map-stars" data-stars="2">☆☆☆</span></div>
         </div>
       </article>
+    </div>
+    <div class="map-dots" id="map-dots">
+      <button type="button" data-dot="0" aria-label="Greenvale"></button>
+      <button type="button" data-dot="1" aria-label="Ironridge"></button>
+      <button type="button" data-dot="2" aria-label="Frostmere"></button>
+    </div>
+    <div class="diff-toggles" id="diff-toggles">
+      <button type="button" data-diff="0">Easy</button>
+      <button type="button" data-diff="1" class="on">Normal</button>
+      <button type="button" data-diff="2">Hard</button>
+    </div>
+    <button class="play map-play" id="btn-map-play" type="button">Play</button>
+  </div>
+
+  <div id="settings" class="overlay" hidden>
+    <div class="settings-card rise">
+      <header class="screen-ribbon">
+        <h2>Settings</h2>
+      </header>
+      <button class="toggle" id="opt-confirm" type="button" role="switch" aria-checked="false">
+        <span class="toggle-track" aria-hidden="true"><span class="toggle-knob"></span></span>
+        <span class="toggle-label">Confirm builds</span>
+      </button>
+      <button class="play" id="btn-settings-close" type="button">Done</button>
     </div>
   </div>
 
@@ -123,18 +151,18 @@
   </div>
 
   <div id="place-confirm" hidden>
-    <button class="iconbtn" id="btn-place-ok" type="button" aria-label="Confirm"><span>OK</span></button>
-    <button class="iconbtn" id="btn-place-no" type="button" aria-label="Cancel"><span>X</span></button>
+    <button class="confirm-btn ok" id="btn-place-ok" type="button" aria-label="Confirm placement"><img src="/ui/icon-check.png" alt=""><span>Place</span></button>
+    <button class="confirm-btn no" id="btn-place-no" type="button" aria-label="Cancel placement"><img src="/ui/icon-cancel.png" alt=""><span>Cancel</span></button>
   </div>
   <div id="map-max" hidden>
     <canvas id="map-max-canvas"></canvas>
+    <button class="iconbtn max-close" id="btn-max-close" type="button" aria-label="Close preview"><img src="/ui/icon-cancel.png" alt=""></button>
     <div class="max-bar">
-      <button class="iconbtn" data-sim="0" type="button"><span>Bolt</span></button>
-      <button class="iconbtn" data-sim="1" type="button"><span>Mortar</span></button>
-      <button class="iconbtn" data-sim="2" type="button"><span>Frost</span></button>
-      <button class="iconbtn" data-sim="3" type="button"><span>Lance</span></button>
-      <button class="iconbtn" data-sim="4" type="button"><span>Banner</span></button>
-      <button class="play" id="btn-max-close" type="button">Close</button>
+      <button class="tower-card" data-sim="0" type="button"><img src="/ui/btn-wood.png" alt=""><b>Bolt</b></button>
+      <button class="tower-card" data-sim="1" type="button"><img src="/ui/btn-wood.png" alt=""><b>Mortar</b></button>
+      <button class="tower-card" data-sim="2" type="button"><img src="/ui/btn-wood-b.png" alt=""><b>Frost</b></button>
+      <button class="tower-card" data-sim="3" type="button"><img src="/ui/btn-stone.png" alt=""><b>Lance</b></button>
+      <button class="tower-card" data-sim="4" type="button"><img src="/ui/btn-wood.png" alt=""><b>Banner</b></button>
     </div>
   </div>
 

@@ -38,16 +38,28 @@ function loadJSON(key, fallback) {
 function saveJSON(key, value) { localStorage.setItem(key, JSON.stringify(value)); }
 
 let musicMode = "";
+let musicScale = 1;
 let stingerPlayed = false;
 function unlockAudio() {
   if (audioUnlocked) return;
   audioUnlocked = true;
   unlockAudioBus().then(() => playMusic("menu")).catch(() => {});
 }
-function playMusic(which) {
-  if (!audioUnlocked || musicMode === which) return;
-  musicMode = which;
-  playMusicTrack(which).catch(() => {});
+function applyMusicGain() {
+  setMusicGain(muted ? 0 : musicVol * musicScale);
+}
+function playMusic(which, scale = 1) {
+  musicScale = scale;
+  if (!audioUnlocked) return;
+  unlockAudioBus().then(() => {
+    applyMusicGain();
+    if (musicMode === which) return;
+    musicMode = which;
+    return playMusicTrack(which);
+  }).catch(() => {});
+}
+function biomeOf(map) {
+  return ["meadow", "desert", "snow"][map] || "meadow";
 }
 function playSfx(name, x, z) {
   if (muted || !audioUnlocked) return;
@@ -147,9 +159,10 @@ function refreshHud() {
   }
   document.getElementById("preview").textContent = hud.waveActive ? "Wave underway" : `Next ${hud.preview.filter((n) => n).join(" · ") || "—"}`;
   document.getElementById("fps").hidden = !new URLSearchParams(location.search).has("debug");
-  document.querySelectorAll(".tower-card").forEach((btn, i) => {
+  document.querySelectorAll(".dock .tower-card").forEach((btn, i) => {
     btn.classList.toggle("active", hud.selectedKind === i);
-    btn.querySelector("small").textContent = `${hud.costs[i]}`;
+    const price = btn.querySelector("small");
+    if (price) price.textContent = `${hud.costs[i]}`;
   });
   const sheet = document.getElementById("inspect");
   if (hud.hasSel) {
@@ -172,6 +185,7 @@ function refreshHud() {
     sheet.hidden = true;
     armed = null;
     if (!ghost) board.clearMarks();
+    board.setBuildGrid(hud.selectedKind >= 0 || !!ghost);
   }
   const banner = document.getElementById("banner");
   if (hud.phase === 1 || hud.phase === 2) {
@@ -180,12 +194,17 @@ function refreshHud() {
     if (!stingerPlayed) {
       stingerPlayed = true;
       playStinger(hud.phase === 1 ? "victory" : "defeat").catch(() => {});
+      if (hud.phase === 1) {
+        const stars = hud.lives >= 15 ? 3 : hud.lives >= 8 ? 2 : 1;
+        const key = `td.stars.${hud.map}.${hud.diff}`;
+        if (stars > Number(localStorage.getItem(key) || 0)) localStorage.setItem(key, String(stars));
+      }
     }
     running = false;
   } else banner.hidden = true;
   if (running && world) {
     const boss = hud.waveActive && hud.wave > 0 && hud.wave % 5 === 0;
-    playMusic(boss ? "boss" : ["meadow", "desert", "snow"][world.map] || "meadow");
+    playMusic(boss ? "boss" : biomeOf(world.map), 1);
   }
   return hud;
 }
@@ -221,7 +240,7 @@ async function frame(ts) {
 async function startGame(map, diff) {
   unlockAudio();
   stingerPlayed = false;
-  playMusic(["meadow", "desert", "snow"][map] || "meadow");
+  playMusic(biomeOf(map), 1);
   if (handle) wasm.td_destroy(handle);
   handle = wasm.td_create(map, diff, (Date.now() & 0xffffffff) >>> 0);
   window.__tdBoard = board;
@@ -419,8 +438,53 @@ const coarse = matchMedia("(pointer: coarse)").matches;
 
 function confirmBuilds() {
   const box = document.getElementById("opt-confirm");
-  if (box) return box.checked;
+  if (box) return box.getAttribute("aria-checked") === "true";
   return coarse;
+}
+
+function setConfirmBuilds(on) {
+  const box = document.getElementById("opt-confirm");
+  if (!box) return;
+  box.setAttribute("aria-checked", on ? "true" : "false");
+  box.classList.toggle("on", on);
+  localStorage.setItem("td.confirm", on ? "1" : "0");
+}
+
+function paintMapDifficulty() {
+  const diff = +document.getElementById("diff").value;
+  document.querySelectorAll("#diff-toggles [data-diff]").forEach((btn) => {
+    btn.classList.toggle("on", +btn.dataset.diff === diff);
+  });
+  document.querySelectorAll(".map-stars").forEach((el) => {
+    const n = Number(localStorage.getItem(`td.stars.${el.dataset.stars}.${diff}`) || 0);
+    el.textContent = n ? "★".repeat(n) + "☆".repeat(3 - n) : "☆☆☆";
+  });
+}
+
+function currentMapSlide() {
+  const carousel = document.getElementById("map-carousel");
+  const slides = [...carousel.querySelectorAll(".map-slide")];
+  const mid = carousel.scrollLeft + carousel.clientWidth / 2;
+  let best = 0;
+  let bestDist = Infinity;
+  slides.forEach((slide, i) => {
+    const center = slide.offsetLeft + slide.offsetWidth / 2;
+    const dist = Math.abs(center - mid);
+    if (dist < bestDist) { bestDist = dist; best = i; }
+  });
+  return best;
+}
+
+function syncMapCarousel() {
+  const map = currentMapSlide();
+  previewFocus = map;
+  document.querySelectorAll("#map-dots button").forEach((dot, i) => dot.classList.toggle("on", i === map));
+  document.getElementById("btn-map-play").dataset.start = String(map);
+}
+
+function canvasOnScreen(canvas) {
+  const r = canvas.getBoundingClientRect();
+  return r.width > 8 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
 }
 
 function buildable(col, row) {
@@ -440,6 +504,7 @@ function placeConfirmAt(col, row) {
 
 async function showGhost(kind, col, row) {
   ghost = { kind, col, row };
+  board.setBuildGrid(true);
   const valid = buildable(col, row);
   await board.setGhost(kind, col, row, valid, TOWERS[kind].range, world.tiles);
   if (confirmBuilds()) placeConfirmAt(col, row);
@@ -449,6 +514,7 @@ async function showGhost(kind, col, row) {
 function clearGhost() {
   ghost = null;
   board.clearMarks();
+  board.setBuildGrid(false);
   document.getElementById("place-confirm").hidden = true;
 }
 
@@ -490,6 +556,8 @@ function tilesFor(map) {
 
 async function openMaps() {
   document.getElementById("maps").hidden = false;
+  paintMapDifficulty();
+  syncMapCarousel();
   previewOn = true;
   for (const map of [0, 1, 2]) {
     try { await preview.load(map, tilesFor(map)); }
@@ -501,8 +569,14 @@ function tickPreview(ts) {
   if (!previewOn) return;
   const dt = previewLast ? Math.min(0.05, (ts - previewLast) / 1000) : 0.016;
   previewLast = ts;
-  preview.tick(dt);
   const max = document.getElementById("map-max");
+  for (const map of [0, 1, 2]) {
+    const view = preview.maps[map];
+    if (!view) continue;
+    const canvas = document.querySelector(`.map-live[data-map="${map}"]`);
+    view.asleep = max.hidden && !(canvas && canvasOnScreen(canvas));
+  }
+  preview.tick(dt);
   if (!max.hidden) {
     const canvas = document.getElementById("map-max-canvas");
     canvas.width = Math.max(320, canvas.clientWidth || window.innerWidth);
@@ -512,8 +586,16 @@ function tickPreview(ts) {
     return;
   }
   document.querySelectorAll(".map-live").forEach((canvas) => {
+    if (!canvasOnScreen(canvas)) return;
     const view = preview.maps[+canvas.dataset.map];
-    if (view) preview.draw(view, canvas);
+    if (!view) return;
+    const w = Math.max(160, Math.round(canvas.clientWidth));
+    const h = Math.max(100, Math.round(canvas.clientHeight));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    preview.draw(view, canvas);
   });
 }
 
@@ -565,26 +647,55 @@ function bindUi() {
     unlockAudio();
     document.getElementById("title").hidden = true;
     openMaps();
+    playMusic("menu", 1);
   };
-  document.querySelectorAll("[data-start]").forEach((btn) => {
-    btn.onclick = () => startGame(+btn.dataset.start, +document.getElementById("diff").value);
+  document.getElementById("btn-map-play").onclick = () => {
+    syncMapCarousel();
+    startGame(+document.getElementById("btn-map-play").dataset.start || 0, +document.getElementById("diff").value);
+  };
+  document.querySelectorAll("#diff-toggles [data-diff]").forEach((btn) => {
+    btn.onclick = () => {
+      document.getElementById("diff").value = btn.dataset.diff;
+      paintMapDifficulty();
+    };
+  });
+  const carousel = document.getElementById("map-carousel");
+  carousel.addEventListener("scroll", () => syncMapCarousel(), { passive: true });
+  document.querySelectorAll("#map-dots button").forEach((dot) => {
+    dot.onclick = () => {
+      const slide = carousel.querySelector(`.map-slide[data-map="${dot.dataset.dot}"]`);
+      slide?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+    };
+  });
+  const sky = document.getElementById("map-sky");
+  document.getElementById("maps").addEventListener("pointermove", (ev) => {
+    const x = (ev.clientX / window.innerWidth - 0.5) * 16;
+    const y = (ev.clientY / window.innerHeight - 0.5) * 12;
+    sky.style.transform = `translate(${x}px, ${y}px) scale(1.06)`;
   });
   document.querySelectorAll("[data-max]").forEach((btn) => {
     btn.onclick = () => {
       previewFocus = +btn.dataset.max;
       preview.simKind = -1;
       document.getElementById("map-max").hidden = false;
+      unlockAudio();
+      playMusic(biomeOf(previewFocus), 0.45);
     };
   });
   document.querySelectorAll("[data-sim]").forEach((btn) => {
     btn.onclick = () => { preview.simKind = +btn.dataset.sim; };
   });
-  document.getElementById("btn-max-close").onclick = () => { document.getElementById("map-max").hidden = true; };
+  document.getElementById("btn-max-close").onclick = () => {
+    document.getElementById("map-max").hidden = true;
+    playMusic("menu", 1);
+  };
   document.querySelectorAll(".map-live").forEach((canvas) => bindPreviewCanvas(canvas, () => +canvas.dataset.map));
   bindPreviewCanvas(document.getElementById("map-max-canvas"), () => previewFocus);
-  const confirmBox = document.getElementById("opt-confirm");
-  confirmBox.checked = coarse || localStorage.getItem("td.confirm") === "1";
-  confirmBox.onchange = () => localStorage.setItem("td.confirm", confirmBox.checked ? "1" : "0");
+  const savedConfirm = localStorage.getItem("td.confirm");
+  setConfirmBuilds(savedConfirm == null ? coarse : savedConfirm === "1");
+  document.getElementById("opt-confirm").onclick = () => setConfirmBuilds(!confirmBuilds());
+  document.getElementById("btn-settings").onclick = () => { document.getElementById("settings").hidden = false; };
+  document.getElementById("btn-settings-close").onclick = () => { document.getElementById("settings").hidden = true; };
   document.getElementById("btn-place-ok").onclick = () => commitPlace();
   document.getElementById("btn-place-no").onclick = () => {
     clearGhost();
@@ -644,7 +755,7 @@ function bindUi() {
   document.getElementById("btn-mute").onclick = () => {
     muted = !muted;
     setSfxGain(muted ? 0 : 1);
-    setMusicGain(muted ? 0 : musicVol);
+    applyMusicGain();
   };
   document.getElementById("btn-quality").onclick = () => {
     const order = ["high", "medium", "low"];
@@ -681,11 +792,14 @@ async function registerSW() {
 async function boot() {
   bindUi();
   bindCamera();
+  window.addEventListener("pointerdown", () => unlockAudio(), { once: true });
   await board.ready;
   window.__tdBoard = board;
+  window.__tdPreview = preview;
   const icons = await Promise.all([0, 1, 2, 3, 4].map((kind) => towerIcon(kind)));
-  document.querySelectorAll(".tower-card").forEach((btn, i) => {
-    btn.querySelector("img").src = icons[i];
+  document.querySelectorAll(".tower-card").forEach((btn) => {
+    const kind = +(btn.dataset.kind ?? btn.dataset.sim);
+    if (btn.querySelector("img") && icons[kind]) btn.querySelector("img").src = icons[kind];
   });
   const upgrade = document.getElementById("btn-upgrade").querySelector("img");
   const sell = document.getElementById("btn-sell").querySelector("img");

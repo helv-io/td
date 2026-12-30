@@ -106,47 +106,12 @@ def sfx():
         to_ogg(wav, os.path.join(OUT, f"{name}.ogg"))
 
 
-def music_loop(path, bass, melody, pulse, dur=16.0, bright=False):
-    n = int(SR * dur)
-    buf = [0.0] * n
-    for i, f in enumerate(bass * 2):
-        mix_at(buf, tone(f, 0.95, 0.15 if not bright else 0.12, "sine"), i * 1.0)
-    for i in range(8):
-        mix_at(buf, tone(220 + (i % 3) * (24 if bright else 16), 1.9, 0.045, "sine"), i * 2.0)
-    for i, f in enumerate(melody):
-        mix_at(buf, tone(f, 0.4, 0.08 if not bright else 0.1, "tri"), i * (dur / len(melody)) + 0.04)
-    step = 0.5 if not bright else 0.25
-    t = 0.0
-    while t < dur:
-        mix_at(buf, tone(pulse, 0.07, 0.06, "noise"), t)
-        t += step
-    fade = int(0.06 * SR)
-    for i in range(fade):
-        buf[i] *= i / fade
-        buf[-1 - i] *= i / fade
-    wav = path.replace(".ogg", ".wav")
-    write_wav(wav, buf)
-    to_ogg(wav, path, "88k")
-
-
 def main():
     sfx()
-    music_loop(
-        os.path.join(OUT, "menu.ogg"),
-        [98, 98, 123, 110, 98, 87, 110, 123],
-        [392, 440, 494, 440, 392, 349, 392, 440, 494, 523, 494, 440, 392, 349, 392, 440],
-        70,
-        bright=False,
-    )
-    music_loop(
-        os.path.join(OUT, "battle.ogg"),
-        [110, 110, 146, 130, 110, 98, 130, 146],
-        [440, 494, 523, 494, 440, 392, 440, 523, 587, 523, 494, 440, 392, 440, 494, 587],
-        80,
-        bright=True,
-    )
-    # keep music.ogg as battle alias for older caches
-    subprocess.check_call(["cp", os.path.join(OUT, "battle.ogg"), os.path.join(OUT, "music.ogg")])
+    for stale in ("menu.ogg", "battle.ogg", "music.ogg"):
+        path = os.path.join(OUT, stale)
+        if os.path.exists(path):
+            os.remove(path)
     print("wrote layered audio")
 
 

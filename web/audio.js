@@ -115,11 +115,13 @@ export async function playSfxBus(name, opts = {}) {
   const rate = 0.94 + Math.random() * 0.12;
   const jitter = 0.94 + Math.random() * 0.12;
   const volume = (opts.volume ?? 0.8) * jitter;
-  try {
-    const buffer = await loadNamed("", file).catch(() => loadNamed("", name));
-    playBuffer(buffer, volume, opts.pan, rate);
-  } catch { /* keep the ACE layer even if the synth clip is missing */ }
   const ace = ACE[name];
+  if (!ace) {
+    try {
+      const buffer = await loadNamed("", file).catch(() => loadNamed("", name));
+      playBuffer(buffer, volume, opts.pan, rate);
+    } catch { /* missing clip */ }
+  }
   if (ace) {
     const n = ACE_COUNT[ace] || 4;
     const aceName = `${ace}_${1 + Math.floor(Math.random() * n)}`;
