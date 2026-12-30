@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { GLTFLoader } from "./vendor/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./vendor/addons/utils/SkeletonUtils.js";
 import { mergeGeometries } from "./vendor/addons/utils/BufferGeometryUtils.js";
+import { buildRoadMesh, cellCenters, orderPathCells } from "./road.js";
+import { makeRangeOverlay, pulseRange, makeBuildGrid } from "./overlay.js";
 import { EffectComposer } from "./vendor/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "./vendor/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "./vendor/addons/postprocessing/UnrealBloomPass.js";
@@ -391,22 +393,6 @@ export class Board {
     const flowers = [];
     const rocks = [];
     const bushes = [];
-    const pathMat = new THREE.MeshStandardMaterial({
-      color: map === 2 ? "#d9c7a4" : map === 1 ? "#c49658" : "#b8884c",
-      roughness: 1,
-    });
-    const linkGeo = new THREE.BoxGeometry(SPAN * 1.04, 0.05, 0.7);
-    const padGeo = new THREE.CircleGeometry(0.36, 16);
-    const pathGeos = [];
-    const stamp = (geo, x, y, z, rotY = 0) => {
-      const g = geo.clone();
-      const m = new THREE.Matrix4();
-      const q = new THREE.Quaternion().setFromEuler(geo === padGeo ? new THREE.Euler(-Math.PI / 2, 0, 0) : new THREE.Euler(0, rotY, 0));
-      m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(1, 1, 1));
-      g.applyMatrix4(m);
-      pathGeos.push(g);
-    };
-
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(COLS * SPAN, ROWS * SPAN, COLS * 2, ROWS * 2), grassMaterial(map));
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(COLS * SPAN * 0.5, 0, ROWS * SPAN * 0.5);
@@ -430,10 +416,6 @@ export class Board {
         const y = this.heightAt(c, r, tiles);
         if (pathish(t)) {
           this.pathPoints.push({ x, z });
-          stamp(padGeo, x, 0.22, z);
-          const mask = pathMask(tiles, c, r);
-          if (mask & 2) stamp(linkGeo, x + SPAN * 0.5, 0.21, z, 0);
-          if (mask & 4) stamp(linkGeo, x, 0.21, z + SPAN * 0.5, Math.PI / 2);
         } else if (t === 0) {
           const n = (c * 7 + r * 11) % 9;
           if (n === 0) flowers.push({ x: x + 0.22, y: y, z: z - 0.18, scale: 0.55, file: ["flower_redA.glb", "flower_yellowA.glb", "flower_purpleA.glb", "flower_purpleB.glb"][(c + r) % 4] });
@@ -449,12 +431,17 @@ export class Board {
       }
     }
 
-    if (pathGeos.length) {
-      const merged = mergeGeometries(pathGeos, false);
-      const pathMesh = new THREE.Mesh(merged, pathMat);
-      pathMesh.receiveShadow = true;
-      this.board.add(pathMesh);
-    }
+    const road = buildRoadMesh(tiles, SPAN, map);
+    if (road.mesh) this.board.add(road.mesh);
+    this.pathPoints = cellCenters(orderPathCells(tiles), SPAN);
+    this.heightAtWorld = (x, z) => {
+      const c = Math.max(0, Math.min(COLS - 1, Math.floor(x / SPAN)));
+      const r = Math.max(0, Math.min(ROWS - 1, Math.floor(z / SPAN)));
+      return this.heightAt(c, r, tiles);
+    };
+    if (this.grid) this.scene.remove(this.grid);
+    this.grid = makeBuildGrid(SPAN, COLS, ROWS);
+    this.scene.add(this.grid);
 
     const flowerBuckets = new Map();
     for (const f of flowers) {
@@ -879,6 +866,7 @@ export class Board {
     if (this.clouds) this.clouds.position.x = Math.sin(performance.now() / 8000) * 1.4;
     const sway = performance.now() / 1000;
     for (const obj of this.occluders) obj.rotation.z = Math.sin(sway * 1.15 + obj.position.x) * 0.025;
+    pulseRange(this.ring, sway);
     window.__draws = this.renderer.info.render.calls;
     if (this.quality === "high" && this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
@@ -912,46 +900,19 @@ export class Board {
       this.scene.remove(this.ring);
       this.ring = null;
     }
-    if (this.cover) {
-      this.scene.remove(this.cover);
-      this.cover = null;
-    }
+    if (this.grid) this.grid.visible = false;
+  }
+
+  setBuildGrid(on) {
+    if (this.grid) this.grid.visible = !!on;
   }
 
   showRange(col, row, range, tiles) {
     if (this.ring) this.scene.remove(this.ring);
-    if (this.cover) this.scene.remove(this.cover);
-    this.ring = null;
-    this.cover = null;
-    const radius = (range / 64) * SPAN;
-    const x = (col + 0.5) * SPAN;
-    const z = (row + 0.5) * SPAN;
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(radius * 0.96, radius, 48),
-      new THREE.MeshBasicMaterial({ color: "#f0d36a", transparent: true, opacity: 0.85, side: THREE.DoubleSide })
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(x, 0.08, z);
-    this.ring = ring;
-    this.scene.add(ring);
-    const cover = new THREE.Group();
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
-        if (!pathish(tiles[r * COLS + c])) continue;
-        const px = (c + 0.5) * SPAN;
-        const pz = (r + 0.5) * SPAN;
-        if (Math.hypot(px - x, pz - z) > radius) continue;
-        const mark = new THREE.Mesh(
-          new THREE.CircleGeometry(0.28, 12),
-          new THREE.MeshBasicMaterial({ color: "#ffe08a", transparent: true, opacity: 0.55 })
-        );
-        mark.rotation.x = -Math.PI / 2;
-        mark.position.set(px, 0.07, pz);
-        cover.add(mark);
-      }
-    }
-    this.cover = cover;
-    this.scene.add(cover);
+    const heightAt = this.heightAtWorld || (() => 0.02);
+    this.ring = makeRangeOverlay(col, row, range, tiles, SPAN, heightAt);
+    this.scene.add(this.ring);
+    this.setBuildGrid(true);
   }
 
   async setGhost(kind, col, row, valid, range, tiles) {

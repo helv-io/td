@@ -365,8 +365,8 @@ function bind() {
   document.getElementById("vol-sfx").value = Math.round(sfxVol * 100);
   document.getElementById("btn-mute").textContent = muted ? "Muted" : "Sound";
 
-  menuMusic = new Audio("/assets/audio/menu.ogg");
-  battleMusic = new Audio("/assets/audio/battle.ogg");
+  menuMusic = new Audio("/assets/audio/music/menu.ogg");
+  battleMusic = new Audio("/assets/audio/music/meadow.ogg");
   menuMusic.loop = true;
   battleMusic.loop = true;
   musicEl = menuMusic;

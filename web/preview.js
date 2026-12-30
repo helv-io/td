@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { GLTFLoader } from "./vendor/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./vendor/addons/utils/SkeletonUtils.js";
+import { buildRoadMesh } from "./road.js";
+import { makeRangeOverlay, pulseRange } from "./overlay.js";
 
 const COLS = 16;
 const ROWS = 10;
@@ -13,47 +15,6 @@ function loadGLB(url) {
     cache.set(url, new Promise((resolve, reject) => loader.load(url, resolve, undefined, reject)));
   }
   return cache.get(url);
-}
-
-function pathish(t) { return t === 1 || t === 4 || t === 5; }
-
-function pathMask(tiles, c, r) {
-  const at = (x, y) => (x < 0 || y < 0 || x >= COLS || y >= ROWS ? 0 : tiles[y * COLS + x]);
-  let m = 0;
-  if (pathish(at(c, r - 1))) m |= 1;
-  if (pathish(at(c + 1, r))) m |= 2;
-  if (pathish(at(c, r + 1))) m |= 4;
-  if (pathish(at(c - 1, r))) m |= 8;
-  return m;
-}
-
-function pathPiece(mask) {
-  if (mask === 5) return { file: "tile-straight.glb", rot: 0 };
-  if (mask === 10) return { file: "tile-straight.glb", rot: Math.PI / 2 };
-  if (mask === 6) return { file: "tile-corner-round.glb", rot: 0 };
-  if (mask === 9) return { file: "tile-corner-round.glb", rot: Math.PI / 2 };
-  if (mask === 3) return { file: "tile-corner-round.glb", rot: Math.PI };
-  if (mask === 12) return { file: "tile-corner-round.glb", rot: -Math.PI / 2 };
-  return { file: "tile-straight.glb", rot: 0 };
-}
-
-function orderPath(tiles) {
-  const key = (c, r) => `${c},${r}`;
-  const cells = [];
-  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) if (pathish(tiles[r * COLS + c])) cells.push([c, r]);
-  const start = cells.find(([c, r]) => tiles[r * COLS + c] === 4) || cells[0];
-  if (!start) return [];
-  const seen = new Set([key(start[0], start[1])]);
-  const out = [start];
-  let cur = start;
-  while (out.length < cells.length) {
-    const next = cells.find(([c, r]) => !seen.has(key(c, r)) && Math.abs(c - cur[0]) + Math.abs(r - cur[1]) === 1);
-    if (!next) break;
-    seen.add(key(next[0], next[1]));
-    out.push(next);
-    cur = next;
-  }
-  return out.map(([c, r]) => ({ x: (c + 0.5) * SPAN, z: (r + 0.5) * SPAN }));
 }
 
 export class MapPreview {
@@ -71,27 +32,52 @@ export class MapPreview {
   async load(map, tiles) {
     if (this.maps[map]) return this.maps[map];
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(map === 2 ? "#d5e4f2" : map === 1 ? "#e7c48a" : "#8ebfe0");
+    const skyTop = map === 2 ? "#d7e6f4" : map === 1 ? "#f0c98a" : "#8ebfe0";
+    const skyBot = map === 2 ? "#f4f7fb" : map === 1 ? "#f6e2b8" : "#f0c48a";
+    const skyCanvas = document.createElement("canvas");
+    skyCanvas.width = 8;
+    skyCanvas.height = 64;
+    const skyCtx = skyCanvas.getContext("2d");
+    const grad = skyCtx.createLinearGradient(0, 0, 0, 64);
+    grad.addColorStop(0, skyTop);
+    grad.addColorStop(1, skyBot);
+    skyCtx.fillStyle = grad;
+    skyCtx.fillRect(0, 0, 8, 64);
+    const skyTex = new THREE.CanvasTexture(skyCanvas);
+    skyTex.colorSpace = THREE.SRGBColorSpace;
+    scene.background = skyTex;
+    scene.fog = new THREE.Fog(skyBot, 16, 34);
     scene.add(new THREE.HemisphereLight("#ffe6c2", "#3d5a40", 1.05));
     const sun = new THREE.DirectionalLight("#ffd2a0", 1.35);
     sun.position.set(-8, 12, 6);
     scene.add(sun);
-    const grass = map === 2 ? "/models/kenney/snow-tile.glb" : "/models/kenney/tile.glb";
-    const pre = map === 2 ? "snow-" : "";
-    const grassGltf = await loadGLB(grass);
-    const grassMesh = grassGltf.scene.getObjectByProperty("isMesh", true);
-    const grassCells = [];
-    const pathBuckets = new Map();
+    const grassColor = map === 2 ? "#e7eef4" : map === 1 ? "#d2ae6a" : "#6faf45";
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(COLS * SPAN, ROWS * SPAN),
+      new THREE.MeshStandardMaterial({ color: grassColor, roughness: 0.95 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(COLS * SPAN * 0.5, 0, ROWS * SPAN * 0.5);
+    scene.add(ground);
+    const cliffColor = map === 2 ? "#c5d0da" : map === 1 ? "#b08968" : "#8d7a68";
+    const cliff = new THREE.Mesh(
+      new THREE.CylinderGeometry(1, 0.62, 2.4, 28),
+      new THREE.MeshStandardMaterial({ color: cliffColor, roughness: 0.96 })
+    );
+    cliff.scale.set(COLS * SPAN * 0.52, 1, ROWS * SPAN * 0.58);
+    cliff.position.set(COLS * SPAN * 0.5, -1.35, ROWS * SPAN * 0.5);
+    scene.add(cliff);
+    const water = new THREE.Mesh(
+      new THREE.CircleGeometry(22, 28),
+      new THREE.MeshStandardMaterial({ color: "#2c7eae", roughness: 0.25, metalness: 0.15 })
+    );
+    water.rotation.x = -Math.PI / 2;
+    water.position.set(COLS * SPAN * 0.5, -2.3, ROWS * SPAN * 0.5);
+    scene.add(water);
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
         const t = tiles[r * COLS + c];
         const cell = { x: (c + 0.5) * SPAN, z: (r + 0.5) * SPAN, rot: 0 };
-        if (pathish(t)) {
-          const piece = pathPiece(pathMask(tiles, c, r));
-          const file = `/models/kenney/${pre}${piece.file}`;
-          if (!pathBuckets.has(file)) pathBuckets.set(file, []);
-          pathBuckets.get(file).push({ ...cell, rot: piece.rot });
-        } else grassCells.push(cell);
         if (t === 6 || t === 3) {
           const file = t === 3 ? "rock_largeA.glb" : map === 1 ? "cactus_tall.glb" : map === 2 ? "tree_pineTallA.glb" : "tree_oak.glb";
           const prop = (await loadGLB(`/models/nature/${file}`)).scene.clone(true);
@@ -101,41 +87,28 @@ export class MapPreview {
         }
       }
     }
-    const stamp = (mesh, cells) => {
-      if (!mesh || !cells.length) return;
-      const inst = new THREE.InstancedMesh(mesh.geometry, mesh.material, cells.length);
-      const dummy = new THREE.Object3D();
-      cells.forEach((cell, i) => {
-        dummy.position.set(cell.x, 0, cell.z);
-        dummy.rotation.set(0, cell.rot || 0, 0);
-        dummy.updateMatrix();
-        inst.setMatrixAt(i, dummy.matrix);
-      });
-      scene.add(inst);
-    };
-    stamp(grassMesh, grassCells);
-    for (const [file, cells] of pathBuckets) {
-      try {
-        const mesh = (await loadGLB(file)).scene.getObjectByProperty("isMesh", true);
-        stamp(mesh, cells);
-      } catch {
-        const mesh = (await loadGLB(`/models/kenney/${pre}tile-straight.glb`)).scene.getObjectByProperty("isMesh", true);
-        stamp(mesh, cells);
-      }
-    }
-    const route = orderPath(tiles);
+    const road = buildRoadMesh(tiles, SPAN, map);
+    if (road.mesh) scene.add(road.mesh);
+    const route = road.route;
+    const cells = road.cells;
     const runner = await loadGLB("/models/enemies/runner.glb");
     const walkers = [0, 0.45].map((offset) => {
       const root = cloneSkinned(runner.scene);
-      root.scale.setScalar(0.7);
+      root.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(root);
+      const size = box.getSize(new THREE.Vector3());
+      const scale = 0.72 / Math.max(0.01, size.y);
+      root.scale.setScalar(scale);
+      root.updateMatrixWorld(true);
+      const grounded = new THREE.Box3().setFromObject(root);
       const mixer = new THREE.AnimationMixer(root);
       const clip = runner.animations.find((a) => a.name === "Walk") || runner.animations[0];
       if (clip) mixer.clipAction(clip).play();
       scene.add(root);
-      return { root, mixer, offset };
+      return { root, mixer, offset, foot: -grounded.min.y };
     });
     const camera = new THREE.PerspectiveCamera(38, 16 / 9, 0.1, 80);
-    const view = { yaw: 0.7, pitch: 0.85, dist: 18, tiles, route, walkers, scene, camera, t: 0 };
+    const view = { yaw: 0.62, pitch: 0.78, dist: 15.4, tiles, route, cells, walkers, scene, camera, t: 0 };
     this.maps[map] = view;
     return view;
   }
@@ -162,7 +135,7 @@ export class MapPreview {
 
   tick(dt) {
     for (const view of this.maps) {
-      if (!view) continue;
+      if (!view || view.asleep) continue;
       if (!view.held) view.yaw += dt * 0.18;
       view.t += dt * 1.4;
       for (const walker of view.walkers) {
@@ -173,10 +146,11 @@ export class MapPreview {
         const a = view.route[i];
         const b = view.route[Math.min(view.route.length - 1, i + 1)];
         const k = f - i;
-        walker.root.position.set(a.x + (b.x - a.x) * k, 0.05, a.z + (b.z - a.z) * k);
+        walker.root.position.set(a.x + (b.x - a.x) * k, walker.foot || 0, a.z + (b.z - a.z) * k);
         walker.root.rotation.y = Math.atan2(b.x - a.x, b.z - a.z);
         walker.mixer.update(dt);
       }
+      pulseRange(view.mark, view.t);
     }
   }
 
@@ -197,28 +171,33 @@ export class MapPreview {
     };
   }
 
-  setSim(view, kind, col, row, range) {
+  async setSim(view, kind, col, row, range) {
+    const token = (view.simToken || 0) + 1;
+    view.simToken = token;
     if (view.mark) view.scene.remove(view.mark);
-    const mark = new THREE.Group();
-    const radius = (range / 64) * SPAN;
-    const x = (col + 0.5) * SPAN;
-    const z = (row + 0.5) * SPAN;
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(radius * 0.9, radius, 40),
-      new THREE.MeshBasicMaterial({ color: "#f0d36a", side: THREE.DoubleSide })
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(x, 0.12, z);
-    mark.add(ring);
-    for (const p of view.route) {
-      if (Math.hypot(p.x - x, p.z - z) > radius) continue;
-      const dot = new THREE.Mesh(new THREE.CircleGeometry(0.26, 10), new THREE.MeshBasicMaterial({ color: "#ffe08a" }));
-      dot.rotation.x = -Math.PI / 2;
-      dot.position.set(p.x, 0.1, p.z);
-      mark.add(dot);
-    }
+    if (view.ghost) view.scene.remove(view.ghost);
+    const mark = makeRangeOverlay(col, row, range, view.tiles, SPAN, () => 0.02);
     view.mark = mark;
     view.scene.add(mark);
+    const root = new THREE.Group();
+    const baseFile = kind === 1 ? "tower-square-bottom-a.glb" : "tower-round-bottom-a.glb";
+    const base = (await loadGLB(`/models/kenney/${baseFile}`)).scene.clone(true);
+    const weapon = ["weapon-turret.glb", "weapon-cannon.glb", "detail-crystal.glb", "weapon-ballista.glb", "wood-structure-high.glb"][kind];
+    const gun = (await loadGLB(`/models/kenney/${weapon}`)).scene.clone(true);
+    gun.position.y = 1.05;
+    root.add(base, gun);
+    root.scale.setScalar(0.48);
+    root.position.set((col + 0.5) * SPAN, 0.02, (row + 0.5) * SPAN);
+    root.traverse((o) => {
+      if (o.isMesh && o.material) {
+        o.material = o.material.clone();
+        o.material.transparent = true;
+        o.material.opacity = 0.78;
+      }
+    });
+    if (view.simToken !== token) return;
+    view.ghost = root;
+    view.scene.add(root);
     this.sim = { kind, col, row };
   }
 }
