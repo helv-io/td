@@ -140,7 +140,11 @@ function refreshHud() {
   document.getElementById("gold").textContent = hud.gold;
   document.getElementById("lives").textContent = hud.lives;
   document.getElementById("wave").textContent = `${hud.wave}/${hud.maxWave}`;
-  document.getElementById("fps").textContent = `${board.fps.toFixed(0)} fps`;
+  const fps = document.getElementById("fps");
+  if (new URLSearchParams(location.search).has("debug")) {
+    fps.hidden = false;
+    fps.textContent = `${board.fps.toFixed(0)} fps · ${window.__draws || 0} draws`;
+  }
   document.getElementById("preview").textContent = hud.waveActive ? "Wave underway" : `Next ${hud.preview.filter((n) => n).join(" · ") || "—"}`;
   document.getElementById("fps").hidden = !new URLSearchParams(location.search).has("debug");
   document.querySelectorAll(".tower-card").forEach((btn, i) => {
