@@ -67,11 +67,11 @@ function pathPiece(mask) {
   }
   if (mask === 5) return { file: "tile-straight.glb", rot: 0 };
   if (mask === 10) return { file: "tile-straight.glb", rot: Math.PI / 2 };
-  // Kenney corners open toward +X/+Z at rotation 0. Ends connect toward -Z at rotation 0.
+  // Corner rotation 0 connects +X and +Z. Choose the turn from the two linked sides.
   if (mask === 6) return { file: "tile-corner-round.glb", rot: 0 };
-  if (mask === 12) return { file: "tile-corner-round.glb", rot: Math.PI / 2 };
-  if (mask === 9) return { file: "tile-corner-round.glb", rot: Math.PI };
-  if (mask === 3) return { file: "tile-corner-round.glb", rot: -Math.PI / 2 };
+  if (mask === 9) return { file: "tile-corner-round.glb", rot: Math.PI / 2 };
+  if (mask === 3) return { file: "tile-corner-round.glb", rot: Math.PI };
+  if (mask === 12) return { file: "tile-corner-round.glb", rot: -Math.PI / 2 };
   if (mask === 1) return { file: "tile-end-round.glb", rot: 0 };
   if (mask === 8) return { file: "tile-end-round.glb", rot: Math.PI / 2 };
   if (mask === 4) return { file: "tile-end-round.glb", rot: Math.PI };
@@ -84,6 +84,43 @@ function disposeGroup(group) {
     if (o.isMesh && o.material && o.material.userData && o.material.userData.owned) o.material.dispose();
   });
   group.clear();
+}
+
+export async function towerIcon(kind) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 96;
+  canvas.height = 96;
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setSize(96, 96, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 20);
+  camera.position.set(2.2, 1.8, 2.6);
+  camera.lookAt(0, 0.7, 0);
+  scene.add(new THREE.HemisphereLight("#ffe6c2", "#3d5a40", 1.2));
+  const sun = new THREE.DirectionalLight("#ffd2a0", 1.3);
+  sun.position.set(-2, 4, 2);
+  scene.add(sun);
+  const root = new THREE.Group();
+  const base = cloneScene(await loadGLB(`/models/kenney/${kind === 1 ? "tower-square-bottom-a.glb" : "tower-round-bottom-a.glb"}`));
+  const weaponName = ["weapon-turret.glb", "weapon-cannon.glb", "detail-crystal.glb", "weapon-ballista.glb", "wood-structure-high.glb"][kind];
+  const gun = cloneScene(await loadGLB(`/models/kenney/${weaponName}`));
+  const baseBox = new THREE.Box3().setFromObject(base);
+  const gunBox = new THREE.Box3().setFromObject(gun);
+  gun.position.y = baseBox.max.y - gunBox.min.y;
+  root.add(base, gun);
+  scene.add(root);
+  const box = new THREE.Box3().setFromObject(root);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  root.position.sub(center);
+  const span = Math.max(size.x, size.y, size.z, 0.5);
+  camera.position.set(span * 1.15, span * 0.95, span * 1.25);
+  camera.lookAt(0, 0, 0);
+  renderer.render(scene, camera);
+  const url = canvas.toDataURL("image/png");
+  renderer.dispose();
+  return url;
 }
 
 export class Board {

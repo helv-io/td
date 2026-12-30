@@ -1,4 +1,4 @@
-import { Board, portrait } from "./render3d.js";
+import { Board, portrait, towerIcon } from "./render3d.js";
 
 const TOWERS = [
   { name: "Bolt", role: "Fast single shot", lore: "A stone keep with a ballista that never stops firing.", stats: "Damage 11 · Range 118 · Reload 0.38s" },
@@ -401,6 +401,10 @@ async function boot() {
   bindUi();
   bindCamera();
   await board.ready;
+  const icons = await Promise.all([0, 1, 2, 3, 4].map((kind) => towerIcon(kind)));
+  document.querySelectorAll(".tower-card").forEach((btn, i) => {
+    btn.querySelector("img").src = icons[i];
+  });
   await loadWasm();
   registerSW();
   requestAnimationFrame(frame);
