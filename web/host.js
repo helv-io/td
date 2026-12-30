@@ -253,8 +253,9 @@ function refreshHud() {
   const bytes = copyOut(wasm.td_hud_len, wasm.td_hud_copy);
   if (bytes.length < 16) return null;
   const hud = parseHud(bytes);
-  shakeX = hud.shake ? (Math.random() - 0.5) * hud.shake : 0;
-  shakeY = hud.shake ? (Math.random() - 0.5) * hud.shake : 0;
+  const shake = hud.shake && localStorage.getItem("td.shake") !== "0" && !matchMedia("(prefers-reduced-motion: reduce)").matches ? Math.min(2, hud.shake * 40) : 0;
+  shakeX = shake ? (Math.random() - 0.5) * shake : 0;
+  shakeY = shake ? (Math.random() - 0.5) * shake : 0;
   document.getElementById("gold").textContent = hud.gold;
   document.getElementById("lives").textContent = hud.lives;
   document.getElementById("wave").textContent = `${hud.wave}/${hud.maxWave}`;

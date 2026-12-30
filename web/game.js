@@ -246,7 +246,14 @@ function refreshHud() {
   if (!hud.maxWave && hud.wave >= 25) unlockAch("endless");
   const speedBtn = document.getElementById("btn-speed").querySelector("span");
   if (speedBtn) speedBtn.textContent = `${hud.speed || 1}x`;
-  board.setShake(hud.shake);
+  const pauseBtn = document.getElementById("btn-pause");
+  const pauseLabel = pauseBtn.querySelector("span");
+  const pauseIcon = pauseBtn.querySelector("img");
+  const paused = !!hud.paused;
+  if (pauseLabel) pauseLabel.textContent = paused ? "Play" : "Pause";
+  pauseBtn.setAttribute("aria-label", paused ? "Play" : "Pause");
+  if (pauseIcon) pauseIcon.src = paused ? "/ui/icon-play.png" : "/ui/icon-pause.png";
+  board.setShake(shakeAllowed() ? hud.shake : 0);
   const fps = document.getElementById("fps");
   if (new URLSearchParams(location.search).has("debug")) {
     fps.hidden = false;
@@ -963,6 +970,13 @@ function bindUi() {
     box.setAttribute("aria-checked", on ? "true" : "false");
     box.classList.toggle("on", on);
   };
+  paintShakeToggle();
+  document.getElementById("opt-shake").onclick = () => {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const on = localStorage.getItem("td.shake") !== "0";
+    localStorage.setItem("td.shake", on ? "0" : "1");
+    paintShakeToggle();
+  };
   document.getElementById("btn-aim").onclick = () => wasm.td_action(handle, 11, 0);
   document.getElementById("btn-meteor").onclick = () => {
     aimingMeteor = !aimingMeteor;
@@ -1071,6 +1085,21 @@ async function registerSW() {
     });
   });
   document.getElementById("btn-update").onclick = () => { reg.waiting?.postMessage("skipWaiting"); location.reload(); };
+}
+
+function shakeAllowed() {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
+  return localStorage.getItem("td.shake") !== "0";
+}
+
+function paintShakeToggle() {
+  const box = document.getElementById("opt-shake");
+  if (!box) return;
+  const on = shakeAllowed();
+  box.setAttribute("aria-checked", on ? "true" : "false");
+  box.classList.toggle("on", on);
+  board.shakeEnabled = on;
+  if (!on) board.setShake(0);
 }
 
 function buzz(ms) {

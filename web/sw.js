@@ -1,4 +1,4 @@
-const VERSION = "td-v2.3.0";
+const VERSION = "td-v2.3.1";
 const CACHE = `td-cache-${VERSION}`;
 const PRECACHE = [
   "/",
@@ -49,6 +49,7 @@ const PRECACHE = [
   "/ui/icon-fast.png",
   "/ui/icon-heart.png",
   "/ui/icon-pause.png",
+  "/ui/icon-play.png",
   "/ui/icon-sell.png",
   "/ui/icon-speaker.png",
   "/ui/icon-upgrade.png",

@@ -283,12 +283,11 @@ priv fn apply_damage(mut g: Game, ei: u64, raw: f32, slow: f32) {
     if slow > 0.0 {
         g.enemies[ei].slow = std.f32.max(g.enemies[ei].slow, slow)
         g.enemies[ei].slow_t = 1.6
-        spawn_particle(mut g, 5, g.enemies[ei].x, g.enemies[ei].y, 4)
+        spawn_particle(mut g, 5, g.enemies[ei].x, g.enemies[ei].y, 2)
     }
     push_float(mut g, g.enemies[ei].x, g.enemies[ei].y - 10.0, dmg.to_i32(), 0)
     spawn_particle(mut g, 0, g.enemies[ei].x, g.enemies[ei].y, 3)
     push_sfx(mut g, SFX_HIT)
-    if dmg >= 28.0 { g.shake = std.f32.max(g.shake, 4.0) }
     if g.enemies[ei].hp <= 0.0 {
         kill_enemy(mut g, ei)
     }
@@ -307,7 +306,6 @@ priv fn kill_enemy(mut g: Game, ei: u64) {
     spawn_particle(mut g, 6, e.x, e.y, 6)
     push_float(mut g, e.x, e.y - 18.0, gold.to_i32(), 1)
     push_sfx(mut g, SFX_DEATH)
-    if e.kind == 5 { g.shake = 8.0 }
     if def.split && !e.child {
         place_enemy(mut g, 0, 1.0 + g.wave.to_f32() * 0.08, true, e.dist)
         place_enemy(mut g, 0, 1.0 + g.wave.to_f32() * 0.08, true, std.f32.max(0.0, e.dist - 8.0))
@@ -315,10 +313,13 @@ priv fn kill_enemy(mut g: Game, ei: u64) {
 }
 
 priv fn explode(mut g: Game, x: f32, y: f32, radius: f32, damage: f32, slow: f32) {
-    spawn_particle(mut g, 2, x, y, 14)
-    spawn_particle(mut g, 6, x, y, 8)
-    g.shake = std.f32.max(g.shake, 6.0)
-    push_sfx(mut g, SFX_BOOM)
+    if slow > 0.0 {
+        spawn_particle(mut g, 5, x, y, 3)
+    } else {
+        spawn_particle(mut g, 2, x, y, 14)
+        spawn_particle(mut g, 6, x, y, 8)
+        push_sfx(mut g, SFX_BOOM)
+    }
     for i in 0..g.enemies.len() {
         if !g.enemies[i].alive { continue }
         if dist2(x, y, g.enemies[i].x, g.enemies[i].y) <= radius * radius {
@@ -471,7 +472,7 @@ priv fn tick_particles(mut g: Game, dt: f32) {
         g.floats[i].y -= 28.0 * dt
         if g.floats[i].life <= 0.0 { g.floats[i].alive = false }
     }
-    if g.shake > 0.0 { g.shake = std.f32.max(0.0, g.shake - dt * 18.0) }
+    if g.shake > 0.0 { g.shake = std.f32.max(0.0, g.shake - dt * 0.28) }
 }
 
 priv fn tick_spawn(mut g: Game, dt: f32) {
@@ -616,7 +617,7 @@ priv fn cast_meteor(mut g: Game) {
             apply_damage(mut g, i, 90.0, 0.0)
         }
     }
-    g.shake = std.f32.max(g.shake, 0.55)
+    g.shake = std.f32.max(g.shake, 0.035)
     spawn_particle(mut g, 2, g.pointer_x, g.pointer_y, 16)
     spawn_particle(mut g, 6, g.pointer_x, g.pointer_y, 10)
     push_sfx(mut g, SFX_BOOM)

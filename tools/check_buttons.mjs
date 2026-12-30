@@ -14,6 +14,23 @@ if (!(await page.locator("#place-confirm").isHidden())) await page.locator("#btn
 await page.waitForTimeout(300);
 await page.mouse.click(spot.x, spot.y);
 await page.waitForTimeout(400);
+await page.locator("#btn-pause").click();
+await page.waitForTimeout(200);
+const pause = await page.evaluate(() => ({
+  label: document.getElementById("btn-pause").querySelector("span").textContent,
+  icon: document.getElementById("btn-pause").querySelector("img").getAttribute("src"),
+}));
+if (pause.label !== "Play" || !pause.icon.endsWith("/ui/icon-play.png")) {
+  console.error("pause button did not switch to Play", pause);
+  process.exit(1);
+}
+await page.locator("#btn-speed").click();
+await page.waitForTimeout(200);
+const speed = await page.locator("#btn-speed span").textContent();
+if (speed !== "2x") {
+  console.error("speed button did not switch to 2x", speed);
+  process.exit(1);
+}
 
 const bad = await page.evaluate(() => {
   const missing = [];
