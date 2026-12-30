@@ -1,4 +1,4 @@
-const VERSION = "td-v2.2.0";
+const VERSION = "td-v2.2.1";
 const CACHE = `td-cache-${VERSION}`;
 const PRECACHE = [
   "/",
