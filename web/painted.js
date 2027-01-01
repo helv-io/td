@@ -277,7 +277,7 @@ export class PaintedBoard {
     const aspect = this.W / this.H;
     let z;
     if (aspect >= 1.2) z = Math.min(this.W / 1280, this.H / 700);
-    else z = Math.max(this.W / 1280, Math.min(this.W / 600, this.H / 1000));
+    else z = Math.max(this.W / 1280, Math.min(this.W / 580, this.H / 1000));
     return Math.max(z, this.minZoom());
   }
   zoomOf(dist) { return this.fitZoom() * (BASE_DIST / dist); }
@@ -541,8 +541,13 @@ export class PaintedBoard {
       if (gold || f.value >= 30) {
         const x = f.x * k, y = f.y * k;
         // one number per cluster keeps a busy fight readable
-        const crowded = this.floats.some((o) => o.age < (gold ? 0.3 : 0.6) && Math.abs(o.x - x) < 46 && Math.abs(o.y - y) < 40);
-        if (!crowded && this.floats.length < 8) this.floats.push({ x: x + rand(-8, 8), y, text: (gold ? "+" : "") + f.value, gold, age: 0 });
+        const crowded = this.floats.some((o) => o.age < (gold ? 0.45 : 0.7) && Math.abs(o.x - x) < 70 && Math.abs(o.y - y) < 64);
+        if (!crowded && this.floats.length < 6) {
+          // start above the health bar of whatever was hit
+          let h = 50;
+          for (const e of this.enemies.values()) if (Math.abs(e.x - x) < 24 && Math.abs(e.y - y) < 24) h = Math.max(h, (e.art.fly || 0) + e.art.h);
+          this.floats.push({ x: x + rand(-8, 8), y, h: h + 24, text: (gold ? "+" : "") + f.value, gold, age: 0 });
+        }
       }
     }
     for (const o of fl) o.taken = false;
@@ -684,7 +689,7 @@ export class PaintedBoard {
           if (e.art.boss) hidden = 2; else { hidden ||= 1; e.behind = true; }
         }
       }
-      t.fade += ((hidden === 2 ? 0.45 : hidden ? 0.72 : 1) - t.fade) * Math.min(1, dt * 8);
+      t.fade += ((hidden === 2 ? 0.45 : hidden ? 0.66 : 1) - t.fade) * Math.min(1, dt * 8);
       if (t.kind === 4 && Math.random() < dt * 5) this.add({ s: "fx-star", x: t.x + rand(-26, 26), y: t.y + rand(-8, 10), h: rand(10, t.top), vh: 18, life: 1.2, size: rand(6, 11), grow: 0.2, col: [1, 0.82, 0.4], add: 1, fadeIn: 0.3 });
       if (t.kind === 2 && Math.random() < dt * 4) this.add({ s: "fx-glow", x: t.x + rand(-14, 14), y: t.y, h: t.top * rand(0.6, 1), vh: rand(8, 20), vx: rand(-8, 8), life: 1, size: 6, grow: 0.2, col: [0.5, 0.85, 1], add: 1 });
     }
@@ -1000,7 +1005,7 @@ export class PaintedBoard {
     const size = (f.gold ? 17 : 14) * z * pop;
     const adv = size * 0.5;
     const a = u > 0.65 ? 1 - (u - 0.65) / 0.35 : 1;
-    const X = this.sx(f.x) - (adv * f.text.length) / 2, Y = this.sy(f.y, 50 + u * 30);
+    const X = this.sx(f.x) - (adv * f.text.length) / 2, Y = this.sy(f.y, f.h + u * 26);
     const st = f.gold ? this.style(1, 0.84, 0.3, a) : this.style(1, 0.95, 0.88, a);
     [...f.text].forEach((ch, i) => {
       const g = GLYPHS.indexOf(ch); if (g < 0) return;
@@ -1025,7 +1030,7 @@ export class PaintedBoard {
     B.use(this.atlasTex);
     const dk = this.dusk;
     // sprites keep more light than the ground at dusk so they stay readable
-    B.grade = [lerp(1, 0.72, dk), lerp(1, 0.72, dk), lerp(1, 0.94, dk)];
+    B.grade = [lerp(1, 0.74, dk), lerp(1, 0.7, dk), lerp(1, 0.88, dk)];
     const T = this.time;
 
     for (const p of this.plots) this.drawPlot(p);

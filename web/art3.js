@@ -9,7 +9,7 @@ export const PAINTED_MAPS = {
     top: 400, // painted surround above and below the core
     bottom: 400,
     focus: [640, 372],
-    portraitFocus: [350, 400],
+    portraitFocus: [345, 372],
     torches: [[986, 215], [1036, 237]],
     windows: [[1018, 222, 1.0], [1018, 183, 0.5], [460, 98, 0.7], [483, 95, 0.6], [352, 110, 0.6]],
     chimneys: [[482, 22]],
@@ -27,11 +27,11 @@ export const PAINTED_MAPS = {
 // size: footprint width in core pixels per tier. muzzle: launch height as a
 // fraction of sprite height above the anchor.
 export const TOWER_ART = [
-  { key: "archer", name: "Archer", size: [65, 69, 83], muzzle: 0.62, glow: null },
-  { key: "catapult", name: "Catapult", size: [83, 85, 94], muzzle: 0.75, glow: [null, null, [1.0, 0.55, 0.2, 0.12, 0.95]] },
-  { key: "mage", name: "Frost Mage", size: [69, 74, 87], muzzle: 0.85, glow: [[0.35, 0.8, 1.0, 0, 0.82], [0.35, 0.8, 1.0, 0, 0.95], [0.35, 0.8, 1.0, 0, 0.85]] },
-  { key: "ballista", name: "Ballista", size: [74, 74, 94], muzzle: 0.8, glow: null },
-  { key: "banner", name: "War Banner", size: [45, 67, 78], muzzle: 0.5, glow: [[1.0, 0.8, 0.4, 0.1, 0.8], [1.0, 0.8, 0.4, 0.05, 0.7], [1.0, 0.75, 0.35, 0, 0.7]] },
+  { key: "archer", name: "Archer", size: [66, 68, 80], muzzle: 0.62, glow: null },
+  { key: "catapult", name: "Catapult", size: [88, 86, 92], muzzle: 0.75, glow: [null, null, [1.0, 0.55, 0.2, 0.12, 0.95]] },
+  { key: "mage", name: "Frost Mage", size: [70, 74, 82], muzzle: 0.85, glow: [[0.35, 0.8, 1.0, 0, 0.82], [0.35, 0.8, 1.0, 0, 0.95], [0.35, 0.8, 1.0, 0, 0.85]] },
+  { key: "ballista", name: "Ballista", size: [74, 72, 90], muzzle: 0.8, glow: null },
+  { key: "banner", name: "War Banner", size: [42, 66, 80], muzzle: 0.5, glow: [[1.0, 0.8, 0.4, 0.1, 0.8], [1.0, 0.8, 0.4, 0.05, 0.7], [1.0, 0.75, 0.35, 0, 0.7]] },
 ];
 
 // h: sprite height in core pixels. gait: steps per 100 px.

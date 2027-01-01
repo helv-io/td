@@ -236,8 +236,9 @@ priv fn start_wave(mut g: Game, early: bool) {
     g.wave += 1
     g.spawns = make_wave(g.wave, g.difficulty)
     if g.painted {
+        let escort = if g.spawns.len() > 0 && g.spawns[0].kind == 5 { PAINTED_ESCORT_GAP } else { 0.0 }
         for i in 0..g.spawns.len() {
-            g.spawns[i].at = g.spawns[i].at * PAINTED_SPACING
+            g.spawns[i].at = g.spawns[i].at * PAINTED_SPACING + (if i > 0 { escort } else { 0.0 })
         }
     }
     g.spawn_i = 0
