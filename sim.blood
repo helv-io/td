@@ -440,7 +440,9 @@ priv fn tick_enemies(mut g: Game, dt: f32) {
         }
         if g.enemies[i].flash > 0.0 { g.enemies[i].flash -= dt }
         let def = enemy_base(g.enemies[i].kind)
-        let spd = def.speed * diff_speed(g.difficulty) * (1.0 - g.enemies[i].slow)
+        // escorts keep pace behind the boss so they never pile up inside it
+        let pace = if g.painted && g.wave % 5 == 0 && g.enemies[i].kind == 1 { enemy_base(5).speed } else { def.speed }
+        let spd = pace * diff_speed(g.difficulty) * (1.0 - g.enemies[i].slow)
         g.enemies[i].dist += spd * dt
         let pos = enemy_pos(g, def.flying, g.enemies[i].dist)
         g.enemies[i].x = pos.0
