@@ -685,7 +685,8 @@ export class PaintedBoard {
       let hidden = 0;
       for (const e of this.enemies.values()) {
         const up = (t.y - e.y) * this._k;
-        if (!e.art.fly && up > 4 && up < t.top + 10 && Math.abs(e.x - t.x) < t.half + (e.art.boss ? 30 : 6)) {
+        // only when the tower body covers a real share of the enemy
+        if (!e.art.fly && up > 4 && up < t.top - e.art.h * 0.35 && Math.abs(e.x - t.x) < t.half * 0.85 + (e.art.boss ? 30 : 0)) {
           if (e.art.boss) hidden = 2; else { hidden ||= 1; e.behind = true; }
         }
       }

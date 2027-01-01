@@ -998,3 +998,4 @@ body.v3 .dock.nudge .tower-card:not(.poor) .btn-frame { animation: v3-nudge .5s 
 @keyframes v3-nudge { 40% { transform: translateY(-8px); filter: drop-shadow(0 0 8px #f0d36a); } }
 @media (prefers-reduced-motion: reduce) { body.v3 .dock.nudge .tower-card:not(.poor) .btn-frame { animation: none; } }
 body.v3 #hint .hint-actions:not(:has(button:not([hidden]))) { display: none; }
+body.v3 #hint:not(:has(button:not([hidden]))) { pointer-events: none; }
