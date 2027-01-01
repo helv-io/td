@@ -1236,62 +1236,6 @@ export class Board {
   }
 }
 
-export async function startDiorama(canvas) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 40);
-  camera.position.set(5.2, 3.4, 6.2);
-  camera.lookAt(0, 0.2, 0);
-  scene.add(new THREE.HemisphereLight("#ffe6c2", "#4d6a45", 1.1));
-  const sun = new THREE.DirectionalLight("#ffd2a0", 1.5);
-  sun.position.set(-4, 8, 3);
-  scene.add(sun);
-  const ground = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 2.2, 1.6, 22), new THREE.MeshStandardMaterial({ color: "#6aa344", roughness: 0.9 }));
-  ground.position.y = -0.8;
-  scene.add(ground);
-  const cliff = cloneScene(await loadGLB("/models/nature/cliff_large_rock.glb"));
-  cliff.position.set(0.1, -1.5, 2.2);
-  cliff.scale.setScalar(1.8);
-  scene.add(cliff);
-  const tower = cloneScene(await loadGLB("/models/kenney/tower-round-bottom-a.glb"));
-  tower.scale.setScalar(0.7);
-  tower.position.set(-0.7, 0, 0.15);
-  scene.add(tower);
-  const gun = cloneScene(await loadGLB("/models/kenney/weapon-turret.glb"));
-  gun.scale.setScalar(0.7);
-  gun.position.set(-0.7, 0.85, 0.15);
-  scene.add(gun);
-  const tree = cloneScene(await loadGLB("/models/nature/tree_oak.glb"));
-  tree.position.set(1.35, 0, -0.35);
-  tree.scale.setScalar(1.15);
-  scene.add(tree);
-  const pine = cloneScene(await loadGLB("/models/nature/tree_pineTallA.glb"));
-  pine.position.set(-1.6, 0, -0.8);
-  scene.add(pine);
-  const resize = () => {
-    const w = canvas.clientWidth || window.innerWidth;
-    const h = canvas.clientHeight || window.innerHeight;
-    renderer.setSize(w, h, false);
-    camera.aspect = w / Math.max(1, h);
-    camera.updateProjectionMatrix();
-  };
-  resize();
-  window.addEventListener("resize", resize);
-  const clock = new THREE.Clock();
-  const tick = () => {
-    if (canvas.dataset.stop) return;
-    const t = clock.getElapsedTime();
-    camera.position.x = Math.sin(t * 0.15) * 7;
-    camera.position.z = Math.cos(t * 0.15) * 7;
-    camera.lookAt(0, 0.3, 0);
-    renderer.render(scene, camera);
-    requestAnimationFrame(tick);
-  };
-  tick();
-}
-
 export async function portrait(canvas, kind, isEnemy) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setSize(canvas.width, canvas.height, false);

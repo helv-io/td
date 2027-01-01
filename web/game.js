@@ -1,8 +1,9 @@
-import { Board, portrait, towerIcon, startDiorama } from "./render3d.js";
-import { MapPreview } from "./preview.js";
+import { Board, portrait, towerIcon, isPainted } from "./board.js";
+import { Previews } from "./preview3.js";
+import { TOWER_ART, ENEMY_ART } from "./art3.js";
 import { unlockAudioBus, playSfxBus, playMusicTrack, playStinger, setSfxGain, setMusicGain } from "./audio.js";
 
-const TOWERS = [
+const LEGACY_TOWERS = [
   { name: "Bolt", stats: "11 dmg · 118 rng", range: 118 },
   { name: "Mortar", stats: "22 dmg · 52 splash", range: 132 },
   { name: "Frost", stats: "6 dmg · 45% slow", range: 124 },
@@ -10,7 +11,7 @@ const TOWERS = [
   { name: "Banner", stats: "+18% · 108 aura", range: 108 },
 ];
 const MAPS = ["Greenvale", "Ironridge", "Frostmere"];
-const ENEMIES = [
+const LEGACY_ENEMIES = [
   { name: "Runner", stats: "HP 36 · Fast" },
   { name: "Brute", stats: "HP 120 · Armor 18" },
   { name: "Wisp", stats: "HP 48 · Flying" },
@@ -18,6 +19,55 @@ const ENEMIES = [
   { name: "Mender", stats: "HP 64 · Heals" },
   { name: "Boss", stats: "HP 620 · Armor 22" },
 ];
+let TOWERS = LEGACY_TOWERS;
+let ENEMIES = LEGACY_ENEMIES;
+let paintedTheme = null;
+
+function icon(name) {
+  return paintedTheme && PAINTED_ICONS[name] ? PAINTED_ICONS[name] : `/ui/icon-${name}.png`;
+}
+function setIcon(btn, name) {
+  const img = btn.querySelector(".btn-icon");
+  if (img.getAttribute("src") !== icon(name)) img.src = icon(name);
+}
+const PAINTED_ICONS = Object.fromEntries(["wave", "meteor", "guard", "maps", "target", "upgrade", "sell", "quality", "speaker", "pause", "play", "book", "fast", "coin", "heart", "check", "cancel"].map((n) => [n, `/ui/v3/icon-${n}.webp`]));
+
+async function applyTheme(painted) {
+  if (paintedTheme === painted) return;
+  paintedTheme = painted;
+  document.body.classList.toggle("v3", painted);
+  TOWERS = painted ? LEGACY_TOWERS.map((t, i) => ({ ...t, name: TOWER_ART[i].name })) : LEGACY_TOWERS;
+  ENEMIES = painted ? LEGACY_ENEMIES.map((e, i) => ({ ...e, name: ENEMY_ART[i].name })) : LEGACY_ENEMIES;
+  document.querySelectorAll("#hud img, #place-confirm img, #btn-close-book img, #btn-max-close img").forEach((img) => {
+    const name = img.dataset.icon || (img.getAttribute("src").match(/\/ui\/icon-(\w+)\.png/) || [])[1];
+    if (!name || !PAINTED_ICONS[name]) return;
+    img.dataset.icon = name;
+    img.src = painted && img.closest("#btn-guard") ? icon("guard") : icon(name);
+  });
+  const bar = document.querySelector(".topbar"), rail = document.getElementById("actions");
+  let sys = document.getElementById("sysbar");
+  if (!sys) { sys = document.createElement("div"); sys.id = "sysbar"; sys.className = "sysbar"; bar.after(sys); }
+  for (const id of ["btn-pause", "btn-speed", "btn-mute", "btn-book"]) (painted ? sys : bar).append(document.getElementById(id));
+  for (const id of painted ? ["btn-quality", "btn-menu"] : ["btn-menu", "btn-quality"]) (painted ? sys : rail).append(document.getElementById(id));
+  sys.hidden = !painted;
+  if (!painted) document.getElementById("btn-wave").classList.remove("ready");
+  document.querySelectorAll("#hud .iconbtn[id]").forEach((el) => { el.title = el.getAttribute("aria-label") || el.querySelector(".btn-label").textContent; });
+  hintSteps[1].text = `Pick ${TOWERS[0].name} from the build bar.`;
+  hintSteps[2].text = painted ? "Tap a build plot, then confirm Place." : "Tap grass, then confirm Place.";
+  document.querySelectorAll(".tower-card").forEach((btn) => {
+    const kind = +(btn.dataset.kind ?? btn.dataset.sim);
+    btn.querySelector(".btn-label").textContent = TOWERS[kind].name;
+    btn.setAttribute("aria-label", TOWERS[kind].name);
+    btn.title = TOWERS[kind].name;
+  });
+  const icons = await Promise.all([0, 1, 2, 3, 4].map((kind) => towerIcon(kind, painted)));
+  if (paintedTheme !== painted) return;
+  document.querySelectorAll(".tower-card").forEach((btn) => {
+    const kind = +(btn.dataset.kind ?? btn.dataset.sim);
+    if (icons[kind]) btn.querySelector(".btn-icon").src = icons[kind];
+  });
+}
+
 const SFX = {
   1: "click", 2: "place", 3: "upgrade", 4: "sell", 5: "wave", 6: "leak",
   7: "death", 8: "win", 9: "lose", 10: "bolt", 11: "mortar", 12: "frost",
@@ -137,6 +187,8 @@ function slot(list, i, blank) {
   return list[i];
 }
 
+const layouts = {};
+
 function parseWorld(bytes) {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let o = 0;
@@ -185,6 +237,26 @@ function parseWorld(bytes) {
   for (let i = 0; i < fn; i++) {
     const f = slot(worldScratch.floats, i, () => ({ kind: 0, x: 0, y: 0, value: 0, life: 0 }));
     f.kind = u8(); f.x = f32(); f.y = f32(); f.value = u32(); f.life = f32();
+  }
+  worldScratch.layout = null;
+  if (o < bytes.byteLength && u8() === 1) {
+    const np = u16();
+    let layout = layouts[worldScratch.map];
+    if (layout) o += np * 8;
+    else {
+      layout = { path: [], plots: [] };
+      for (let i = 0; i < np; i++) layout.path.push([f32(), f32()]);
+    }
+    const nq = u16();
+    if (layout.plots.length) o += nq * 10;
+    else for (let i = 0; i < nq; i++) layout.plots.push({ col: u8(), row: u8(), x: f32(), y: f32() });
+    layouts[worldScratch.map] = layout;
+    worldScratch.layout = layout;
+    for (let i = 0; i < sn; i++) {
+      const shot = worldScratch.shots[i];
+      shot.sx = f32(); shot.sy = f32(); shot.t = f32();
+    }
+    for (let i = 0; i < en; i++) worldScratch.enemies[i].child = u8();
   }
   return worldScratch;
 }
@@ -252,14 +324,25 @@ function refreshHud() {
   const paused = !!hud.paused;
   if (pauseLabel) pauseLabel.textContent = paused ? "Play" : "Pause";
   pauseBtn.setAttribute("aria-label", paused ? "Play" : "Pause");
-  if (pauseIcon) pauseIcon.src = paused ? "/ui/icon-play.png" : "/ui/icon-pause.png";
+  const pauseSrc = icon(paused ? "play" : "pause");
+  if (pauseIcon && pauseIcon.getAttribute("src") !== pauseSrc) pauseIcon.src = pauseSrc;
   board.setShake(shakeAllowed() ? hud.shake : 0);
+  board.setHud(hud);
   const fps = document.getElementById("fps");
   if (new URLSearchParams(location.search).has("debug")) {
     fps.hidden = false;
     fps.textContent = `${board.fps.toFixed(0)} fps · ${window.__draws || 0} draws`;
   }
-  document.getElementById("preview").textContent = hud.waveActive ? "Wave underway" : `Next ${hud.preview.filter((n) => n).join(" · ") || "—"}`;
+  const previewEl = document.getElementById("preview");
+  if (paintedTheme) {
+    const text = hud.waveActive ? "" : hud.preview.map((n, i) => (n ? `${n} ${ENEMIES[i].name}${n > 1 ? "s" : ""}` : "")).filter(Boolean).join(" · ");
+    previewEl.hidden = !text;
+    if (previewEl.textContent !== text) previewEl.textContent = text;
+    document.getElementById("btn-wave").classList.toggle("ready", !hud.waveActive);
+  } else {
+    previewEl.hidden = false;
+    previewEl.textContent = hud.waveActive ? "Wave underway" : `Next ${hud.preview.filter((n) => n).join(" · ") || "0"}`;
+  }
   document.getElementById("fps").hidden = !new URLSearchParams(location.search).has("debug");
   document.querySelectorAll(".dock .tower-card").forEach((btn, i) => {
     btn.classList.toggle("active", hud.selectedKind === i);
@@ -277,10 +360,13 @@ function refreshHud() {
   const sheet = document.getElementById("inspect");
   if (hud.hasSel) {
     sheet.hidden = false;
-    const rangeKey = `${hud.hoverCol},${hud.hoverRow},${hud.sel.range}`;
-    if (!ghost && world && board.rangeKey !== rangeKey) {
+    const selTower = board.painted && world ? world.towers.find((t) => t.id === hud.selectedTower) : null;
+    const rc = selTower ? selTower.col : hud.hoverCol;
+    const rr = selTower ? selTower.row : hud.hoverRow;
+    const rangeKey = `${rc},${rr},${hud.sel.range}`;
+    if (!ghost && world && board.rangeKey !== rangeKey && (!board.painted || selTower)) {
+      board.showRange(rc, rr, hud.sel.range, world.tiles);
       board.rangeKey = rangeKey;
-      board.showRange(hud.hoverCol, hud.hoverRow, hud.sel.range, world.tiles);
     }
     document.getElementById("inspect-name").textContent = TOWERS[hud.sel.kind].name;
     const tier = document.getElementById("inspect-tier");
@@ -302,7 +388,7 @@ function refreshHud() {
     if (maxed && armed === "upgrade") armed = null;
     upgradeBtn.classList.toggle("locked", maxed);
     upgradeBtn.classList.toggle("poor", poor && !maxed);
-    upgradeBtn.querySelector(".btn-icon").src = "/ui/icon-upgrade.png";
+    setIcon(upgradeBtn, "upgrade");
     if (upgradeCost) {
       upgradeCost.hidden = maxed;
       [...upgradeCost.childNodes].forEach((node) => { if (node.nodeName !== "IMG") node.remove(); });
@@ -320,14 +406,14 @@ function refreshHud() {
       }
     }
     sellBtn.querySelector(".btn-label").textContent = armed === "sell" ? "OK" : "Sell";
-    sellBtn.querySelector(".btn-icon").src = "/ui/icon-sell.png";
+    setIcon(sellBtn, "sell");
     lastInspectHud = hud;
     placeInspect(hud);
   } else {
     sheet.hidden = true;
     lastInspectHud = null;
     armed = null;
-    if (!ghost) board.clearMarks();
+    if (!ghost && !pendingPlot) board.clearMarks();
   }
   board.setBuildGrid(hud.selectedKind >= 0 || !!ghost);
   const banner = document.getElementById("banner");
@@ -335,7 +421,7 @@ function refreshHud() {
     banner.hidden = false;
     sheet.hidden = true;
     lastInspectHud = null;
-    document.getElementById("banner-title").textContent = hud.phase === 1 ? "The island holds." : "The gate fell.";
+    document.getElementById("banner-title").textContent = hud.phase === 1 ? (paintedTheme ? "The realm holds." : "The island holds.") : "The gate fell.";
     if (!stingerPlayed) {
       stingerPlayed = true;
       playStinger(hud.phase === 1 ? "victory" : "defeat").catch(() => {});
@@ -393,7 +479,7 @@ async function frame(ts) {
   const dt = last ? Math.min(0.05, (ts - last) / 1000) : 0.016;
   last = ts;
   const cpu0 = performance.now();
-  if (world && world.enemies.some((e) => e.flash > 0.08)) hitStop = 0.05;
+  if (world && !board.painted && world.enemies.some((e) => e.flash > 0.08)) hitStop = 0.05;
   if (hitStop > 0) hitStop -= dt;
   if (handle && running) {
     simAccum += hitStop > 0 ? dt * 0.25 : dt;
@@ -410,7 +496,7 @@ async function frame(ts) {
     world = parseWorld(bytes);
     if (world && world.map !== builtMap) {
       builtMap = world.map;
-      await board.buildMap(world.tiles, world.map);
+      await board.buildMap(world.tiles.slice(), world.map, world.layout);
     }
     const alpha = Math.max(0, Math.min(1, simAccum / SIM_STEP));
     if (world) await board.sync(lerpWorld(world, alpha), dt);
@@ -436,19 +522,21 @@ async function startGame(map, diff) {
   else localStorage.setItem("td.endless", "0");
   handle = wasm.td_create(map, diff | endless, (Date.now() & 0xffffffff) >>> 0);
   window.__tdBoard = board;
+  if (new URLSearchParams(location.search).has("test")) window.__td = { act: (a, v = 0) => wasm.td_action(handle, a, v), point: (x, y, k = 0) => wasm.td_pointer(handle, x, y, k), tick: (ms) => wasm.td_tick(handle, ms), world: () => world, hud: () => hudScratch };
+  applyTheme(isPainted(map)).catch(() => {});
+  lastLives = null;
+  lastGold = null;
   wasm.td_tick(handle, 0);
   builtMap = -1;
   running = true;
   document.getElementById("title").hidden = true;
   document.getElementById("maps").hidden = true;
-  const diorama = document.getElementById("diorama");
-  if (diorama) {
-    diorama.dataset.stop = "1";
-    diorama.style.display = "none";
-  }
   document.getElementById("map-max").hidden = true;
   previewOn = false;
   clearGhost();
+  if (aimingMeteor) { aimingMeteor = false; document.getElementById("btn-meteor").classList.remove("active"); }
+  document.getElementById("btn-hint-skip").hidden = false;
+  if (localStorage.getItem("td.hint.v1")) document.getElementById("hint").hidden = true;
   document.getElementById("hud").hidden = false;
   startTutorial();
 }
@@ -456,7 +544,7 @@ async function startGame(map, diff) {
 async function showPortrait(kind, isEnemy) {
   if (portraitStop) portraitStop();
   const canvasEl = document.getElementById("portrait");
-  portraitStop = await portrait(canvasEl, kind, isEnemy);
+  portraitStop = await portrait(canvasEl, kind, isEnemy, !!paintedTheme);
 }
 
 function fillCompendium() {
@@ -489,6 +577,7 @@ function bindCamera() {
   let rightDrag = null;
   let fling = { x: 0, z: 0, t: 0 };
 
+  const onCanvas = (type, fn, opts) => board.canvases.forEach((c) => c.addEventListener(type, fn, opts));
   const holdGround = (clientX, clientY) => {
     const now = board.groundWorld(clientX, clientY);
     if (!grab || !now) return;
@@ -500,8 +589,8 @@ function bindCamera() {
     fling = { x: dx / dt, z: dz / dt, t };
   };
 
-  canvas.addEventListener("pointerdown", (ev) => {
-    capturePointer(canvas, ev.pointerId);
+  onCanvas("pointerdown", (ev) => {
+    capturePointer(ev.currentTarget, ev.pointerId);
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     if (pointers.size === 1) {
       moved = false;
@@ -529,7 +618,7 @@ function bindCamera() {
       }
     }, 480);
   });
-  canvas.addEventListener("pointermove", (ev) => {
+  onCanvas("pointermove", (ev) => {
     if (rightDrag && (ev.buttons & 2)) {
       board.goal.yaw -= (ev.clientX - rightDrag.x) * 0.008;
       board.goal.pitch += (ev.clientY - rightDrag.y) * 0.006;
@@ -541,7 +630,8 @@ function bindCamera() {
     }
     if (!pointers.has(ev.pointerId)) {
       const hit = board.groundHit(ev.clientX, ev.clientY);
-      if (hit && handle) wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 0);
+      board.hoverAt(hit);
+      if (hit && handle && !board.painted) wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 0);
       return;
     }
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
@@ -598,7 +688,7 @@ function bindCamera() {
     if (!moved && !multi && was === 1 && handle) {
       const now = performance.now();
       const hit = board.groundHit(ev.clientX, ev.clientY);
-      if (now - lastTap < 280 && hit) {
+      if (now - lastTap < 280 && hit && !(board.painted && (hit.plot || aimingMeteor))) {
         board.userZoomed = true;
         board.goal.tx = hit.x * 1.02;
         board.goal.tz = hit.z * 1.02;
@@ -607,9 +697,12 @@ function bindCamera() {
       } else if (hit) {
         if (aimingMeteor && handle) {
           wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 0);
+          const before = hudScratch.gold;
           wasm.td_action(handle, 12, 0);
+          if (before >= 45) board.meteor(hit.x, hit.z);
           aimingMeteor = false;
           document.getElementById("btn-meteor").classList.remove("active");
+          endMeteorHint();
           board.clearMarks();
           noteTutorial("meteor");
           unlockAch("meteor");
@@ -619,18 +712,18 @@ function bindCamera() {
       lastTap = now;
     }
   };
-  canvas.addEventListener("pointerup", end);
-  canvas.addEventListener("pointercancel", end);
-  canvas.addEventListener("wheel", (ev) => {
+  onCanvas("pointerup", end);
+  onCanvas("pointercancel", end);
+  onCanvas("wheel", (ev) => {
     ev.preventDefault();
     board.userZoomed = true;
     board.goal.dist *= ev.deltaY > 0 ? 1.08 : 0.92;
     board.clampTarget();
   }, { passive: false });
-  canvas.addEventListener("contextmenu", (ev) => ev.preventDefault());
+  onCanvas("contextmenu", (ev) => ev.preventDefault());
   window.addEventListener("keydown", (ev) => {
     if (ev.key === "w") board.nudgePan(0, -0.45);
-    if (ev.key === "s" && ev.shiftKey) board.nudgePan(0, 0.45);
+    if (ev.key === "s" || ev.key === "S") board.nudgePan(0, 0.45);
     if (ev.key === "a") board.nudgePan(-0.45, 0);
     if (ev.key === "d") board.nudgePan(0.45, 0);
     if (ev.key === "q") board.goal.yaw -= 0.12;
@@ -639,7 +732,10 @@ function bindCamera() {
     if (ev.key === "-") { board.userZoomed = true; board.goal.dist *= 1.1; }
     if (ev.key === " ") { ev.preventDefault(); wasm?.td_action(handle, 7, 0); }
     if (ev.key === "Enter") wasm?.td_action(handle, 5, 0);
-    if (ev.key === "Escape") wasm?.td_action(handle, 10, 0);
+    if (ev.key === "Escape") {
+      if (board.painted) { clearGhost(); if (aimingMeteor) document.getElementById("btn-meteor").click(); }
+      wasm?.td_action(handle, 10, 0);
+    }
     if (ev.key === "u") wasm?.td_action(handle, 3, 0);
     board.clampTarget();
   });
@@ -647,6 +743,7 @@ function bindCamera() {
 
 let lastInspectHud = null;
 let ghost = null;
+let pendingPlot = null;
 let armed = null;
 let aimingMeteor = false;
 let hintStep = 0;
@@ -657,7 +754,7 @@ const hintSteps = [
   { text: "Call a wave when you are ready.", wait: "wave" },
   { text: "Meteor costs 45 gold. Tap Meteor, then tap the road.", wait: "meteor" },
 ];
-const preview = new MapPreview();
+const preview = new Previews();
 let previewOn = false;
 let previewFocus = 0;
 let previewLast = 0;
@@ -771,18 +868,27 @@ function placeConfirmAt(col, row) {
   const at = board.screenOf(col, row);
   box.hidden = false;
   const topbar = document.querySelector(".topbar")?.getBoundingClientRect();
-  const actions = document.getElementById("actions")?.getBoundingClientRect();
+  const rail = document.getElementById("actions")?.getBoundingClientRect();
+  const actions = paintedTheme ? null : rail;
   const dock = document.getElementById("dock");
-  const dockBox = dock && getComputedStyle(dock).display !== "none" ? dock.getBoundingClientRect() : null;
+  let dockBox = dock && getComputedStyle(dock).display !== "none" ? dock.getBoundingClientRect() : null;
+  if (paintedTheme && rail && (!dockBox || rail.top < dockBox.top)) dockBox = rail;
   const w = box.offsetWidth || 168;
   const h = box.offsetHeight || 84;
   const preview = document.getElementById("preview");
-  const previewBox = preview && getComputedStyle(preview).display !== "none" ? preview.getBoundingClientRect() : null;
-  const minTop = Math.max(8, (topbar ? topbar.bottom : 0) + 8);
+  const previewBox = !paintedTheme && preview && getComputedStyle(preview).display !== "none" ? preview.getBoundingClientRect() : null;
+  const sysTop = paintedTheme && window.innerHeight > 500 && window.innerWidth <= 820 ? document.getElementById("sysbar").getBoundingClientRect().bottom + 8 : 0;
+  const minTop = Math.max(8, (topbar ? topbar.bottom : 0) + 8, sysTop);
   const maxLeft = Math.max(8, (actions ? actions.left : window.innerWidth) - w - 8);
   const maxTop = Math.max(minTop, (dockBox ? dockBox.top : window.innerHeight) - h - 8);
   let left = Math.max(8, Math.min(at.x + 28, maxLeft));
   let top = Math.max(minTop, Math.min(at.y - h - 8, maxTop));
+  if (paintedTheme) {
+    // sit clear of the tower body, flipping sides at the screen edge
+    const gap = Math.max(34, (board.screenOf(col + 0.6, row).x - at.x));
+    left = at.x + gap + w <= window.innerWidth - 8 ? at.x + gap : Math.max(8, at.x - gap - w);
+    top = Math.max(minTop, Math.min(at.y - h * 0.75, maxTop));
+  }
   if (previewBox && left < previewBox.right && left + w > previewBox.left && top < previewBox.bottom && top + h > previewBox.top) {
     const leftOfPreview = previewBox.left - w - 8;
     if (leftOfPreview >= 8) left = leftOfPreview;
@@ -793,6 +899,12 @@ function placeConfirmAt(col, row) {
 }
 
 async function showGhost(kind, col, row) {
+  if (board.painted && !buildable(col, row)) {
+    if (ghost) return;
+    wasm.td_action(handle, 10, 0);
+    if (col >= 0) wasm.td_pointer(handle, (col + 0.5) * 64, (row + 0.5) * 64, 1);
+    return;
+  }
   ghost = { kind, col, row };
   board.setBuildGrid(true);
   const valid = buildable(col, row);
@@ -802,6 +914,7 @@ async function showGhost(kind, col, row) {
 
 function clearGhost() {
   ghost = null;
+  pendingPlot = null;
   board.clearMarks();
   board.setBuildGrid(false);
   document.getElementById("place-confirm").hidden = true;
@@ -811,6 +924,11 @@ function commitPlace() {
   if (!ghost || !handle) return;
   wasm.td_pointer(handle, (ghost.col + 0.5) * 64, (ghost.row + 0.5) * 64, 0);
   wasm.td_action(handle, 2, 0);
+  if (board.painted) {
+    // one tower per pick: leave build mode and keep the new tower selected
+    const built = parseHud(copyOut(wasm.td_hud_len, wasm.td_hud_copy, "hud")).selectedTower;
+    if (built >= 0) wasm.td_action(handle, 9, built);
+  }
   buzz(12);
   clearGhost();
   noteTutorial("place");
@@ -825,6 +943,17 @@ function onBoardTap(hit) {
     showGhost(hud.selectedKind, col, row);
     return;
   }
+  if (board.painted) {
+    if (col < 0) { pendingPlot = null; if (hud?.hasSel) wasm.td_action(handle, 10, 0); }
+    else if (buildable(col, row)) {
+      if (hud?.hasSel) wasm.td_action(handle, 10, 0);
+      pendingPlot = { col, row };
+      board.markPlot(col, row);
+      const dock = document.getElementById("dock");
+      dock.classList.remove("nudge"); void dock.offsetWidth; dock.classList.add("nudge");
+    } else { pendingPlot = null; wasm.td_pointer(handle, (col + 0.5) * 64, (row + 0.5) * 64, 1); }
+    return;
+  }
   wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 1);
 }
 
@@ -837,7 +966,8 @@ function tilesFor(map) {
   const bytes = new Uint8Array(wasm.memory.buffer, ptr, n).slice();
   wasm.blood_free(ptr, len);
   wasm.td_destroy(h);
-  return parseWorld(bytes).tiles.slice();
+  const w = parseWorld(bytes);
+  return { tiles: w.tiles.slice(), layout: w.layout };
 }
 
 async function openMaps() {
@@ -848,7 +978,7 @@ async function openMaps() {
   syncMapCarousel();
   previewOn = true;
   for (const map of [0, 1, 2]) {
-    try { await preview.load(map, tilesFor(map)); }
+    try { const { tiles, layout } = tilesFor(map); await preview.load(map, tiles, layout); }
     catch (err) { console.warn("preview", map, err); }
   }
   showStars();
@@ -870,9 +1000,11 @@ function tickPreview(ts) {
   preview.tick(dt);
   if (!max.hidden) {
     const canvas = document.getElementById("map-max-canvas");
-    canvas.width = Math.max(320, canvas.clientWidth || window.innerWidth);
-    canvas.height = Math.max(180, canvas.clientHeight || window.innerHeight);
     const view = preview.maps[previewFocus];
+    const dpr = view?.painted ? Math.min(devicePixelRatio || 1, 2) : 1;
+    const cw = Math.round(Math.max(320, canvas.clientWidth || window.innerWidth) * dpr);
+    const ch = Math.round(Math.max(180, canvas.clientHeight || window.innerHeight) * dpr);
+    if (!view?.painted || canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
     if (view) preview.draw(view, canvas);
     return;
   }
@@ -880,8 +1012,9 @@ function tickPreview(ts) {
     if (!canvasOnScreen(canvas)) return;
     const view = preview.maps[+canvas.dataset.map];
     if (!view) return;
-    const w = Math.max(160, Math.round(canvas.clientWidth));
-    const h = Math.max(100, Math.round(canvas.clientHeight));
+    const dpr = view.painted ? Math.min(devicePixelRatio || 1, 2) : 1;
+    const w = Math.max(160, Math.round(canvas.clientWidth * dpr));
+    const h = Math.max(100, Math.round(canvas.clientHeight * dpr));
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
@@ -983,6 +1116,7 @@ function bindUi() {
       previewFocus = +btn.dataset.max;
       const view = preview.maps[previewFocus];
       preview.clearSims(view);
+      applyTheme(isPainted(previewFocus)).catch(() => {});
       paintSimToggles();
       document.getElementById("map-max").hidden = false;
       showRangeHint();
@@ -1037,9 +1171,14 @@ function bindUi() {
     aimingMeteor = !aimingMeteor;
     document.getElementById("btn-meteor").classList.toggle("active", aimingMeteor);
     if (aimingMeteor) {
+      if (paintedTheme) {
+        clearGhost();
+        document.getElementById("btn-hint").hidden = true;
+        document.getElementById("btn-hint-skip").hidden = true;
+      }
       document.getElementById("hint").hidden = false;
       document.getElementById("hint-text").textContent = "Tap the road to drop the meteor.";
-    }
+    } else endMeteorHint();
   };
   document.getElementById("btn-guard").onclick = () => {
     wasm.td_action(handle, 13, 0);
@@ -1055,7 +1194,12 @@ function bindUi() {
     if (handle) wasm.td_action(handle, 10, 0);
   };
   document.querySelectorAll(".dock .tower-card").forEach((btn) => {
-    btn.onclick = () => { unlockAudio(); if (handle) wasm.td_action(handle, 1, +btn.dataset.kind); noteTutorial("tower"); };
+    btn.onclick = () => {
+      unlockAudio();
+      if (handle) wasm.td_action(handle, 1, +btn.dataset.kind);
+      noteTutorial("tower");
+      if (pendingPlot && board.painted) { const p = pendingPlot; pendingPlot = null; showGhost(+btn.dataset.kind, p.col, p.row); }
+    };
     btn.addEventListener("pointerdown", (ev) => {
       capturePointer(btn, ev.pointerId);
       btn.dataset.drag = "1";
@@ -1107,6 +1251,7 @@ function bindUi() {
   };
   document.getElementById("btn-menu").onclick = () => {
     running = false;
+    if (paintedTheme) { clearGhost(); document.getElementById("hint").hidden = true; }
     document.getElementById("hud").hidden = true;
     openMaps();
     playMusic("menu");
@@ -1116,6 +1261,7 @@ function bindUi() {
     setSfxGain(muted ? 0 : 1);
     applyMusicGain();
     document.getElementById("btn-mute").querySelector(".btn-label").textContent = muted ? "Muted" : "Sound";
+    document.getElementById("btn-mute").classList.toggle("muted", muted);
   };
   const cycleQuality = () => {
     const order = ["high", "medium", "low"];
@@ -1123,6 +1269,7 @@ function bindUi() {
     board.setQuality(next);
     const label = next === "high" ? "Quality" : next === "medium" ? "Medium" : "Low";
     document.getElementById("btn-quality").querySelector(".btn-label").textContent = label;
+    if (paintedTheme && !document.getElementById("hud").hidden) showToast(`Quality: ${next[0].toUpperCase()}${next.slice(1)}`);
     const settingsQuality = document.getElementById("btn-quality-settings");
     if (settingsQuality) settingsQuality.textContent = `Quality: ${label}`;
   };
@@ -1213,9 +1360,10 @@ function placeInspect(hud) {
   const topbar = document.querySelector(".topbar")?.getBoundingClientRect();
   const dock = document.getElementById("dock");
   const dockBox = dock && getComputedStyle(dock).display !== "none" ? dock.getBoundingClientRect() : null;
-  const actions = document.getElementById("actions")?.getBoundingClientRect();
+  const rail = document.getElementById("actions")?.getBoundingClientRect();
+  const actions = paintedTheme ? null : rail;
   const build = document.getElementById("btn-build");
-  const buildBox = build && getComputedStyle(build).display !== "none" ? build.getBoundingClientRect() : null;
+  const buildBox = paintedTheme ? rail : build && getComputedStyle(build).display !== "none" ? build.getBoundingClientRect() : null;
   const confirm = document.getElementById("place-confirm");
   const confirmBox = confirm && !confirm.hidden ? confirm.getBoundingClientRect() : null;
   const toast = document.getElementById("toast");
@@ -1224,14 +1372,15 @@ function placeInspect(hud) {
   sheet.hidden = false;
   const viewW = window.innerWidth;
   const portraitSheet = viewW <= 820 && window.innerHeight >= viewW;
-  const railReserve = actions ? Math.max(72, Math.ceil(viewW - actions.left + 10)) : 80;
+  const railReserve = paintedTheme ? 8 : actions ? Math.max(72, Math.ceil(viewW - actions.left + 10)) : 80;
   sheet.style.maxWidth = portraitSheet ? `${Math.max(200, viewW - railReserve - 12)}px` : "";
   sheet.style.minWidth = portraitSheet ? "0" : "";
   const box = sheet.getBoundingClientRect();
   const w = box.width;
   const h = box.height;
   const viewH = window.innerHeight;
-  const minTop = Math.max(safe.top, topbar ? topbar.bottom + 8 : safe.top);
+  const sysTop = paintedTheme && viewH > 500 && viewW <= 820 ? document.getElementById("sysbar").getBoundingClientRect().bottom + 8 : 0;
+  const minTop = Math.max(safe.top, topbar ? topbar.bottom + 8 : safe.top, sysTop);
   const floor = Math.min(
     dockBox ? dockBox.top - 10 : viewH - safe.bottom,
     buildBox ? buildBox.top - 10 : viewH - safe.bottom,
@@ -1241,7 +1390,9 @@ function placeInspect(hud) {
   const portrait = viewW <= 820 && viewH >= viewW;
   const towerBoxes = world.towers.map((t) => towerScreenBox(t));
   const selectedBox = towerScreenBox(tower);
-  const blockers = [topbar, dockBox, actions, buildBox, confirmBox, toastBox, ...towerBoxes].filter(Boolean);
+  const sys = document.getElementById("sysbar");
+  const sysBox = sys && !sys.hidden ? sys.getBoundingClientRect() : null;
+  const blockers = [topbar, dockBox, actions, buildBox, sysBox, confirmBox, toastBox, ...towerBoxes].filter(Boolean);
   const at = board.screenOf(tower.col, tower.row);
   const rightRoom = viewW - safe.right - selectedBox.right;
   const leftRoom = selectedBox.left - safe.left;
@@ -1328,6 +1479,13 @@ function placeInspect(hud) {
   sheet.style.visibility = "visible";
 }
 
+function endMeteorHint() {
+  if (!paintedTheme) return;
+  document.getElementById("btn-hint-skip").hidden = false;
+  if (localStorage.getItem("td.hint.v1")) document.getElementById("hint").hidden = true;
+  else paintTutorial();
+}
+
 function buzz(ms) {
   if (navigator.vibrate) navigator.vibrate(ms);
 }
@@ -1358,7 +1516,7 @@ function flyCoin() {
   const host = document.getElementById("coins");
   const chip = document.getElementById("gold").getBoundingClientRect();
   const coin = document.createElement("img");
-  coin.src = "/ui/icon-coin.png";
+  coin.src = icon("coin");
   coin.className = "coin-fly";
   coin.style.left = `${window.innerWidth * 0.5}px`;
   coin.style.top = `${window.innerHeight * 0.55}px`;
@@ -1374,7 +1532,7 @@ async function shareGame() {
   const wave = document.getElementById("wave")?.textContent || "";
   const data = {
     title: "TD",
-    text: wave ? `I held the island through wave ${wave}.` : "Tower defense on a floating island.",
+    text: paintedTheme ? (wave ? `I held the realm through wave ${wave}.` : "Hold the realm in a medieval tower defense.") : wave ? `I held the island through wave ${wave}.` : "Tower defense on a floating island.",
     url: location.origin + "/",
   };
   try {
@@ -1409,7 +1567,8 @@ function placeToast() {
   if (!toast || toast.hidden) return;
   const topbar = document.querySelector(".topbar")?.getBoundingClientRect();
   const preview = document.getElementById("preview")?.getBoundingClientRect();
-  const top = Math.max(topbar ? topbar.bottom : 0, preview ? preview.bottom : 0) + 8;
+  const sys = paintedTheme && window.innerHeight > 500 && window.innerWidth <= 820 ? document.getElementById("sysbar").getBoundingClientRect().bottom : 0;
+  const top = Math.max(topbar ? topbar.bottom : 0, sys, preview && !paintedTheme ? preview.bottom : 0) + 8;
   toast.style.top = `${Math.round(top)}px`;
   if (lastInspectHud) placeInspect(lastInspectHud);
 }
@@ -1485,16 +1644,10 @@ async function boot() {
   document.addEventListener("selectstart", blockChrome);
   document.addEventListener("dragstart", blockChrome);
   document.querySelectorAll("img").forEach((img) => { img.draggable = false; });
-  const diorama = document.getElementById("diorama");
-  if (diorama) startDiorama(diorama).catch(() => {});
   await board.ready;
   window.__tdBoard = board;
   window.__tdPreview = preview;
-  const icons = await Promise.all([0, 1, 2, 3, 4].map((kind) => towerIcon(kind)));
-  document.querySelectorAll(".tower-card").forEach((btn) => {
-    const kind = +(btn.dataset.kind ?? btn.dataset.sim);
-    if (btn.querySelector(".btn-icon") && icons[kind]) btn.querySelector(".btn-icon").src = icons[kind];
-  });
+  await applyTheme(true);
   const upgrade = document.getElementById("btn-upgrade").querySelector(".btn-icon");
   const sell = document.getElementById("btn-sell").querySelector(".btn-icon");
   if (upgrade) upgrade.dataset.fallback = upgrade.src;
@@ -1515,6 +1668,7 @@ async function boot() {
   requestAnimationFrame(frame);
 }
 boot().catch((err) => {
+  console.error(err);
   const banner = document.getElementById("banner");
   banner.hidden = false;
   document.getElementById("banner-title").textContent = "Could not start";

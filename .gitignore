@@ -7,3 +7,4 @@
 *.o
 *.obj
 web/td.wasm
+__pycache__/

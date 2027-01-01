@@ -7,21 +7,23 @@ on:
 
 jobs:
   test-and-build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
       - name: Install toolchain
         run: |
           sudo apt-get update
           sudo apt-get install -y clang lld llvm python3-pil ffmpeg
-          curl -fsSL https://blood-lang.org/install.sh | sh
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.30
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Pin Blood
         run: |
           blood --version
-          blood --version | grep -q "0.0.28"
+          blood --version | grep -q "0.0.30"
       - name: Test
-        run: blood test --all-reaching
+        run: |
+          python3 tools/check_assets.py
+          blood test --all-reaching
       - name: Build WASM and assets
         run: |
           python3 tools/gen_art.py

@@ -1,0 +1,166 @@
+// Map previews. Painted maps draw on a 2D canvas; legacy maps fall through
+// to the 3D MapPreview, which loads only when one of them is shown.
+import { PAINTED_MAPS, TOWER_ART, loadAtlas, loadImage, mapUrl } from "./art3.js";
+
+export class Previews {
+  constructor() {
+    this.maps = [];
+    this.simKind = -1;
+    this.legacy = null;
+    this.still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  async load(map, tiles, layout) {
+    if (this.maps[map]) return this.maps[map];
+    if (!PAINTED_MAPS[map] || !layout) {
+      if (!this.legacy) {
+        const { MapPreview } = await import("./preview.js");
+        this.legacy ||= new MapPreview();
+      }
+      this.maps[map] = await this.legacy.load(map, tiles);
+      return this.maps[map];
+    }
+    const def = PAINTED_MAPS[map];
+    const [atlas, img] = await Promise.all([loadAtlas(), loadImage(mapUrl(map, true))]);
+    const k = 64 / def.scale;
+    let d = 0;
+    const path = layout.path.map(([x, y], i, arr) => {
+      if (i) d += Math.hypot(x - arr[i - 1][0], y - arr[i - 1][1]) * k;
+      return { x: x * k, y: y * k, d };
+    });
+    const plots = layout.plots.map((p) => ({ col: p.col, row: p.row, x: p.x * k, y: p.y * k }));
+    this.maps[map] = { painted: true, def, atlas, img, path, len: d, plots, yaw: 0, pitch: 0.8, dist: 18.5, t: 0, sims: [], draft: null, walkers: [] };
+    return this.maps[map];
+  }
+
+  view(v, w, h) {
+    const { core, top, bottom } = v.def;
+    const total = core[1] + top + bottom;
+    // tall views show more of the field and leave room to pan
+    const fit = w / h > 1.3 ? Math.min(w / core[0], h / core[1]) : Math.min(w / 760, h / core[1]);
+    const z = Math.max(w / core[0], h / total, fit) * (18.5 / v.dist) ** 0.8;
+    const zoom = Math.max(z, w / core[0], h / total);
+    const hw = w / 2 / zoom, hh = h / 2 / zoom;
+    const drift = this.still || v.touched || v.draft || v.sims.length ? 0 : Math.sin(v.t * 0.15) * 0.6;
+    const pan = Math.max(-1, Math.min(1, -v.yaw * 0.5 + drift));
+    const cx = core[0] / 2 + pan * Math.max(0, core[0] / 2 - hw);
+    const cy = Math.max(-top + hh, Math.min(core[1] + bottom - hh, 370 + (v.pitch - 0.8) * 400));
+    return { zoom, cx, cy, X: (x) => (x - cx) * zoom + w / 2, Y: (y) => (y - cy) * zoom + h / 2 };
+  }
+
+  sprite(ctx, v, key, x, y, sc, flip = 1) {
+    const s = v.atlas.sprites[key];
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(flip, 1);
+    ctx.drawImage(v.atlas.image, s.x, s.y, s.w, s.h, -s.w * s.ax * sc, -s.h * s.ay * sc, s.w * sc, s.h * sc);
+    ctx.restore();
+  }
+
+  at(v, d) {
+    const P = v.path;
+    let i = 1;
+    while (i < P.length - 1 && P[i].d < d) i++;
+    const a = P[i - 1], b = P[i], t = Math.max(0, Math.min(1, (d - a.d) / (b.d - a.d || 1)));
+    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, f: b.x >= a.x ? 1 : -1 };
+  }
+
+  draw(v, canvas) {
+    if (!v.painted) return this.legacy.draw(v, canvas);
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width, h = canvas.height;
+    const c = this.view(v, w, h);
+    const { core, top, bottom } = v.def;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(v.img, c.X(0), c.Y(-top), core[0] * c.zoom, (core[1] + top + bottom) * c.zoom);
+    const sims = [...v.sims, v.draft].filter(Boolean);
+    const S = v.atlas.sprites;
+    for (const [x, y, r] of v.def.mills || []) {
+      const m = S.sails, k = (r / m.w) * c.zoom;
+      ctx.save(); ctx.translate(c.X(x), c.Y(y)); ctx.transform(0.82, -0.22, 0, 1, 0, 0); ctx.rotate(0.6 + v.t * 0.7);
+      ctx.drawImage(v.atlas.image, m.x, m.y, m.w, m.h, (-m.w / 2) * k, (-m.h / 2) * k, m.w * k, m.h * k);
+      ctx.restore();
+    }
+    if (sims.length) {
+      for (const p of v.plots) this.sprite(ctx, v, "plot", c.X(p.x), c.Y(p.y), (64 / S.plot.bw) * c.zoom);
+      for (const s of sims) {
+        const p = this.plot(v, s.col, s.row);
+        const r = (s.range / v.def.scale) * c.zoom, R = S["fx-range"];
+        ctx.globalAlpha = 0.9;
+        ctx.drawImage(v.atlas.image, R.x, R.y, R.w, R.h, c.X(p.x) - r, c.Y(p.y) - r, r * 2, r * 2);
+        ctx.globalAlpha = 1;
+      }
+    }
+    const items = sims.map((s) => ({ p: this.plot(v, s.col, s.row), s }));
+    for (let i = 0; i < 6; i++) {
+      const d = (v.t * 60 + i * (v.len / 6)) % v.len;
+      items.push({ p: this.at(v, d), i, d });
+    }
+    items.sort((a, b) => a.p.y - b.p.y);
+    for (const it of items) {
+      const X = c.X(it.p.x), Y = c.Y(it.p.y);
+      ctx.fillStyle = "rgba(25,18,40,0.35)";
+      if (it.s) {
+        const art = TOWER_ART[it.s.kind], key = `${art.key}-1`;
+        ctx.beginPath(); ctx.ellipse(X + 6 * c.zoom, Y + 3 * c.zoom, 40 * c.zoom, 22 * c.zoom, 0, 0, 7); ctx.fill();
+        this.sprite(ctx, v, key, X, Y, (art.size[1] / S[key].bw) * c.zoom);
+      } else {
+        const key = it.i % 3 === 2 ? "orc" : "goblin";
+        const hh = (key === "orc" ? 64 : 48) * c.zoom;
+        ctx.globalAlpha = Math.max(0, Math.min(1, it.d / 50, (v.len - it.d) / 40));
+        ctx.beginPath(); ctx.ellipse(X, Y, hh * 0.35, hh * 0.16, 0, 0, 7); ctx.fill();
+        const bob = this.still ? 0 : Math.abs(Math.sin(v.t * 9 + it.i)) * hh * 0.07;
+        this.sprite(ctx, v, key, X, Y - bob, hh / S[key].h, it.p.f);
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+
+  tick(dt) {
+    this.legacy?.tick(dt);
+    for (const v of this.maps) if (v?.painted && !v.asleep && !this.still) v.t += dt;
+  }
+
+  plot(v, col, row) { return v.plots.find((p) => p.col === col && p.row === row) || v.plots[0]; }
+
+  hitTile(v, canvas, cx, cy) {
+    if (!v.painted) return this.legacy.hitTile(v, canvas, cx, cy);
+    const r = canvas.getBoundingClientRect();
+    const c = this.view(v, r.width, r.height);
+    const x = (cx - r.left - r.width / 2) / c.zoom + c.cx, y = (cy - r.top - r.height / 2) / c.zoom + c.cy;
+    return this.nearest(v, x, y);
+  }
+
+  nearest(v, x, y) {
+    const free = v.plots.filter((p) => !v.sims.some((s) => s.col === p.col && s.row === p.row));
+    const best = (free.length ? free : v.plots).reduce((a, b) => (Math.hypot(a.x - x, a.y - y) < Math.hypot(b.x - x, b.y - y) ? a : b));
+    return { col: best.col, row: best.row };
+  }
+
+  centerTile(v, canvas) {
+    if (!v.painted) return this.legacy.centerTile(v, canvas);
+    const r = canvas.getBoundingClientRect();
+    return this.hitTile(v, canvas, r.left + r.width / 2, r.top + r.height / 2);
+  }
+
+  async setDraft(v, kind, col, row, range) {
+    this.simKind = kind;
+    if (!v.painted) return this.legacy.setDraft(v, kind, col, row, range);
+    if (!v.touched && !this.still) { v.yaw -= (Math.sin(v.t * 0.15) * 0.6) * 2; v.touched = true; }
+    v.draft = { kind, col, row, range };
+  }
+  moveDraft(v, col, row, range) {
+    if (!v.painted) return this.legacy.moveDraft(v, col, row, range);
+    if (v.draft) Object.assign(v.draft, { col, row, range });
+  }
+  commitDraft(v) {
+    if (!v.painted) return this.legacy.commitDraft(v);
+    if (v.draft) { v.sims.push(v.draft); v.draft = null; }
+  }
+  clearSims(v) {
+    this.simKind = -1;
+    if (!v) return;
+    if (!v.painted) return this.legacy.clearSims(v);
+    v.sims = []; v.draft = null; v.touched = false; v.yaw = 0; v.pitch = 0.8; v.dist = 18.5;
+  }
+}

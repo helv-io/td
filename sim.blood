@@ -108,7 +108,9 @@ priv fn push_float(mut g: Game, x: f32, y: f32, value: i32, kind: u8) {
 }
 
 priv fn enemy_pos(g: Game, flying: bool, dist: f32) -> (f32, f32) {
-    if flying {
+    if flying && g.painted {
+        point_on_path(g.air_x.clone(), g.air_y.clone(), dist)
+    } else if flying {
         let span = std.f32.hypot(g.fly_x1 - g.fly_x0, g.fly_y1 - g.fly_y0)
         let t = if span <= 0.001 { 0.0 } else { std.f32.clamp(dist / span, 0.0, 1.0) }
         let x = std.f32.lerp(g.fly_x0, g.fly_x1, t)
@@ -120,6 +122,7 @@ priv fn enemy_pos(g: Game, flying: bool, dist: f32) -> (f32, f32) {
 }
 
 priv fn enemy_span(g: Game, flying: bool) -> f32 {
+    if flying && g.painted { return g.air_len }
     if flying { std.f32.hypot(g.fly_x1 - g.fly_x0, g.fly_y1 - g.fly_y0) } else { g.path_len }
 }
 
@@ -164,6 +167,10 @@ pub fn new_game(map_id: u32, difficulty: u32, seed: u64) -> Game {
     let path = path_points(map_id)
     let fly0 = point_on_path(path.0.clone(), path.1.clone(), 0.0)
     let fly1 = point_on_path(path.0.clone(), path.1.clone(), path.2)
+    let id = map_name_id(map_id)
+    let air_x = split_axis(painted_flight(id), 0)
+    let air_y = split_axis(painted_flight(id), 1)
+    let air_len = polyline_len(air_x.clone(), air_y.clone())
     let endless = (difficulty & 4) != 0
     let diff = difficulty & 3
     Game {
@@ -189,6 +196,12 @@ pub fn new_game(map_id: u32, difficulty: u32, seed: u64) -> Game {
         path_x: path.0,
         path_y: path.1,
         path_len: path.2,
+        painted: is_painted(id),
+        air_x,
+        air_y,
+        air_len,
+        plots: painted_plots(id),
+        cells: painted_cells(id),
         fly_x0: fly0.0,
         fly_y0: fly0.1,
         fly_x1: fly1.0,
@@ -222,6 +235,11 @@ priv fn start_wave(mut g: Game, early: bool) {
     }
     g.wave += 1
     g.spawns = make_wave(g.wave, g.difficulty)
+    if g.painted {
+        for i in 0..g.spawns.len() {
+            g.spawns[i].at = g.spawns[i].at * PAINTED_SPACING
+        }
+    }
     g.spawn_i = 0
     g.spawn_t = 0.0
     g.wave_active = true
@@ -551,6 +569,14 @@ priv fn try_place(mut g: Game, col: i32, row: i32) {
         push_sfx(mut g, SFX_INVALID)
         return
     }
+    let x = col.to_f32() * TILE + TILE * 0.5
+    let y = row.to_f32() * TILE + TILE * 0.5
+    if g.painted {
+        let p = plot_at(g.cells.clone(), col, row)
+        if p < 0 { return }
+        x = g.plots[p.to_u64() * 2]
+        y = g.plots[p.to_u64() * 2 + 1]
+    }
     for i in 0..g.towers.len() {
         if g.towers[i].alive { continue }
         g.gold -= cost
@@ -560,8 +586,8 @@ priv fn try_place(mut g: Game, col: i32, row: i32) {
             tier: 0,
             col: col.to_u8(),
             row: row.to_u8(),
-            x: col.to_f32() * TILE + TILE * 0.5,
-            y: row.to_f32() * TILE + TILE * 0.5,
+            x,
+            y,
             cd: 0.2,
             invested: cost,
             target_mode: 0,

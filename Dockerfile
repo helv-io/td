@@ -1,25 +1,26 @@
 # syntax=docker/dockerfile:1.7
 
-FROM ubuntu:24.04 AS build
-ARG BLOOD_VERSION=0.0.28
+FROM ubuntu:26.04 AS build
+ARG BLOOD_VERSION=0.0.30
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl clang lld llvm python3 python3-pil ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && clang --version | grep -E 'clang version (1[6-9]|[2-9][0-9])'
-RUN curl -fsSL https://blood-lang.org/install.sh | sh
+RUN curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version "${BLOOD_VERSION}"
 ENV PATH="/root/.blood/bin:${PATH}"
 WORKDIR /src
 COPY package.blood *.blood ./
 COPY tools ./tools
 COPY web ./web
 RUN blood --version | grep -q "${BLOOD_VERSION}" \
+    && python3 tools/check_assets.py \
     && blood test --all-reaching \
     && python3 tools/gen_art.py \
     && python3 tools/gen_audio.py \
     && blood build --target wasm32-unknown-unknown --emit cdylib -o web/td.wasm
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
       nginx curl brotli libnginx-mod-http-brotli-filter libnginx-mod-http-brotli-static \
     && rm -rf /var/lib/apt/lists/* \

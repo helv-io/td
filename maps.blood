@@ -78,7 +78,30 @@ pub fn map_waypoints(map_id: u32) -> Vec<i32> {
     }
 }
 
+pub fn split_axis(flat: Vec<f32>, axis: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..flat.len() / 2 {
+        out.push(flat[i * 2 + axis])
+    }
+    out
+}
+
+pub fn plot_at(cells: Vec<i32>, col: i32, row: i32) -> i32 {
+    for i in 0..cells.len() / 2 {
+        if cells[i * 2] == col && cells[i * 2 + 1] == row { return i.to_i32() }
+    }
+    -1
+}
+
 pub fn build_map(map_id: u32, mut rng: std.rand.Rng) -> Vec<u8> {
+    if is_painted(map_name_id(map_id)) {
+        let grid = Vec.filled<u8>(COLS * ROWS, TILE_ROCK)
+        let cells = painted_cells(map_name_id(map_id))
+        for i in 0..cells.len() / 2 {
+            grid[idx(cells[i * 2].to_u64(), cells[i * 2 + 1].to_u64())] = TILE_GRASS
+        }
+        return grid
+    }
     let tiles = Vec.filled<u8>(COLS * ROWS, TILE_GRASS)
     let pts = map_waypoints(map_id)
     paint_path(mut tiles, pts.clone())
@@ -98,6 +121,12 @@ pub fn tile_buildable(tiles: Vec<u8>, col: i32, row: i32) -> bool {
 }
 
 pub fn path_points(map_id: u32) -> (Vec<f32>, Vec<f32>, f32) {
+    if is_painted(map_name_id(map_id)) {
+        let px = split_axis(painted_path(map_name_id(map_id)), 0)
+        let py = split_axis(painted_path(map_name_id(map_id)), 1)
+        let plen = polyline_len(px.clone(), py.clone())
+        return (px, py, plen)
+    }
     let pts = map_waypoints(map_id)
     let xs: Vec<f32> = []
     let ys: Vec<f32> = []

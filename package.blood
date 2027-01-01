@@ -1,7 +1,7 @@
 Package {
     name: "td"
     version: "2.4.0"
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     ffi: Ffi {
         symbols: [
             "td_create",
