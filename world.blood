@@ -17,6 +17,10 @@ priv fn w_u32(mut b: Vec<u8>, v: u32) {
 priv fn w_f32(mut b: Vec<u8>, v: f32) { w_u32(mut b, v.to_bits()) }
 
 pub fn build_world(mut g: Game) {
+    if g.painted {
+        v3_world(mut g)
+        return
+    }
     g.draw.clear()
     w_u32(mut g.draw, 827802708)
     w_u32(mut g.draw, g.map_id)
@@ -103,29 +107,5 @@ pub fn build_world(mut g: Game) {
         w_u32(mut g.draw, f.value.to_u32())
         w_f32(mut g.draw, f.life)
     }
-    w_u8(mut g.draw, if g.painted { 1 } else { 0 })
-    if g.painted {
-        w_u16(mut g.draw, g.path_x.len().to_u16())
-        for i in 0..g.path_x.len() {
-            w_f32(mut g.draw, g.path_x[i] / TILE)
-            w_f32(mut g.draw, g.path_y[i] / TILE)
-        }
-        w_u16(mut g.draw, (g.cells.len() / 2).to_u16())
-        for i in 0..g.cells.len() / 2 {
-            w_u8(mut g.draw, g.cells[i * 2].to_u8())
-            w_u8(mut g.draw, g.cells[i * 2 + 1].to_u8())
-            w_f32(mut g.draw, g.plots[i * 2] / TILE)
-            w_f32(mut g.draw, g.plots[i * 2 + 1] / TILE)
-        }
-        for s in g.shots {
-            if !s.alive { continue }
-            w_f32(mut g.draw, s.sx / TILE)
-            w_f32(mut g.draw, s.sy / TILE)
-            w_f32(mut g.draw, s.age / s.dur)
-        }
-        for e in g.enemies {
-            if !e.alive { continue }
-            w_u8(mut g.draw, if e.child { 1 } else { 0 })
-        }
-    }
+    w_u8(mut g.draw, 0)
 }

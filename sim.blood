@@ -74,6 +74,7 @@ priv fn occupied(g: Game, col: i32, row: i32) -> bool {
 }
 
 pub fn can_place(g: Game, col: i32, row: i32) -> bool {
+    if g.painted { return tile_buildable(g.tiles, col, row) && !v3_occupied(g, col, row) }
     tile_buildable(g.tiles.clone(), col, row) && !occupied(g, col, row)
 }
 
@@ -173,7 +174,9 @@ pub fn new_game(map_id: u32, difficulty: u32, seed: u64) -> Game {
     let air_len = polyline_len(air_x.clone(), air_y.clone())
     let endless = (difficulty & 4) != 0
     let diff = difficulty & 3
-    Game {
+    let painted = is_painted(id)
+    let b = new_battle(painted, (difficulty & 8) != 0, path.0, path.1, air_x, air_y)
+    let g = Game {
         map_id: map_name_id(map_id),
         difficulty: if diff > 2 { 2 } else { diff },
         gold: diff_gold(difficulty),
@@ -222,7 +225,15 @@ pub fn new_game(map_id: u32, difficulty: u32, seed: u64) -> Game {
         leaked: 0,
         earned: 0,
         endless,
+        b,
     }
+    if painted {
+        g.gold = v3_gold(g.difficulty)
+        g.lives = v3_lives(g.difficulty)
+        g.countdown = 0.0
+        v3_refresh_preview(mut g)
+    }
+    g
 }
 
 priv fn start_wave(mut g: Game, early: bool) {
@@ -235,12 +246,6 @@ priv fn start_wave(mut g: Game, early: bool) {
     }
     g.wave += 1
     g.spawns = make_wave(g.wave, g.difficulty)
-    if g.painted {
-        let escort = if g.spawns.len() > 0 && g.spawns[0].kind == 5 { PAINTED_ESCORT_GAP } else { 0.0 }
-        for i in 0..g.spawns.len() {
-            g.spawns[i].at = g.spawns[i].at * PAINTED_SPACING + (if i > 0 { escort } else { 0.0 })
-        }
-    }
     g.spawn_i = 0
     g.spawn_t = 0.0
     g.wave_active = true
@@ -440,9 +445,7 @@ priv fn tick_enemies(mut g: Game, dt: f32) {
         }
         if g.enemies[i].flash > 0.0 { g.enemies[i].flash -= dt }
         let def = enemy_base(g.enemies[i].kind)
-        // escorts keep pace behind the boss so they never pile up inside it
-        let pace = if g.painted && g.wave % 5 == 0 && g.enemies[i].kind == 1 { enemy_base(5).speed } else { def.speed }
-        let spd = pace * diff_speed(g.difficulty) * (1.0 - g.enemies[i].slow)
+        let spd = def.speed * diff_speed(g.difficulty) * (1.0 - g.enemies[i].slow)
         g.enemies[i].dist += spd * dt
         let pos = enemy_pos(g, def.flying, g.enemies[i].dist)
         g.enemies[i].x = pos.0
@@ -526,6 +529,11 @@ pub fn tick_game(mut g: Game, dt_ms: f32) {
     let speed = if g.speed < 1 { 1 } else { g.speed }
     let dt = std.f32.clamp(dt_ms / 1000.0, 0.0, 0.05) * speed.to_f32()
     g.time += dt
+    if g.painted {
+        v3_tick(mut g, dt)
+        tick_particles(mut g, dt)
+        return
+    }
     if !g.wave_active {
         g.countdown -= dt
         if g.countdown <= 0.0 { start_wave(mut g, false) }
@@ -549,7 +557,7 @@ pub fn pointer_game(mut g: Game, x: f32, y: f32, kind: u32) {
     g.hover_col = col
     g.hover_row = row
     if kind == 1 && g.selected_kind < 0 {
-        select_at(mut g, col, row)
+        if g.painted { v3_select(mut g, col, row) } else { select_at(mut g, col, row) }
     }
 }
 
@@ -664,6 +672,7 @@ priv fn call_guard(mut g: Game) {
 }
 
 pub fn action_game(mut g: Game, act: u32, arg: i32) {
+    if g.painted && v3_action(mut g, act, arg) { return }
     match act {
         1 => {
             g.selected_kind = arg
@@ -684,7 +693,7 @@ pub fn action_game(mut g: Game, act: u32, arg: i32) {
         },
         8 => {
             let map_id = g.map_id
-            let difficulty = if g.endless { g.difficulty | 4 } else { g.difficulty }
+            let difficulty = (if g.endless { g.difficulty | 4 } else { g.difficulty }) | (if g.b.sandbox { 8 } else { 0 })
             g = new_game(map_id, difficulty, 11)
         },
         9 => {

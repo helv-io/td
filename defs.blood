@@ -9,8 +9,6 @@ pub const MAX_WAVES: u32 = 20
 pub const MAP_COUNT: u32 = 3
 pub const TOWER_KINDS: u32 = 5
 pub const ENEMY_KINDS: u32 = 6
-pub const PAINTED_SPACING: f32 = 1.7
-pub const PAINTED_ESCORT_GAP: f32 = 1.6
 
 pub const TILE_GRASS: u8 = 0
 pub const TILE_PATH: u8 = 1
@@ -222,6 +220,7 @@ pub struct Game {
     pub leaked: u32
     pub earned: u32
     pub endless: bool
+    pub b: Battle
 }
 
 pub fn tower_base(kind: u8) -> TowerDef {

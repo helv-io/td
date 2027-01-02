@@ -8,27 +8,32 @@ layout(location=1) in vec2 aUv;
 layout(location=2) in vec4 aCol;
 layout(location=3) in vec4 aFx;
 uniform vec2 uView;
-out vec2 vUv; out vec4 vCol; out vec4 vFx;
+out vec2 vUv; out vec4 vCol; out vec4 vFx; flat out float vTint;
 void main(){
-  vUv=aUv; vCol=aCol; vFx=aFx;
+  vUv=aUv; vCol=aCol; vFx=aFx; vTint=aFx.z;
   vec2 p=aPos/uView*2.0-1.0;
   gl_Position=vec4(p.x,-p.y,0.0,1.0);
 }`;
 
-// aFx: x = white flash, y = additive mix, z = frost tint, w = silhouette mix
+// aFx: x = white flash, y = additive mix, z = status tint, w = silhouette mix.
+// The tint packs a palette index in the integer part and strength in the rest.
+export const TINT = { FROST: 0, BURN: 1, VENOM: 2, RAGE: 3, HOLY: 4, ASH: 5, ARCANE: 6, MEND: 7 };
+export const tint = (i, k) => (k > 0 ? i + Math.min(k, 0.99) : 0);
 const SPRITE_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uTex;
 uniform vec3 uGrade;
-in vec2 vUv; in vec4 vCol; in vec4 vFx;
+in vec2 vUv; in vec4 vCol; in vec4 vFx; flat in float vTint;
 out vec4 o;
+const vec3 TINTS[8]=vec3[8](vec3(0.45,0.78,1.0),vec3(1.0,0.5,0.15),vec3(0.5,0.95,0.2),vec3(1.0,0.25,0.12),
+  vec3(1.0,0.9,0.55),vec3(0.42,0.4,0.42),vec3(0.75,0.45,1.0),vec3(0.6,1.0,0.6));
 void main(){
   vec4 t=texture(uTex,vUv);
   float a=t.a*vCol.a;
   if(a<0.004) discard;
   vec3 c=t.rgb*vCol.rgb;
   float l=dot(c,vec3(0.3,0.59,0.11));
-  c=mix(c,vec3(0.45,0.78,1.0)*(0.4*t.a+l*0.9),vFx.z);
+  if(vTint>0.0) c=mix(c,TINTS[int(vTint)]*(0.4*t.a+l*0.9),fract(vTint));
   c=mix(c*uGrade,c,vFx.y);
   c=mix(c,vec3(1.0,0.93,0.8)*(t.a),vFx.x);
   c=mix(c,vCol.rgb*t.a,vFx.w);
@@ -74,7 +79,7 @@ export function texture(gl, src, { mip = true, repeat = false } = {}) {
 }
 
 const STRIDE = 12;
-const MAXQ = 4096;
+const MAXQ = 8192;
 
 export class Batch {
   constructor(gl) {

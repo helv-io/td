@@ -1,0 +1,1580 @@
+namespace td
+
+// The v3 battle simulation used on painted maps. Legacy maps keep running
+// the v2 rules in sim.blood. Stats and waves come from roster.blood.
+
+pub const V3_MAX_FOES: u64 = 120
+pub const V3_MAX_BOLTS: u64 = 160
+pub const V3_SQUAD: u64 = 3
+pub const V3_BREAK: f32 = 14.0
+
+// foe states
+pub const F_WALK: u8 = 0
+pub const F_FIGHT: u8 = 1
+pub const F_WINDUP: u8 = 2
+pub const F_CAST: u8 = 3
+pub const F_BONES: u8 = 4
+pub const F_RISE: u8 = 5
+
+// abilities
+pub const A_NONE: u8 = 0
+pub const A_HEAL: u8 = 1
+pub const A_RAISE: u8 = 2
+pub const A_RAM: u8 = 3
+pub const A_ROAR: u8 = 4
+pub const A_BREATH: u8 = 5
+pub const A_RAGE: u8 = 6
+
+// events for the renderer
+pub const EV_HIT: u8 = 1
+pub const EV_BLOCK: u8 = 2
+pub const EV_BLAST: u8 = 3
+pub const EV_DEATH: u8 = 4
+pub const EV_ZAP: u8 = 5
+pub const EV_MELEE: u8 = 6
+pub const EV_CLAW: u8 = 7
+pub const EV_HEAL: u8 = 8
+pub const EV_RAISE: u8 = 9
+pub const EV_RAM: u8 = 10
+pub const EV_ROAR: u8 = 11
+pub const EV_BREATH: u8 = 12
+pub const EV_RAGE: u8 = 13
+pub const EV_FREEZE: u8 = 14
+pub const EV_COLLAPSE: u8 = 15
+pub const EV_RISE: u8 = 16
+pub const EV_FALLEN: u8 = 17
+pub const EV_MEND: u8 = 18
+pub const EV_COIN: u8 = 19
+pub const EV_INTERRUPT: u8 = 20
+pub const EV_WARD: u8 = 21
+pub const EV_FIRE: u8 = 22
+pub const EV_LEAK: u8 = 23
+
+@derive(Copy)
+pub struct Foe {
+    pub alive: bool = false
+    pub uid: u16 = 0
+    pub kind: u8 = 0
+    pub def: FoeDef = FoeDef {}
+    pub hp: f32 = 0.0
+    pub max_hp: f32 = 1.0
+    pub mul: f32 = 1.0
+    pub dist: f32 = 0.0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub dx: f32 = 1.0
+    pub dy: f32 = 0.0
+    pub flash: f32 = 0.0
+    pub slow: f32 = 0.0
+    pub slow_t: f32 = 0.0
+    pub stun: f32 = 0.0
+    pub frozen: bool = false
+    pub burn: f32 = 0.0
+    pub burn_t: f32 = 0.0
+    pub venom: f32 = 0.0
+    pub venom_t: f32 = 0.0
+    pub shred: f32 = 0.0
+    pub shred_t: f32 = 0.0
+    pub haste: f32 = 0.0
+    pub state: u8 = 0
+    pub state_t: f32 = 0.0
+    pub ability: u8 = 0
+    pub ability_cd: f32 = 0.0
+    pub aim: i32 = -1
+    pub atk_cd: f32 = 0.0
+    pub swing: f32 = 0.0
+    pub blocker: i32 = -1
+    pub phase: u8 = 0
+    pub risen: bool = false
+    pub summoned: bool = false
+    pub escort: bool = false
+    pub incoming: f32 = 0.0
+    pub held: f32 = 0.0
+    pub free: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct Keep {
+    pub alive: bool = false
+    pub kind: u8 = 0
+    pub level: u8 = 0
+    pub col: u8 = 0
+    pub row: u8 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub cd: f32 = 0.0
+    pub invested: u32 = 0
+    pub mode: u8 = 0
+    pub angle: f32 = 0.0
+    pub shots: u32 = 0
+    pub burst: u8 = 0
+    pub burst_t: f32 = 0.0
+    pub off: f32 = 0.0
+    pub rally_x: f32 = 0.0
+    pub rally_y: f32 = 0.0
+    pub rally_d: f32 = 0.0
+    pub buff: f32 = 0.0
+    pub haste: f32 = 0.0
+    pub reach: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct Bolt {
+    pub alive: bool = false
+    pub uid: u16 = 0
+    pub kind: u8 = 0
+    pub level: u8 = 0
+    pub def: KeepDef = KeepDef {}
+    pub dmg: f32 = 0.0
+    pub sx: f32 = 0.0
+    pub sy: f32 = 0.0
+    pub tx: f32 = 0.0
+    pub ty: f32 = 0.0
+    pub age: f32 = 0.0
+    pub dur: f32 = 0.2
+    pub target: i32 = -1
+    pub target_uid: u16 = 0
+    pub freeze: bool = false
+}
+
+@derive(Copy)
+pub struct Soldier {
+    pub used: bool = false
+    pub alive: bool = false
+    pub keep: u8 = 0
+    pub slot: u8 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub hp: f32 = 0.0
+    pub max_hp: f32 = 1.0
+    pub target: i32 = -1
+    pub target_uid: u16 = 0
+    pub cd: f32 = 0.0
+    pub swing: f32 = 0.0
+    pub respawn: f32 = 0.0
+    pub state: u8 = 0
+    pub face: f32 = 1.0
+    pub mend: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct Zone {
+    pub alive: bool = false
+    pub kind: u8 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub r: f32 = 0.0
+    pub t: f32 = 0.0
+    pub life: f32 = 1.0
+    pub dps: f32 = 0.0
+    pub slow: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct Event {
+    pub seq: u32 = 0
+    pub kind: u8 = 0
+    pub arg: u8 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub x2: f32 = 0.0
+    pub y2: f32 = 0.0
+    pub v: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct Grave {
+    pub dist: f32 = 0.0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub t: f32 = 0.0
+}
+
+pub struct Battle {
+    pub foes: Vec<Foe>
+    pub keeps: Vec<Keep>
+    pub bolts: Vec<Bolt>
+    pub squad: Vec<Soldier>
+    pub zones: Vec<Zone>
+    pub events: Vec<Event>
+    pub graves: Vec<Grave>
+    pub road: Vec<f32>
+    pub sky: Vec<f32>
+    pub preview: Vec<u8>
+    pub seq: u32
+    pub uid: u16
+    pub ward: f32
+    pub sandbox: bool
+}
+
+pub fn new_battle(on: bool, sandbox: bool, road_x: Vec<f32>, road_y: Vec<f32>, sky_x: Vec<f32>, sky_y: Vec<f32>) -> Battle {
+    let n = if on { 1u64 } else { 0u64 }
+    Battle {
+        foes: Vec.filled<Foe>(V3_MAX_FOES * n, Foe {}),
+        keeps: Vec.filled<Keep>(24 * n, Keep {}),
+        bolts: Vec.filled<Bolt>(V3_MAX_BOLTS * n, Bolt {}),
+        squad: Vec.filled<Soldier>(24 * V3_SQUAD * n, Soldier {}),
+        zones: Vec.filled<Zone>(24 * n, Zone {}),
+        events: Vec.filled<Event>(96 * n, Event {}),
+        graves: Vec.filled<Grave>(16 * n, Grave {}),
+        road: resample(road_x, road_y),
+        sky: resample(sky_x, sky_y),
+        preview: Vec.filled<u8>(V3_FOES.to_u64(), 0),
+        seq: 0,
+        uid: 0,
+        ward: 0.0,
+        sandbox,
+    }
+}
+
+// ---------- geometry ----------
+
+pub const ROAD_STEP: f32 = 6.0
+
+// Evenly spaced samples so lookups cost the same anywhere on the road.
+priv fn resample(xs: Vec<f32>, ys: Vec<f32>) -> Vec<f32> {
+    let out: Vec<f32> = []
+    if xs.len() < 2 { return out }
+    let carry: f32 = 0.0
+    out.push(xs[0])
+    out.push(ys[0])
+    for i in 1..xs.len() {
+        let seg = std.f32.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
+        let at = ROAD_STEP - carry
+        while at <= seg {
+            let t = at / seg
+            out.push(std.f32.lerp(xs[i - 1], xs[i], t))
+            out.push(std.f32.lerp(ys[i - 1], ys[i], t))
+            at += ROAD_STEP
+        }
+        carry = seg - (at - ROAD_STEP)
+    }
+    out
+}
+
+pub fn track_len(track: [f32]) -> f32 {
+    if track.len() < 4 { return 0.0 }
+    ((track.len() / 2) - 1).to_f32() * ROAD_STEP
+}
+
+pub fn track_at(track: [f32], d: f32) -> (f32, f32) {
+    let n = track.len() / 2
+    if n < 2 { return (0.0, 0.0) }
+    let f = std.f32.clamp(d / ROAD_STEP, 0.0, (n - 1).to_f32())
+    let i = std.num.min(f.to_u64(), n - 2)
+    let t = f - i.to_f32()
+    (std.f32.lerp(track[i * 2], track[i * 2 + 2], t), std.f32.lerp(track[i * 2 + 1], track[i * 2 + 3], t))
+}
+
+pub fn track_near(track: [f32], x: f32, y: f32) -> f32 {
+    let best: f32 = 1.0e18
+    let at: f32 = 0.0
+    for i in 0..track.len() / 2 {
+        let d = dist2(track[i * 2], track[i * 2 + 1], x, y)
+        if d < best {
+            best = d
+            at = i.to_f32() * ROAD_STEP
+        }
+    }
+    at
+}
+
+priv fn within(ax: f32, ay: f32, bx: f32, by: f32, r: f32) -> bool {
+    dist2(ax, ay, bx, by) <= r * r
+}
+
+// ---------- rules ----------
+
+pub fn v3_gold(d: u32) -> u32 {
+    match d {
+        0 => 320,
+        1 => 270,
+        _ => 260,
+    }
+}
+
+pub fn v3_lives(d: u32) -> u32 {
+    match d {
+        0 => 25,
+        1 => 20,
+        _ => 15,
+    }
+}
+
+pub fn v3_hp(d: u32) -> f32 {
+    match d {
+        0 => 0.8,
+        1 => 1.0,
+        _ => 1.1,
+    }
+}
+
+pub fn v3_growth(wave: u32) -> f32 {
+    let w = (if wave == 0 { 0 } else { wave - 1 }).to_f32()
+    1.0 + V3_GROWTH * w + V3_CURVE * w * w
+}
+
+// Share of raw damage that lands. `pierce` ignores part of the armor.
+pub fn v3_mult(def: FoeDef, dtype: u8, pierce: f32, shred: f32) -> f32 {
+    let armor = def.armor * (1.0 - shred)
+    match dtype {
+        0 => 1.0 - armor * (1.0 - pierce),
+        1 => 1.0 - armor * 0.5,
+        2 => 1.0 - def.resist,
+        3 => (1.0 - (armor + def.resist) * 0.25) * def.fire,
+        _ => def.venom,
+    }
+}
+
+pub fn v3_wave(wave: u32) -> Vec<Spawn> {
+    let out: Vec<Spawn> = []
+    // endless replays the second half of the campaign
+    let src = if wave <= V3_WAVES { wave } else { 11 + (wave - 1) % 10 }
+    let plan = wave_plan(src)
+    let mul = v3_growth(wave)
+    for i in 0..plan.len() / 2 {
+        let kind = plan[i * 2 + 1].to_u8()
+        let share = if kind == E_DRAGON { boss_share(src) } else { 1.0 }
+        out.push(Spawn { at: plan[i * 2], kind, hp_mul: mul * share })
+    }
+    out
+}
+
+pub fn v3_refresh_preview(mut g: Game) {
+    for i in 0..g.b.preview.len() { g.b.preview[i] = 0 }
+    let wave = g.wave + 1
+    if wave > V3_WAVES && !g.endless { return }
+    for s in v3_wave(wave) {
+        let k = s.kind.to_u64()
+        if g.b.preview[k] < 250 { g.b.preview[k] += 1 }
+    }
+}
+
+priv fn emit(mut g: Game, kind: u8, arg: u8, x: f32, y: f32, x2: f32, y2: f32, v: f32) {
+    g.b.seq += 1
+    let i = g.b.seq.to_u64() % g.b.events.len()
+    g.b.events[i] = Event { seq: g.b.seq, kind, arg, x, y, x2, y2, v }
+}
+
+priv fn next_uid(mut g: Game) -> u16 {
+    g.b.uid = if g.b.uid >= 65000 { 1 } else { g.b.uid + 1 }
+    g.b.uid
+}
+
+priv fn earn(mut g: Game, n: u32) {
+    g.gold += n
+    g.earned += n
+}
+
+// ---------- foes ----------
+
+pub fn v3_spawn(mut g: Game, kind: u8, mul: f32, dist: f32) -> i32 {
+    for i in 0..g.b.foes.len() {
+        if g.b.foes[i].alive { continue }
+        let def = foe_def(kind)
+        let hp = def.hp * mul * v3_hp(g.difficulty)
+        let uid = next_uid(mut g)
+        g.b.foes[i] = Foe {
+            alive: true, uid, kind, def, hp, max_hp: hp, mul, dist,
+            ability_cd: def.ability * 0.5, atk_cd: 0.5,
+        }
+        place_foe(mut g, i)
+        return i.to_i32()
+    }
+    -1
+}
+
+priv fn foe_track_len(g: Game, fly: bool) -> f32 {
+    if fly { track_len(g.b.sky) } else { track_len(g.b.road) }
+}
+
+priv fn foe_point(g: Game, fly: bool, d: f32) -> (f32, f32) {
+    if fly { track_at(g.b.sky, d) } else { track_at(g.b.road, d) }
+}
+
+priv fn place_foe(mut g: Game, i: u64) {
+    let fly = g.b.foes[i].def.fly
+    let d = g.b.foes[i].dist
+    let p = foe_point(g, fly, d)
+    let a = foe_point(g, fly, d - 8.0)
+    let c = foe_point(g, fly, d + 8.0)
+    let n = std.f32.max(0.001, std.f32.hypot(c.0 - a.0, c.1 - a.1))
+    g.b.foes[i].x = p.0
+    g.b.foes[i].y = p.1
+    g.b.foes[i].dx = (c.0 - a.0) / n
+    g.b.foes[i].dy = (c.1 - a.1) / n
+}
+
+pub fn targetable(f: Foe) -> bool {
+    f.alive && f.state != F_BONES
+}
+
+priv fn foe_speed(g: Game, f: Foe) -> f32 {
+    if f.stun > 0.0 || f.state != F_WALK { return 0.0 }
+    let base = if f.escort { std.f32.min(f.def.speed, foe_def(E_DRAGON).speed * 1.15) } else { f.def.speed }
+    let rage = if f.def.boss && f.phase >= 2 { 1.35 } else { 1.0 }
+    let haste = if f.haste > 0.0 { 1.5 } else { 1.0 }
+    base * (1.0 + (diff_speed(g.difficulty) - 1.0) * 0.5) * (1.0 - f.slow) * rage * haste
+}
+
+// Applies damage that has already been scaled by resistances.
+priv fn wound(mut g: Game, i: u64, dmg: f32, dtype: u8, quiet: bool) {
+    if !targetable(g.b.foes[i]) || dmg <= 0.0 { return }
+    g.b.foes[i].hp -= dmg
+    if !quiet {
+        g.b.foes[i].flash = 0.12
+        if dmg >= 140.0 { push_float(mut g, g.b.foes[i].x, g.b.foes[i].y - 10.0, dmg.to_i32(), 0) }
+    }
+    if g.b.foes[i].hp <= 0.0 { slay(mut g, i, dmg, dtype) }
+}
+
+priv fn strike(mut g: Game, i: u64, raw: f32, dtype: u8, pierce: f32) -> f32 {
+    if !targetable(g.b.foes[i]) { return 0.0 }
+    let f = g.b.foes[i]
+    let dmg = raw * v3_mult(f.def, dtype, pierce, f.shred)
+    wound(mut g, i, dmg, dtype, false)
+    dmg
+}
+
+priv fn release(mut g: Game, i: u64) {
+    g.b.foes[i].blocker = -1
+    if g.b.foes[i].state == F_FIGHT { g.b.foes[i].state = F_WALK }
+}
+
+priv fn slay(mut g: Game, i: u64, dmg: f32, dtype: u8) {
+    let f = g.b.foes[i]
+    // skeletons pull themselves back together once unless burned or crushed
+    if f.kind == E_SKELETON && !f.risen && dtype != D_FIRE && dtype != D_SIEGE && f.burn_t <= 0.0 && dmg < f.max_hp * 0.6 {
+        release(mut g, i)
+        g.b.foes[i].state = F_BONES
+        g.b.foes[i].state_t = 2.6
+        g.b.foes[i].hp = 0.0
+        g.b.foes[i].risen = true
+        g.b.foes[i].stun = 0.0
+        g.b.foes[i].venom_t = 0.0
+        g.b.foes[i].slow = 0.0
+        g.b.foes[i].slow_t = 0.0
+        g.b.foes[i].incoming = 0.0
+        emit(mut g, EV_COLLAPSE, f.kind, f.x, f.y, 0.0, 0.0, 0.0)
+        return
+    }
+    g.b.foes[i].alive = false
+    g.kills += 1
+    let gold = if f.summoned { f.def.gold / 2 } else { f.def.gold }
+    if f.def.boss && g.wave <= 5 { gold = gold / 2 }
+    let tithe: f32 = 0.0
+    for k in g.b.keeps {
+        if k.alive && k.kind == T_BANNER && k.level == 4 {
+            let def = keep_def(k.kind, k.level)
+            if within(k.x, k.y, f.x, f.y, def.range) { tithe = std.f32.max(tithe, def.tithe) }
+        }
+    }
+    gold += (gold.to_f32() * tithe + 0.5).to_u32()
+    earn(mut g, gold)
+    if gold > 0 { push_float(mut g, f.x, f.y - 18.0, gold.to_i32(), 1) }
+    emit(mut g, EV_DEATH, f.kind, f.x, f.y, dtype.to_f32(), 0.0, f.uid.to_f32())
+    push_sfx(mut g, SFX_DEATH)
+    if !f.def.fly && !f.def.undead && !f.def.heavy {
+        let slot = g.kills.to_u64() % g.b.graves.len()
+        g.b.graves[slot] = Grave { dist: f.dist, x: f.x, y: f.y, t: 8.0 }
+    }
+    if f.def.boss {
+        for j in 0..g.b.foes.len() { g.b.foes[j].escort = false }
+        g.shake = 0.04
+    }
+}
+
+// Fire and siege finish off bones lying in the blast.
+priv fn crush_bones(mut g: Game, i: u64, dtype: u8) {
+    if g.b.foes[i].alive && g.b.foes[i].state == F_BONES && (dtype == D_FIRE || dtype == D_SIEGE) {
+        g.b.foes[i].state = F_WALK
+        slay(mut g, i, 0.0, dtype)
+    }
+}
+
+priv fn chill(mut g: Game, i: u64, slow: f32, t: f32) {
+    if !g.b.foes[i].alive || slow <= 0.0 { return }
+    let s = if g.b.foes[i].def.boss { slow * 0.4 } else if g.b.foes[i].def.heavy { slow * 0.7 } else { slow }
+    if s >= g.b.foes[i].slow || g.b.foes[i].slow_t <= 0.0 {
+        g.b.foes[i].slow = s
+        g.b.foes[i].slow_t = std.f32.max(g.b.foes[i].slow_t, t)
+    }
+}
+
+priv fn hold(mut g: Game, i: u64, t: f32, frozen: bool) {
+    if !targetable(g.b.foes[i]) || g.b.foes[i].def.boss { return }
+    let d = if g.b.foes[i].def.heavy { t * 0.5 } else { t }
+    g.b.foes[i].stun = std.f32.max(g.b.foes[i].stun, d)
+    g.b.foes[i].frozen = frozen
+}
+
+// ---------- keeps ----------
+
+pub fn keep_range(k: Keep) -> f32 {
+    let def = keep_def(k.kind, k.level)
+    if k.kind == T_BANNER || k.kind == T_BARRACKS { def.range } else { def.range * (1.0 + k.reach) }
+}
+
+priv fn refresh_auras(mut g: Game) {
+    for i in 0..g.b.keeps.len() {
+        if !g.b.keeps[i].alive { continue }
+        let buff: f32 = 0.0
+        let haste: f32 = 0.0
+        let reach: f32 = 0.0
+        if g.b.keeps[i].kind != T_BANNER {
+            for k in g.b.keeps {
+                if !k.alive || k.kind != T_BANNER { continue }
+                let def = keep_def(k.kind, k.level)
+                if !within(k.x, k.y, g.b.keeps[i].x, g.b.keeps[i].y, def.range) { continue }
+                // the strongest banner counts in full, others add a third
+                buff = std.f32.max(buff, def.buff) + std.f32.min(buff, def.buff) * 0.33
+                haste = std.f32.max(haste, def.haste) + std.f32.min(haste, def.haste) * 0.33
+                reach = std.f32.max(reach, def.reach)
+            }
+        }
+        g.b.keeps[i].buff = std.f32.min(buff, 0.75)
+        g.b.keeps[i].haste = std.f32.min(haste, 0.4)
+        g.b.keeps[i].reach = reach
+    }
+}
+
+pub fn v3_occupied(g: Game, col: i32, row: i32) -> bool {
+    for k in g.b.keeps {
+        if k.alive && k.col.to_i32() == col && k.row.to_i32() == row { return true }
+    }
+    false
+}
+
+pub fn v3_build(mut g: Game, kind: u8, col: i32, row: i32) -> bool {
+    if kind >= V3_TOWERS { return false }
+    let def = keep_def(kind, 0)
+    let p = plot_at(g.cells, col, row)
+    if p < 0 || v3_occupied(g, col, row) || g.gold < def.cost {
+        push_sfx(mut g, SFX_INVALID)
+        return false
+    }
+    for i in 0..g.b.keeps.len() {
+        if g.b.keeps[i].alive { continue }
+        g.gold -= def.cost
+        let x = g.plots[p.to_u64() * 2]
+        let y = g.plots[p.to_u64() * 2 + 1]
+        g.b.keeps[i] = Keep {
+            alive: true, kind, col: col.to_u8(), row: row.to_u8(), x, y, cd: 0.4, invested: def.cost,
+            mode: if kind == T_BALLISTA { 2 } else { 0 },
+        }
+        if kind == T_BARRACKS {
+            set_rally(mut g, i, track_near(g.b.road, x, y))
+            muster(mut g, i)
+        }
+        g.selected_tower = i.to_i32()
+        refresh_auras(mut g)
+        push_sfx(mut g, SFX_PLACE)
+        return true
+    }
+    false
+}
+
+priv fn selected(g: Game) -> i32 {
+    if g.selected_tower < 0 { return -1 }
+    let i = g.selected_tower.to_u64()
+    if i >= g.b.keeps.len() || !g.b.keeps[i].alive { return -1 }
+    g.selected_tower
+}
+
+// branch 0 raises a shared tier; 1 or 2 commits to a specialization for good
+pub fn v3_upgrade(mut g: Game, i: u64, branch: u8) -> bool {
+    let k = g.b.keeps[i]
+    let next: u8 = if k.level < 2 && branch == 0 { k.level + 1 } else if k.level == 2 && (branch == 1 || branch == 2) { 2 + branch } else { 0 }
+    let cost = keep_def(k.kind, next).cost
+    if next == 0 || g.gold < cost {
+        push_sfx(mut g, SFX_INVALID)
+        return false
+    }
+    g.gold -= cost
+    g.b.keeps[i].invested += cost
+    g.b.keeps[i].level = next
+    g.b.keeps[i].burst = 0
+    if k.kind == T_BARRACKS { muster(mut g, i) }
+    refresh_auras(mut g)
+    push_sfx(mut g, SFX_UPGRADE)
+    true
+}
+
+priv fn v3_sell(mut g: Game, i: u64) {
+    g.gold += g.b.keeps[i].invested * 70 / 100
+    g.b.keeps[i].alive = false
+    for s in 0..V3_SQUAD {
+        let si = i * V3_SQUAD + s
+        disengage(mut g, si)
+        g.b.squad[si] = Soldier {}
+    }
+    g.selected_tower = -1
+    refresh_auras(mut g)
+    push_sfx(mut g, SFX_SELL)
+}
+
+priv fn disable(mut g: Game, i: u64, t: f32) {
+    if g.b.ward > 0.0 || !g.b.keeps[i].alive { return }
+    g.b.keeps[i].off = t
+    g.b.keeps[i].burst = 0
+}
+
+priv fn can_hit(def: KeepDef, f: Foe) -> bool {
+    targetable(f) && (def.air || !f.def.fly)
+}
+
+pub fn v3_pick(g: Game, k: Keep, def: KeepDef, skip: i32, skip2: i32) -> i32 {
+    let range = keep_range(k)
+    let best: i32 = -1
+    let score: f32 = -1.0e9
+    for i in 0..g.b.foes.len() {
+        let f = g.b.foes[i]
+        if !can_hit(def, f) || i.to_i32() == skip || i.to_i32() == skip2 { continue }
+        let d2 = dist2(k.x, k.y, f.x, f.y)
+        if d2 > range * range { continue }
+        // flyers take a shorter route, so compare progress along each route
+        let prog = f.dist / std.f32.max(1.0, foe_track_len(g, f.def.fly))
+        let s = match k.mode {
+            1 => -prog,
+            2 => f.hp,
+            3 => -d2,
+            4 => -f.hp,
+            _ => prog,
+        }
+        // leave foes that are already doomed to the bolts in flight
+        if f.incoming >= f.hp { s -= 1.0e7 }
+        if def.venom > 0.0 && f.venom_t > 1.5 { s -= 1.0e6 }
+        if def.slay > 1.0 && (f.def.boss || f.def.fly) { s += 1.0e6 }
+        if best < 0 || s > score {
+            best = i.to_i32()
+            score = s
+        }
+    }
+    best
+}
+
+priv fn launch(mut g: Game, i: u64, def: KeepDef, target: i32, freeze: bool) {
+    let k = g.b.keeps[i]
+    let ti = target.to_u64()
+    let f = g.b.foes[ti]
+    let power = 1.0 + k.buff
+    let dmg = def.dmg * power
+    let tx = f.x
+    let ty = f.y
+    let dur = std.f32.max(0.12, std.f32.hypot(tx - k.x, ty - k.y) / def.speed)
+    if def.lob {
+        dur = std.f32.max(0.55, dur)
+        let p = foe_point(g, f.def.fly, f.dist + foe_speed(g, f) * dur)
+        tx = p.0
+        ty = p.1
+    }
+    for b in 0..g.b.bolts.len() {
+        if g.b.bolts[b].alive { continue }
+        let uid = next_uid(mut g)
+        let scaled = KeepDef { burn: def.burn * power, venom: def.venom * power, zone_dps: def.zone_dps * power, ..def }
+        g.b.bolts[b] = Bolt { alive: true, uid, kind: k.kind, level: k.level, def: scaled, dmg, sx: k.x, sy: k.y, tx, ty, dur, target, target_uid: f.uid, freeze }
+        if !def.lob { g.b.foes[ti].incoming += dmg * v3_mult(f.def, def.dtype, def.pierce, f.shred) }
+        return
+    }
+}
+
+priv fn zap(mut g: Game, i: u64, def: KeepDef, first: i32) {
+    let k = g.b.keeps[i]
+    let hit: Vec<i32> = []
+    let cur = first
+    let fx = k.x
+    let fy = k.y
+    let dmg = def.dmg * (1.0 + k.buff)
+    let n: u8 = 0
+    while cur >= 0 && n < def.chain {
+        let ci = cur.to_u64()
+        let x = g.b.foes[ci].x
+        let y = g.b.foes[ci].y
+        let lift = if g.b.foes[ci].def.fly { 1.0 } else { 0.0 }
+        emit(mut g, EV_ZAP, n, fx, fy, x, y, lift)
+        hit.push(cur)
+        let _ = strike(mut g, ci, dmg, def.dtype, def.pierce)
+        dmg *= 0.82
+        fx = x
+        fy = y
+        n += 1
+        cur = -1
+        let best: f32 = 95.0 * 95.0
+        for j in 0..g.b.foes.len() {
+            if !targetable(g.b.foes[j]) || hit.contains(j.to_i32()) { continue }
+            let d2 = dist2(x, y, g.b.foes[j].x, g.b.foes[j].y)
+            if d2 < best {
+                best = d2
+                cur = j.to_i32()
+            }
+        }
+    }
+}
+
+priv fn fire_keep(mut g: Game, i: u64, def: KeepDef) -> bool {
+    let k = g.b.keeps[i]
+    let first = v3_pick(g, k, def, -1, -1)
+    if first < 0 { return false }
+    let f = g.b.foes[first.to_u64()]
+    g.b.keeps[i].angle = std.f32.atan2(f.y - k.y, f.x - k.x)
+    g.b.keeps[i].shots += 1
+    emit(mut g, EV_FIRE, k.kind * 5 + k.level, k.x, k.y, f.x, f.y, i.to_f32())
+    if def.chain > 0 {
+        zap(mut g, i, def, first)
+        push_sfx(mut g, SFX_FROST)
+        return true
+    }
+    let freeze = def.freeze > 0 && g.b.keeps[i].shots % def.freeze.to_u32() == 0
+    launch(mut g, i, def, first, freeze)
+    if def.volley > 1 {
+        let second = v3_pick(g, k, def, first, -1)
+        launch(mut g, i, def, if second >= 0 { second } else { first }, false)
+        if def.volley > 2 {
+            let third = if second >= 0 { v3_pick(g, k, def, first, second) } else { -1 }
+            launch(mut g, i, def, if third >= 0 { third } else { first }, false)
+        }
+    }
+    push_sfx(mut g, match k.kind {
+        0 => SFX_BOLT,
+        1 => SFX_MORTAR,
+        2 => SFX_FROST,
+        6 => SFX_MORTAR,
+        _ => SFX_LANCE,
+    })
+    true
+}
+
+priv fn tick_keeps(mut g: Game, dt: f32) {
+    for i in 0..g.b.keeps.len() {
+        let k = g.b.keeps[i]
+        if !k.alive || k.kind == T_BANNER { continue }
+        if k.off > 0.0 {
+            g.b.keeps[i].off -= dt
+            continue
+        }
+        if k.kind == T_BARRACKS { continue }
+        let def = keep_def(k.kind, k.level)
+        if k.burst > 0 {
+            g.b.keeps[i].burst_t -= dt
+            if g.b.keeps[i].burst_t <= 0.0 {
+                g.b.keeps[i].burst_t = 0.16
+                g.b.keeps[i].burst = if fire_keep(mut g, i, def) { k.burst - 1 } else { 0 }
+            }
+        }
+        if g.b.keeps[i].cd > 0.0 { g.b.keeps[i].cd -= dt * (1.0 + k.haste) }
+        if g.b.keeps[i].cd <= 0.0 {
+            if fire_keep(mut g, i, def) {
+                g.b.keeps[i].cd = def.cd
+                if def.burst > 1 {
+                    g.b.keeps[i].burst = def.burst - 1
+                    g.b.keeps[i].burst_t = 0.16
+                }
+            } else {
+                g.b.keeps[i].cd = 0.1
+            }
+        }
+    }
+}
+
+// ---------- bolts ----------
+
+priv fn land(mut g: Game, b: Bolt, i: u64, share: f32) {
+    let f = g.b.foes[i]
+    let def = b.def
+    let raw = b.dmg * share
+    if def.slay > 1.0 && (f.def.boss || f.def.fly) { raw *= def.slay }
+    let blocked = false
+    // a raised shield turns shots that arrive from the front
+    if f.def.shield > 0.0 && def.dtype == D_PHYS && f.state != F_FIGHT && f.stun <= 0.0 {
+        let ax = b.sx - f.x
+        let ay = b.sy - f.y
+        let n = std.f32.max(0.001, std.f32.hypot(ax, ay))
+        if (ax * f.dx + ay * f.dy) / n > -0.2 {
+            raw *= 1.0 - f.def.shield * (1.0 - def.pierce * 0.5)
+            blocked = true
+        }
+    }
+    if def.shred > 0.0 {
+        g.b.foes[i].shred = std.f32.max(if f.shred_t > 0.0 { f.shred } else { 0.0 }, def.shred)
+        g.b.foes[i].shred_t = 4.0
+    }
+    if def.burn > 0.0 {
+        g.b.foes[i].burn = std.f32.max(if f.burn_t > 0.0 { f.burn } else { 0.0 }, def.burn)
+        g.b.foes[i].burn_t = std.f32.max(f.burn_t, def.dot_t)
+    }
+    if def.venom > 0.0 && f.def.venom > 0.0 {
+        g.b.foes[i].venom = std.f32.max(if f.venom_t > 0.0 { f.venom } else { 0.0 }, def.venom)
+        g.b.foes[i].venom_t = std.f32.max(f.venom_t, def.dot_t)
+    }
+    chill(mut g, i, def.slow, def.slow_t)
+    if def.stun > 0.0 { hold(mut g, i, def.stun, false) }
+    if b.freeze { hold(mut g, i, 1.6, true) }
+    let dmg = strike(mut g, i, raw, def.dtype, def.pierce)
+    if !def.lob && def.splash <= 0.0 {
+        emit(mut g, if blocked { EV_BLOCK } else { EV_HIT }, b.kind * 5 + b.level, f.x, f.y, b.sx, b.sy, if f.def.fly { -dmg - 1.0 } else { dmg })
+    }
+}
+
+priv fn add_zone(mut g: Game, def: KeepDef, x: f32, y: f32) {
+    let slot: u64 = 0
+    for z in 0..g.b.zones.len() {
+        if !g.b.zones[z].alive {
+            slot = z
+            break
+        }
+        if g.b.zones[z].t < g.b.zones[slot].t { slot = z }
+    }
+    g.b.zones[slot] = Zone { alive: true, kind: def.zone, x, y, r: def.splash * 0.9, t: def.zone_t, life: def.zone_t, dps: def.zone_dps, slow: def.slow }
+}
+
+priv fn tick_bolts(mut g: Game, dt: f32) {
+    for n in 0..g.b.bolts.len() {
+        if !g.b.bolts[n].alive { continue }
+        g.b.bolts[n].age += dt
+        let b = g.b.bolts[n]
+        let ti = b.target.to_u64()
+        let live = g.b.foes[ti].alive && g.b.foes[ti].uid == b.target_uid && targetable(g.b.foes[ti])
+        if live && !b.def.lob {
+            g.b.bolts[n].tx = g.b.foes[ti].x
+            g.b.bolts[n].ty = g.b.foes[ti].y
+        }
+        if b.age < b.dur { continue }
+        g.b.bolts[n].alive = false
+        let done = g.b.bolts[n]
+        if live && !b.def.lob {
+            let f = g.b.foes[ti]
+            g.b.foes[ti].incoming = std.f32.max(0.0, f.incoming - b.dmg * v3_mult(f.def, b.def.dtype, b.def.pierce, f.shred))
+        }
+        if b.def.splash > 0.0 {
+            let code = b.kind * 5 + b.level
+            emit(mut g, if b.freeze { EV_FREEZE } else { EV_BLAST }, code, done.tx, done.ty, 0.0, 0.0, b.def.splash)
+            if b.def.lob && b.kind == T_CATAPULT { push_sfx(mut g, SFX_BOOM) }
+            for i in 0..g.b.foes.len() {
+                let f = g.b.foes[i]
+                if !f.alive || !within(done.tx, done.ty, f.x, f.y, b.def.splash + (if f.def.heavy { 14.0 } else { 0.0 })) { continue }
+                if f.state == F_BONES {
+                    crush_bones(mut g, i, b.def.dtype)
+                    continue
+                }
+                if !can_hit(b.def, f) { continue }
+                let edge = std.f32.hypot(f.x - done.tx, f.y - done.ty) / b.def.splash
+                land(mut g, done, i, if edge < 0.5 || (live && i == ti) { 1.0 } else { 0.7 })
+            }
+            if b.def.zone > 0 { add_zone(mut g, b.def, done.tx, done.ty) }
+        } else if live {
+            land(mut g, done, ti, 1.0)
+        }
+    }
+}
+
+priv fn tick_zones(mut g: Game, dt: f32) {
+    for z in 0..g.b.zones.len() {
+        let zone = g.b.zones[z]
+        if !zone.alive { continue }
+        g.b.zones[z].t -= dt
+        if g.b.zones[z].t <= 0.0 {
+            g.b.zones[z].alive = false
+            continue
+        }
+        for i in 0..g.b.foes.len() {
+            let f = g.b.foes[i]
+            if !f.alive || f.def.fly || !within(zone.x, zone.y, f.x, f.y, zone.r) { continue }
+            if zone.kind == 1 {
+                if f.state == F_BONES {
+                    crush_bones(mut g, i, D_FIRE)
+                    continue
+                }
+                g.b.foes[i].burn = std.f32.max(if f.burn_t > 0.0 { f.burn } else { 0.0 }, zone.dps)
+                g.b.foes[i].burn_t = std.f32.max(f.burn_t, 1.5)
+            } else {
+                if f.state == F_BONES { continue }
+                chill(mut g, i, zone.slow, 0.6)
+                // plague eats through any hide, even where venom alone fails
+                wound(mut g, i, zone.dps * dt * std.f32.max(0.5, f.def.venom), D_POISON, true)
+            }
+        }
+    }
+}
+
+// ---------- soldiers ----------
+
+priv fn set_rally(mut g: Game, i: u64, d: f32) {
+    let at = std.f32.clamp(d, 30.0, track_len(g.b.road) - 30.0)
+    let p = track_at(g.b.road, at)
+    g.b.keeps[i].rally_d = at
+    g.b.keeps[i].rally_x = p.0
+    g.b.keeps[i].rally_y = p.1
+}
+
+pub fn v3_rally(mut g: Game, i: u64, x: f32, y: f32) -> bool {
+    let k = g.b.keeps[i]
+    if k.kind != T_BARRACKS { return false }
+    let d = track_near(g.b.road, x, y)
+    let p = track_at(g.b.road, d)
+    if !within(k.x, k.y, p.0, p.1, keep_range(k)) || !within(x, y, p.0, p.1, 60.0) {
+        push_sfx(mut g, SFX_INVALID)
+        return false
+    }
+    set_rally(mut g, i, d)
+    for s in 0..V3_SQUAD { disengage(mut g, i * V3_SQUAD + s) }
+    push_sfx(mut g, SFX_CLICK)
+    true
+}
+
+priv fn post(g: Game, k: Keep, slot: u8) -> (f32, f32) {
+    let along = match slot {
+        0 => 10.0,
+        1 => -8.0,
+        _ => -8.0,
+    }
+    let side = match slot {
+        0 => 0.0,
+        1 => 11.0,
+        _ => -11.0,
+    }
+    let p = track_at(g.b.road, k.rally_d + along)
+    let q = track_at(g.b.road, k.rally_d + along + 6.0)
+    let n = std.f32.max(0.001, std.f32.hypot(q.0 - p.0, q.1 - p.1))
+    (p.0 - (q.1 - p.1) / n * side, p.1 + (q.0 - p.0) / n * side)
+}
+
+priv fn muster(mut g: Game, i: u64) {
+    let k = g.b.keeps[i]
+    let def = keep_def(k.kind, k.level)
+    for s in 0..V3_SQUAD {
+        let si = i * V3_SQUAD + s
+        if g.b.squad[si].used && g.b.squad[si].alive {
+            g.b.squad[si].max_hp = def.hp
+            g.b.squad[si].hp = def.hp
+        } else {
+            g.b.squad[si] = Soldier { used: true, alive: true, keep: i.to_u8(), slot: s.to_u8(), x: k.x, y: k.y + 12.0, hp: def.hp, max_hp: def.hp, cd: 0.3 * s.to_f32(), mend: 3.0 }
+        }
+    }
+}
+
+priv fn disengage(mut g: Game, si: u64) {
+    let s = g.b.squad[si]
+    if s.target >= 0 {
+        let ti = s.target.to_u64()
+        if g.b.foes[ti].alive && g.b.foes[ti].uid == s.target_uid && g.b.foes[ti].blocker == si.to_i32() { release(mut g, ti) }
+    }
+    g.b.squad[si].target = -1
+    g.b.squad[si].swing = 0.0
+    g.b.squad[si].state = 0
+}
+
+priv fn hurt_soldier(mut g: Game, si: u64, raw: f32) {
+    let s = g.b.squad[si]
+    if !s.alive { return }
+    let k = g.b.keeps[s.keep.to_u64()]
+    let def = keep_def(k.kind, k.level)
+    g.b.squad[si].hp -= raw * (1.0 - def.armor)
+    if g.b.squad[si].hp <= 0.0 {
+        disengage(mut g, si)
+        g.b.squad[si].alive = false
+        g.b.squad[si].respawn = def.respawn
+        emit(mut g, EV_FALLEN, k.level, s.x, s.y, s.face, 0.0, 0.0)
+    }
+}
+
+priv fn walk_to(mut g: Game, si: u64, x: f32, y: f32, dt: f32) -> bool {
+    let s = g.b.squad[si]
+    let dx = x - s.x
+    let dy = y - s.y
+    let d = std.f32.hypot(dx, dy)
+    let step = 75.0 * dt
+    if d <= step + 0.5 {
+        g.b.squad[si].x = x
+        g.b.squad[si].y = y
+        return true
+    }
+    g.b.squad[si].x += dx / d * step
+    g.b.squad[si].y += dy / d * step
+    if std.f32.abs(dx) > 1.0 { g.b.squad[si].face = if dx > 0.0 { 1.0 } else { -1.0 } }
+    false
+}
+
+priv fn engageable(f: Foe) -> bool {
+    targetable(f) && !f.def.fly && f.state != F_RISE && f.free <= 0.0
+}
+
+// How long soldiers can pin a foe before it shoves past for a while.
+priv fn hold_limit(f: Foe) -> f32 {
+    if f.def.boss { 5.0 } else if f.def.heavy { 9.0 } else { 20.0 }
+}
+
+priv fn tick_squad(mut g: Game, dt: f32) {
+    for si in 0..g.b.squad.len() {
+        if !g.b.squad[si].used { continue }
+        let k = g.b.keeps[g.b.squad[si].keep.to_u64()]
+        let def = keep_def(k.kind, k.level)
+        if !g.b.squad[si].alive {
+            if k.off > 0.0 { continue }
+            g.b.squad[si].respawn -= dt
+            if g.b.squad[si].respawn <= 0.0 {
+                g.b.squad[si] = Soldier { used: true, alive: true, keep: g.b.squad[si].keep, slot: g.b.squad[si].slot, x: k.x, y: k.y + 12.0, hp: def.hp, max_hp: def.hp, cd: 0.4, mend: 3.0 }
+            }
+            continue
+        }
+        let s = g.b.squad[si]
+        if def.heal > 0.0 {
+            g.b.squad[si].mend -= dt
+            if g.b.squad[si].mend <= 0.0 {
+                g.b.squad[si].mend = 4.0
+                let any = false
+                for o in 0..g.b.squad.len() {
+                    let m = g.b.squad[o]
+                    if m.alive && m.hp < m.max_hp && within(s.x, s.y, m.x, m.y, 70.0) {
+                        g.b.squad[o].hp = std.f32.min(m.max_hp, m.hp + def.heal * 4.0)
+                        any = true
+                    }
+                }
+                if any { emit(mut g, EV_MEND, 0, s.x, s.y, 0.0, 0.0, 70.0) }
+            }
+        }
+        if s.target >= 0 {
+            let f = g.b.foes[s.target.to_u64()]
+            if !engageable(f) || f.uid != s.target_uid || !within(k.rally_x, k.rally_y, f.x, f.y, 110.0) { disengage(mut g, si) }
+        }
+        if g.b.squad[si].target < 0 {
+            // take a free foe first, otherwise join an ally's fight
+            let pick: i32 = -1
+            let best: f32 = 1.0e18
+            for i in 0..g.b.foes.len() {
+                let f = g.b.foes[i]
+                if !engageable(f) || !within(k.rally_x, k.rally_y, f.x, f.y, 62.0) { continue }
+                let score = dist2(s.x, s.y, f.x, f.y) + (if f.blocker >= 0 { 1.0e6 } else { 0.0 })
+                if score < best {
+                    best = score
+                    pick = i.to_i32()
+                }
+            }
+            if pick >= 0 {
+                let ti = pick.to_u64()
+                g.b.squad[si].target = pick
+                g.b.squad[si].target_uid = g.b.foes[ti].uid
+                if g.b.foes[ti].blocker < 0 { g.b.foes[ti].blocker = si.to_i32() }
+            }
+        } else if g.b.foes[g.b.squad[si].target.to_u64()].blocker < 0 {
+            g.b.foes[g.b.squad[si].target.to_u64()].blocker = si.to_i32()
+        }
+        g.b.squad[si].cd -= dt * (1.0 + k.haste)
+        let target = g.b.squad[si].target
+        if target < 0 {
+            let p = post(g, k, s.slot)
+            let home = walk_to(mut g, si, p.0, p.1, dt)
+            g.b.squad[si].state = if home { 0 } else { 1 }
+            if home {
+                let q = track_at(g.b.road, k.rally_d - 12.0)
+                if std.f32.abs(q.0 - k.rally_x) > 3.0 { g.b.squad[si].face = if q.0 > k.rally_x { 1.0 } else { -1.0 } }
+                g.b.squad[si].hp = std.f32.min(def.hp, g.b.squad[si].hp + def.hp * 0.08 * dt)
+            }
+            continue
+        }
+        let ti = target.to_u64()
+        let f = g.b.foes[ti]
+        let lead = f.blocker == si.to_i32()
+        let gap = if f.def.boss { 40.0 } else if f.def.heavy { 26.0 } else { 17.0 }
+        // stand on the side of the foe that faces the castle
+        let side = if f.dx >= -0.2 { 1.0 } else { -1.0 }
+        let rank = if lead { 0 } else { (s.slot.to_i32() + 3 - (f.blocker % 3)) % 3 }
+        let ox = if rank == 0 { side * gap } else if rank == 1 { -side * gap } else { side * gap * 0.6 }
+        let oy = if rank == 0 { 2.0 } else if rank == 1 { 6.0 } else { 14.0 }
+        if g.b.squad[si].state == 2 || within(s.x, s.y, f.x + ox, f.y + oy, 8.0) || (g.b.squad[si].swing > 0.0) {
+            if !within(s.x, s.y, f.x, f.y, gap + 16.0) {
+                g.b.squad[si].state = 1
+                g.b.squad[si].swing = 0.0
+                continue
+            }
+            g.b.squad[si].state = 2
+            g.b.squad[si].face = if f.x >= s.x { 1.0 } else { -1.0 }
+            if lead && f.state == F_WALK { g.b.foes[ti].state = F_FIGHT }
+            if g.b.squad[si].swing > 0.0 {
+                g.b.squad[si].swing -= dt
+                if g.b.squad[si].swing <= 0.0 {
+                    let dmg = def.dmg * (1.0 + k.buff)
+                    emit(mut g, EV_MELEE, k.level, s.x, s.y, f.x, f.y, def.cleave)
+                    push_sfx(mut g, SFX_HIT)
+                    let _ = strike(mut g, ti, dmg, D_PHYS, 0.0)
+                    if def.cleave > 0.0 {
+                        for j in 0..g.b.foes.len() {
+                            if j != ti && engageable(g.b.foes[j]) && within(f.x, f.y, g.b.foes[j].x, g.b.foes[j].y, def.cleave) {
+                                let _ = strike(mut g, j, dmg * 0.7, D_PHYS, 0.0)
+                            }
+                        }
+                    }
+                }
+            } else if g.b.squad[si].cd <= 0.0 {
+                g.b.squad[si].cd = def.cd
+                g.b.squad[si].swing = 0.25
+            }
+        } else {
+            g.b.squad[si].state = 1
+            let _ = walk_to(mut g, si, f.x + ox, f.y + oy, dt)
+        }
+    }
+}
+
+// ---------- foe behaviour ----------
+
+priv fn nearest_keep(g: Game, x: f32, y: f32, r: f32) -> i32 {
+    let best: i32 = -1
+    let score: f32 = -1.0e18
+    for i in 0..g.b.keeps.len() {
+        let k = g.b.keeps[i]
+        if !k.alive || k.off > 0.0 || k.kind == T_BANNER || !within(x, y, k.x, k.y, r) { continue }
+        let s = k.invested.to_f32() - std.f32.hypot(k.x - x, k.y - y)
+        if s > score {
+            score = s
+            best = i.to_i32()
+        }
+    }
+    best
+}
+
+priv fn begin(mut g: Game, i: u64, ability: u8, t: f32, aim: i32) {
+    g.b.foes[i].state = F_WINDUP
+    g.b.foes[i].state_t = t
+    g.b.foes[i].ability = ability
+    g.b.foes[i].aim = aim
+    g.b.foes[i].swing = 0.0
+}
+
+priv fn summon(mut g: Game, kind: u8, mul: f32, d: f32) {
+    let n = v3_spawn(mut g, kind, mul, std.f32.max(0.0, d))
+    if n < 0 { return }
+    let i = n.to_u64()
+    g.b.foes[i].summoned = true
+    g.b.foes[i].state = F_RISE
+    g.b.foes[i].state_t = 0.8
+    g.b.foes[i].risen = true
+}
+
+priv fn unleash(mut g: Game, i: u64) {
+    let f = g.b.foes[i]
+    g.b.foes[i].state = F_CAST
+    g.b.foes[i].state_t = 0.6
+    g.b.foes[i].ability_cd = f.def.ability
+    match f.ability {
+        1 => {
+            emit(mut g, EV_HEAL, 0, f.x, f.y, 0.0, 0.0, 90.0)
+            for j in 0..g.b.foes.len() {
+                let o = g.b.foes[j]
+                if j == i || !targetable(o) || o.def.boss || o.kind == E_RAM || !within(f.x, f.y, o.x, o.y, 90.0) { continue }
+                g.b.foes[j].hp = std.f32.min(o.max_hp, o.hp + o.max_hp * f.def.heal)
+            }
+        },
+        2 => {
+            emit(mut g, EV_RAISE, 0, f.x, f.y, 0.0, 0.0, 110.0)
+            let raised: u32 = 0
+            for j in 0..g.b.graves.len() {
+                let gr = g.b.graves[j]
+                if raised < 3 && gr.t > 0.0 && within(f.x, f.y, gr.x, gr.y, 130.0) {
+                    g.b.graves[j].t = 0.0
+                    summon(mut g, E_SKELETON, f.mul, gr.dist)
+                    raised += 1
+                }
+            }
+            while raised < 2 {
+                summon(mut g, E_SKELETON, f.mul, f.dist + 22.0 - raised.to_f32() * 44.0)
+                raised += 1
+            }
+        },
+        3 => {
+            if f.aim >= 0 {
+                let k = g.b.keeps[f.aim.to_u64()]
+                emit(mut g, EV_RAM, 0, f.x, f.y, k.x, k.y, f.aim.to_f32())
+                disable(mut g, f.aim.to_u64(), 4.0)
+                g.shake = 0.03
+                push_sfx(mut g, SFX_BOOM)
+            }
+        },
+        4 => {
+            g.b.foes[i].phase = 1
+            g.b.foes[i].state_t = 1.2
+            g.b.foes[i].ability_cd = 4.0
+            emit(mut g, EV_ROAR, 0, f.x, f.y, 0.0, 0.0, 260.0)
+            for j in 0..g.b.foes.len() {
+                if j != i && g.b.foes[j].alive {
+                    g.b.foes[j].haste = 6.0
+                    g.b.foes[j].escort = false
+                }
+            }
+            let mul = v3_growth(g.wave)
+            let sky = track_near(g.b.sky, f.x, f.y)
+            for n in 0..3 { summon(mut g, E_BAT, mul, sky - n.to_f32() * 30.0) }
+            g.shake = 0.04
+            push_sfx(mut g, SFX_WAVE)
+        },
+        5 => {
+            g.b.foes[i].state_t = 1.1
+            if f.phase >= 2 { g.b.foes[i].ability_cd = f.def.ability * 0.65 }
+            if f.aim >= 0 {
+                let k = g.b.keeps[f.aim.to_u64()]
+                emit(mut g, EV_BREATH, 0, f.x, f.y, k.x, k.y, f.aim.to_f32())
+                disable(mut g, f.aim.to_u64(), 5.0)
+                for si in 0..g.b.squad.len() {
+                    if g.b.squad[si].alive && within(f.x, f.y, g.b.squad[si].x, g.b.squad[si].y, 70.0) { hurt_soldier(mut g, si, 80.0 * f.mul) }
+                }
+                push_sfx(mut g, SFX_BOOM)
+            }
+        },
+        6 => {
+            g.b.foes[i].phase = 2
+            g.b.foes[i].state_t = 1.2
+            g.b.foes[i].ability_cd = 2.5
+            emit(mut g, EV_RAGE, 0, f.x, f.y, 0.0, 0.0, 200.0)
+            for si in 0..g.b.squad.len() {
+                if g.b.squad[si].alive && within(f.x, f.y, g.b.squad[si].x, g.b.squad[si].y, 90.0) { hurt_soldier(mut g, si, 120.0 * f.mul) }
+            }
+            g.shake = 0.04
+            push_sfx(mut g, SFX_WAVE)
+        },
+        _ => {},
+    }
+}
+
+priv fn try_ability(mut g: Game, i: u64, dt: f32) {
+    let f = g.b.foes[i]
+    if f.def.ability <= 0.0 || (f.state != F_WALK && f.state != F_FIGHT) { return }
+    if f.def.boss {
+        let pct = f.hp / f.max_hp
+        if f.phase == 0 && pct < 0.66 {
+            begin(mut g, i, A_ROAR, 1.6, -1)
+            return
+        }
+        if f.phase == 1 && pct < 0.33 {
+            begin(mut g, i, A_RAGE, 1.6, -1)
+            return
+        }
+        if f.phase == 0 { return }
+    }
+    g.b.foes[i].ability_cd -= dt
+    if g.b.foes[i].ability_cd > 0.0 { return }
+    g.b.foes[i].ability_cd = 0.5
+    if f.kind == E_SHAMAN {
+        for o in g.b.foes {
+            if o.uid != f.uid && targetable(o) && !o.def.boss && o.kind != E_RAM && o.hp < o.max_hp * 0.9 && within(f.x, f.y, o.x, o.y, 90.0) {
+                begin(mut g, i, A_HEAL, 0.6, -1)
+                return
+            }
+        }
+    } else if f.kind == E_NECRO {
+        if f.dist > 60.0 { begin(mut g, i, A_RAISE, 0.9, -1) }
+    } else if f.kind == E_RAM {
+        let k = nearest_keep(g, f.x, f.y, 115.0)
+        if k >= 0 { begin(mut g, i, A_RAM, 1.0, k) }
+    } else if f.def.boss {
+        let k = nearest_keep(g, f.x, f.y, 190.0)
+        if k >= 0 { begin(mut g, i, A_BREATH, 1.6, k) }
+    }
+}
+
+priv fn tick_foes(mut g: Game, dt: f32) {
+    for i in 0..g.b.foes.len() {
+        if !g.b.foes[i].alive { continue }
+        if g.b.foes[i].flash > 0.0 { g.b.foes[i].flash -= dt }
+        if g.b.foes[i].state == F_BONES {
+            g.b.foes[i].state_t -= dt
+            if g.b.foes[i].state_t <= 0.0 {
+                g.b.foes[i].state = F_RISE
+                g.b.foes[i].state_t = 0.8
+                g.b.foes[i].hp = g.b.foes[i].max_hp * 0.6
+                emit(mut g, EV_RISE, g.b.foes[i].kind, g.b.foes[i].x, g.b.foes[i].y, 0.0, 0.0, 0.0)
+            }
+            continue
+        }
+        if g.b.foes[i].slow_t > 0.0 {
+            g.b.foes[i].slow_t -= dt
+            if g.b.foes[i].slow_t <= 0.0 { g.b.foes[i].slow = 0.0 }
+        }
+        if g.b.foes[i].shred_t > 0.0 {
+            g.b.foes[i].shred_t -= dt
+            if g.b.foes[i].shred_t <= 0.0 { g.b.foes[i].shred = 0.0 }
+        }
+        if g.b.foes[i].haste > 0.0 { g.b.foes[i].haste -= dt }
+        if g.b.foes[i].free > 0.0 { g.b.foes[i].free -= dt }
+        let f = g.b.foes[i]
+        if f.burn_t > 0.0 {
+            g.b.foes[i].burn_t -= dt
+            wound(mut g, i, f.burn * dt * v3_mult(f.def, D_FIRE, 0.0, f.shred), D_FIRE, true)
+            if !targetable(g.b.foes[i]) { continue }
+        } else if f.def.regen > 0.0 {
+            g.b.foes[i].hp = std.f32.min(f.max_hp, f.hp + f.max_hp * f.def.regen * dt)
+        }
+        if f.venom_t > 0.0 {
+            g.b.foes[i].venom_t -= dt
+            wound(mut g, i, f.venom * dt * f.def.venom, D_POISON, true)
+            if !targetable(g.b.foes[i]) { continue }
+        }
+        if f.stun > 0.0 {
+            g.b.foes[i].stun -= dt
+            if g.b.foes[i].stun <= 0.0 { g.b.foes[i].frozen = false }
+            continue
+        }
+        if f.state == F_WINDUP || f.state == F_CAST || f.state == F_RISE {
+            g.b.foes[i].state_t -= dt
+            if g.b.foes[i].state_t <= 0.0 {
+                if f.state == F_WINDUP {
+                    unleash(mut g, i)
+                } else {
+                    g.b.foes[i].state = F_WALK
+                    g.b.foes[i].ability = A_NONE
+                    g.b.foes[i].aim = -1
+                }
+            }
+            continue
+        }
+        try_ability(mut g, i, dt)
+        if g.b.foes[i].state == F_WINDUP { continue }
+        if f.state == F_FIGHT {
+            if f.blocker < 0 || !g.b.squad[f.blocker.to_u64()].alive {
+                release(mut g, i)
+                continue
+            }
+            let si = f.blocker.to_u64()
+            g.b.foes[i].held += dt
+            if g.b.foes[i].held > hold_limit(f) {
+                g.b.foes[i].held = 0.0
+                g.b.foes[i].free = 4.0
+                g.b.foes[i].swing = 0.0
+                release(mut g, i)
+                continue
+            }
+            g.b.foes[i].atk_cd -= dt
+            if f.swing > 0.0 {
+                g.b.foes[i].swing -= dt
+                if g.b.foes[i].swing <= 0.0 {
+                    emit(mut g, EV_CLAW, f.kind, f.x, f.y, g.b.squad[si].x, g.b.squad[si].y, 0.0)
+                    hurt_soldier(mut g, si, f.def.atk * (0.6 + 0.4 * v3_growth(g.wave)))
+                }
+            } else if g.b.foes[i].atk_cd <= 0.0 {
+                g.b.foes[i].atk_cd = f.def.atk_cd
+                g.b.foes[i].swing = 0.3
+            }
+            continue
+        }
+        g.b.foes[i].dist += foe_speed(g, g.b.foes[i]) * dt
+        place_foe(mut g, i)
+        if g.b.foes[i].dist >= foe_track_len(g, f.def.fly) {
+            g.b.foes[i].alive = false
+            emit(mut g, EV_LEAK, f.kind, f.x, f.y, 0.0, 0.0, f.uid.to_f32())
+            g.lives = if g.lives > f.def.leak { g.lives - f.def.leak } else { 0 }
+            g.leaked += 1
+            push_sfx(mut g, SFX_LEAK)
+            if g.lives == 0 {
+                g.phase = PHASE_LOSE
+                push_sfx(mut g, SFX_LOSE)
+                return
+            }
+        }
+    }
+}
+
+// ---------- flow ----------
+
+pub fn v3_living(g: Game) -> u32 {
+    let n: u32 = 0
+    for f in g.b.foes {
+        if f.alive { n += 1 }
+    }
+    n
+}
+
+pub fn v3_start_wave(mut g: Game, early: bool) {
+    if g.phase != PHASE_PLAY || g.wave_active { return }
+    if g.wave >= V3_WAVES && !g.endless { return }
+    if early && g.wave > 0 && g.countdown > 0.5 { earn(mut g, (g.countdown * 2.0).to_u32()) }
+    g.wave += 1
+    g.spawns = v3_wave(g.wave)
+    g.spawn_i = 0
+    g.spawn_t = 0.0
+    g.wave_active = true
+    g.countdown = 0.0
+    v3_refresh_preview(mut g)
+    push_sfx(mut g, SFX_WAVE)
+}
+
+priv fn tick_wave(mut g: Game, dt: f32) {
+    if !g.wave_active {
+        // the first wave waits for the player
+        if g.wave == 0 || g.b.sandbox { return }
+        g.countdown -= dt
+        if g.countdown <= 0.0 { v3_start_wave(mut g, false) }
+        return
+    }
+    g.spawn_t += dt
+    let boss = g.spawns.len() > 0 && g.spawns[0].kind == E_DRAGON
+    while g.spawn_i < g.spawns.len() && g.spawns[g.spawn_i].at <= g.spawn_t {
+        let sp = g.spawns[g.spawn_i]
+        let n = v3_spawn(mut g, sp.kind, sp.hp_mul, 0.0)
+        if n >= 0 && boss && g.spawn_i > 0 && !g.b.foes[n.to_u64()].def.fly {
+            let leads = false
+            for f in g.b.foes {
+                if f.alive && f.def.boss && f.phase == 0 { leads = true }
+            }
+            g.b.foes[n.to_u64()].escort = leads
+        }
+        g.spawn_i += 1
+    }
+    if g.spawn_i >= g.spawns.len() && v3_living(g) == 0 {
+        g.wave_active = false
+        for i in 0..g.b.keeps.len() {
+            let k = g.b.keeps[i]
+            if !k.alive { continue }
+            let pay = keep_def(k.kind, k.level).income
+            if pay > 0 {
+                earn(mut g, pay)
+                push_float(mut g, k.x, k.y - 30.0, pay.to_i32(), 1)
+                emit(mut g, EV_COIN, 0, k.x, k.y, 0.0, 0.0, pay.to_f32())
+            }
+        }
+        if g.wave >= V3_WAVES && !g.endless {
+            g.phase = PHASE_WIN
+            push_sfx(mut g, SFX_WIN)
+        } else {
+            g.countdown = V3_BREAK
+            earn(mut g, v3_clear_bonus(g.wave))
+        }
+    }
+}
+
+pub fn v3_clear_bonus(wave: u32) -> u32 {
+    50 + wave * 5
+}
+
+pub fn v3_tick(mut g: Game, dt: f32) {
+    if g.b.ward > 0.0 { g.b.ward -= dt }
+    for i in 0..g.b.graves.len() {
+        if g.b.graves[i].t > 0.0 { g.b.graves[i].t -= dt }
+    }
+    tick_wave(mut g, dt)
+    tick_foes(mut g, dt)
+    if g.phase != PHASE_PLAY { return }
+    tick_squad(mut g, dt)
+    tick_keeps(mut g, dt)
+    tick_bolts(mut g, dt)
+    tick_zones(mut g, dt)
+}
+
+pub fn v3_meteor(mut g: Game) {
+    if g.phase != PHASE_PLAY || g.gold < 45 {
+        push_sfx(mut g, SFX_INVALID)
+        return
+    }
+    g.gold -= 45
+    let x = g.pointer_x
+    let y = g.pointer_y
+    let dmg = 110.0 * v3_growth(g.wave)
+    for i in 0..g.b.foes.len() {
+        let f = g.b.foes[i]
+        if !f.alive || !within(x, y, f.x, f.y, 96.0) { continue }
+        if f.state == F_BONES {
+            crush_bones(mut g, i, D_FIRE)
+            continue
+        }
+        // a meteor breaks any windup; the dragon still enters its next phase
+        if f.state == F_WINDUP {
+            if f.ability == A_ROAR { g.b.foes[i].phase = 1 }
+            if f.ability == A_RAGE { g.b.foes[i].phase = 2 }
+            g.b.foes[i].state = F_WALK
+            g.b.foes[i].ability = A_NONE
+            g.b.foes[i].aim = -1
+            g.b.foes[i].ability_cd = f.def.ability
+            emit(mut g, EV_INTERRUPT, f.kind, f.x, f.y, 0.0, 0.0, 0.0)
+        }
+        g.b.foes[i].burn = std.f32.max(if f.burn_t > 0.0 { f.burn } else { 0.0 }, 12.0 * v3_growth(g.wave))
+        g.b.foes[i].burn_t = 3.0
+        wound(mut g, i, dmg, D_FIRE, false)
+    }
+    g.shake = 0.035
+    push_sfx(mut g, SFX_BOOM)
+}
+
+pub fn v3_guard(mut g: Game) {
+    if g.phase != PHASE_PLAY || g.gold < 35 {
+        push_sfx(mut g, SFX_INVALID)
+        return
+    }
+    g.gold -= 35
+    g.lives += 3
+    g.b.ward = 10.0
+    for i in 0..g.b.keeps.len() { g.b.keeps[i].off = 0.0 }
+    for si in 0..g.b.squad.len() {
+        if g.b.squad[si].alive { g.b.squad[si].hp = g.b.squad[si].max_hp }
+    }
+    emit(mut g, EV_WARD, 0, 0.0, 0.0, 0.0, 0.0, 10.0)
+    push_sfx(mut g, SFX_UPGRADE)
+}
+
+pub fn v3_select(mut g: Game, col: i32, row: i32) {
+    g.selected_tower = -1
+    for i in 0..g.b.keeps.len() {
+        let k = g.b.keeps[i]
+        if k.alive && k.col.to_i32() == col && k.row.to_i32() == row { g.selected_tower = i.to_i32() }
+    }
+}
+
+// Returns false for actions shared with the legacy rules.
+pub fn v3_action(mut g: Game, act: u32, arg: i32) -> bool {
+    let sel = selected(g)
+    let i = if sel >= 0 { sel.to_u64() } else { 0 }
+    match act {
+        1 => {
+            if arg >= 0 && arg < V3_TOWERS.to_i32() {
+                g.selected_kind = arg
+                g.selected_tower = -1
+                push_sfx(mut g, SFX_CLICK)
+            }
+        },
+        2 => {
+            if g.selected_kind >= 0 { let _ = v3_build(mut g, g.selected_kind.to_u8(), g.hover_col, g.hover_row) }
+        },
+        3 => {
+            if sel >= 0 { let _ = v3_upgrade(mut g, i, 0) }
+        },
+        4 => {
+            if sel >= 0 { v3_sell(mut g, i) }
+        },
+        5 => v3_start_wave(mut g, true),
+        11 => {
+            if sel >= 0 { g.b.keeps[i].mode = (g.b.keeps[i].mode + 1) % 5 }
+        },
+        12 => v3_meteor(mut g),
+        13 => v3_guard(mut g),
+        14 => {
+            if sel >= 0 && (arg == 1 || arg == 2) { let _ = v3_upgrade(mut g, i, arg.to_u8()) }
+        },
+        15 => {
+            if sel >= 0 { let _ = v3_rally(mut g, i, g.pointer_x, g.pointer_y) }
+        },
+        20 => {
+            if g.b.sandbox && arg > 0 { g.gold = arg.to_u32() }
+        },
+        21 => {
+            // sandbox: arg packs monster kind and road distance
+            if g.b.sandbox && arg >= 0 {
+                let kind = (arg % 100).to_u8()
+                let d = (arg / 100).to_f32()
+                let share = if kind == E_DRAGON { boss_share(g.wave) } else { 1.0 }
+                if kind < V3_FOES { let _ = v3_spawn(mut g, kind, v3_growth(g.wave) * share, d) }
+            }
+        },
+        22 => {
+            if g.b.sandbox && arg >= 0 {
+                g.wave = arg.to_u32()
+                v3_refresh_preview(mut g)
+            }
+        },
+        23 => {
+            // sandbox: set every boss to arg percent health
+            if g.b.sandbox {
+                for j in 0..g.b.foes.len() {
+                    if g.b.foes[j].alive && g.b.foes[j].def.boss { g.b.foes[j].hp = g.b.foes[j].max_hp * arg.to_f32() / 100.0 }
+                }
+            }
+        },
+        _ => { return false },
+    }
+    true
+}

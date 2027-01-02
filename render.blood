@@ -196,6 +196,10 @@ pub fn build_draw(mut g: Game) {
 }
 
 pub fn build_hud(mut g: Game) {
+    if g.painted {
+        v3_hud(mut g)
+        return
+    }
     g.hud.clear()
     put_u32(mut g.hud, g.gold)
     put_u32(mut g.hud, g.lives)

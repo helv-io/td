@@ -1,6 +1,9 @@
 // Map previews. Painted maps draw on a 2D canvas; legacy maps fall through
 // to the 3D MapPreview, which loads only when one of them is shown.
-import { PAINTED_MAPS, TOWER_ART, loadAtlas, loadImage, mapUrl } from "./art3.js";
+import { PAINTED_MAPS, TOWER_ART, ENEMY_ART, loadAtlas, loadImage, mapUrl } from "./art3.js";
+import { drawTower2d } from "./rig3.js";
+
+const PARADE = [0, 6, 1, 7, 3, 12, 4, 11];
 
 export class Previews {
   constructor() {
@@ -92,8 +95,8 @@ export class Previews {
       }
     }
     const items = sims.map((s) => ({ p: this.plot(v, s.col, s.row), s }));
-    for (let i = 0; i < 6; i++) {
-      const d = (v.t * 60 + i * (v.len / 6)) % v.len;
+    for (let i = 0; i < PARADE.length; i++) {
+      const d = (v.t * 60 + i * (v.len / PARADE.length)) % v.len;
       items.push({ p: this.at(v, d), i, d });
     }
     items.sort((a, b) => a.p.y - b.p.y);
@@ -103,10 +106,10 @@ export class Previews {
       if (it.s) {
         const art = TOWER_ART[it.s.kind], key = `${art.key}-1`;
         ctx.beginPath(); ctx.ellipse(X + 6 * c.zoom, Y + 3 * c.zoom, 40 * c.zoom, 22 * c.zoom, 0, 0, 7); ctx.fill();
-        this.sprite(ctx, v, key, X, Y, (art.size[1] / S[key].bw) * c.zoom);
+        drawTower2d(ctx, v.atlas, it.s.kind, 1, X, Y, (art.levels[1].size / S[key].bw) * c.zoom);
       } else {
-        const key = it.i % 3 === 2 ? "orc" : "goblin";
-        const hh = (key === "orc" ? 64 : 48) * c.zoom;
+        const art = ENEMY_ART[PARADE[it.i]], key = art.key;
+        const hh = art.h * c.zoom;
         ctx.globalAlpha = Math.max(0, Math.min(1, it.d / 50, (v.len - it.d) / 40));
         ctx.beginPath(); ctx.ellipse(X, Y, hh * 0.35, hh * 0.16, 0, 0, 7); ctx.fill();
         const bob = this.still ? 0 : Math.abs(Math.sin(v.t * 9 + it.i)) * hh * 0.07;

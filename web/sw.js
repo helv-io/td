@@ -1,4 +1,4 @@
-const VERSION = "td-v3.0.0-m1";
+const VERSION = "td-v3.0.0-m2";
 const CACHE = `td-cache-${VERSION}`;
 const PRECACHE = [
   "/",
@@ -6,6 +6,12 @@ const PRECACHE = [
   "/game.js",
   "/board.js",
   "/art3.js",
+  "/anim3.js",
+  "/battle3.js",
+  "/rig3.js",
+  "/roster.js",
+  "/ui3.js",
+  "/wire3.js",
   "/gl2d.js",
   "/painted.js",
   "/preview3.js",
@@ -15,7 +21,9 @@ const PRECACHE = [
   "/assets/v3/greenvale-lo.webp",
   "/assets/v3/greenvale-water.png",
   "/assets/v3/greenvale.webp",
+  "/assets/v3/icons/alchemist.webp",
   "/assets/v3/icons/archer.webp",
+  "/assets/v3/icons/barracks.webp",
   "/assets/v3/icons/ballista.webp",
   "/assets/v3/icons/banner.webp",
   "/assets/v3/icons/catapult.webp",
@@ -34,6 +42,7 @@ const PRECACHE = [
   "/ui/v3/icon-pause.webp",
   "/ui/v3/icon-play.webp",
   "/ui/v3/icon-quality.webp",
+  "/ui/v3/icon-rally.webp",
   "/ui/v3/icon-sell.webp",
   "/ui/v3/icon-speaker.webp",
   "/ui/v3/icon-target.webp",

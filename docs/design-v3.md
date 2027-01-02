@@ -8,7 +8,7 @@ TD v3 turns the game into a hand-painted medieval fantasy tower defense. This do
 | --- | --- |
 | 1 | Research, art direction, painted renderer, first art pass on Greenvale |
 | 2 | Full tower and monster roster, art, and animation |
-| 3 | Remaining maps, boundaries, balance rework, headless balance simulation |
+| 3 | Remaining maps, boundaries, balance rework, headless balance simulation, modular terrain kit and seeded map generator |
 | 4 | Audio, UI polish, v3.0.0 release |
 
 Until milestone 3, Greenvale runs on v2 stats with the v2 roster reskinned.
@@ -91,6 +91,17 @@ Damage comes in physical, siege, magic, and fire. Armor reduces physical damage,
 - Flyers take their own shorter route, and at least a few plots cover it.
 - Forests, cliffs, palisades, and stone walls frame the playfield. Land outside it is shaded and desaturated.
 - Roads are traced from the painting, and tests assert that every plot is off the road and in reach of it.
+
+### Generated maps
+
+A future endless mode will play on maps generated from a seed. Milestone 3 builds the groundwork alongside the hand-painted hero maps.
+
+- **Terrain kit.** Seamlessly tiling painted terrain in the same style as Greenvale: grass, dirt, stone, water, and cliffs, with transitions and autotiling between them.
+- **Roads and rivers.** Modular straight, curved, T, and crossroads segments, river pieces, bridges where a road crosses a river, and build plots.
+- **Props.** Trees, rocks, houses, a windmill, castle gates and walls, fences, banners, and torches. Each prop carries its own shadow and light so any arrangement composes cleanly under the shared upper-left key light.
+- **Generator.** The same seed always produces the same map. Every map has one or more entrances joined to a castle, optional flyer routes, build plots along the roads, and clear boundaries. Props never cover the road or hide enemies. Difficulty scaling hooks let a later mode raise the challenge from map to map.
+- **Validation.** A headless test generates many seeds and checks that paths are valid, that each map has enough plots, and that the balance simulation can win.
+- **Access.** A debug entry such as `?seed=123` opens a generated map. The endless mode interface comes later.
 
 ### Juice and feedback
 

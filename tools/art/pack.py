@@ -1,15 +1,23 @@
 #!/usr/bin/env python3
 """Pack sprite cutouts and procedural effect sprites into one atlas.
 
-usage: pack.py sprite_dir out.webp out.json
-Writes shelf-packed RGBA atlas and a manifest {name: [x, y, w, h, ax, ay, bw]}
-where (ax, ay) is the ground anchor in 0..1 and bw the footprint width in px.
-Dev-only tool: needs numpy, scipy, pillow.
+usage: pack.py sprite_dir out.webp out.json [icon_dir]
+       pack.py --unpack atlas.webp atlas.json sprite_dir
+Writes an RGBA atlas and a manifest {name: [x, y, w, h, ax, ay, bw]} where
+(ax, ay) is the ground anchor in 0..1 and bw the footprint width in px.
+
+Names: `<tower>-<n>` towers (0-2 tiers, 3-4 specializations), `<unit>` and
+`<unit>_<n>` creature poses, `r-*` moving tower parts, `p-*` props, `fx-*`
+effects. For creatures bw is
+the height of the base pose, and the other poses are registered to it so they
+share one scale and one ground point. Painted `fx-*` files in sprite_dir
+override the procedural ones. Dev-only tool: needs numpy, scipy, pillow.
 """
 import glob, json, math, os, sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage as ndi
+from scipy.signal import fftconvolve
 
 rng = np.random.default_rng(7)
 
@@ -128,10 +136,27 @@ def effects():
     return E
 
 
+GROUNDED = {"p-bones", "p-ice", "p-wreck", "p-flag"}
+FLYERS = {"bat", "wyvern"}
+RIGGED = {"catapult", "ballista"}
+# creatures whose poses are registered on the body core only
+CORE = {"warg": (0.45, 0.1, 1.0, 0.7), "ram": (0.0, 0.0, 0.6, 1.0), "dragon": (0.2, 0.45, 0.8, 1.0),
+        "bat": (0.35, 0.2, 0.65, 1.0), "wyvern": (0.55, 0.2, 1.0, 0.8)}
+
+
+def is_unit(name):
+    return "-" not in name and name not in ("plot", "foundation", "sails")
+
+
 def anchor(name, im):
     a = np.asarray(im)[..., 3] > 128
     H, W = a.shape
-    if name.startswith("fx-") or name == "sails":
+    if name in GROUNDED:
+        ys, xs = np.where(a)
+        bot = ys.max()
+        cx = np.where(a[int(bot - H * 0.1):bot + 1])[1].mean() if name == "p-flag" else xs.mean()
+        return float(cx / W), float((bot - H * (0.08 if name == "p-flag" else 0.22)) / H), W
+    if name.startswith(("fx-", "p-", "r-")) or name == "sails":
         return 0.5, 0.5, W
     rows = np.where(a.any(1))[0]; bot = rows[-1]
     ys, xs = np.where(a)
@@ -145,7 +170,49 @@ def anchor(name, im):
         # footprint centre sits a little above the bottom edge
         by = max(by, bot - bw * 0.3) if "-" in name else bot - bw * 0.34
         return bx / W, by / H, bw
-    return float(xs.mean() / W), float((bot - H * 0.03) / H), W
+    return float(xs.mean() / W), float((bot - H * 0.03) / H), H
+
+
+def feature(im, k):
+    small = im.resize((max(1, im.width // k), max(1, im.height // k)), Image.BILINEAR)
+    a = np.asarray(small).astype(np.float32) / 255
+    return a[..., :3] * a[..., 3:] , a[..., 3]
+
+
+def register(base, pose, box):
+    """Offset (dx, dy) that places `pose` over `base`, matching the core box."""
+    k = 3
+    bc, ba = feature(base, k); pc, pa = feature(pose, k)
+    H, W = ba.shape
+    x0, y0, x1, y1 = int(box[0] * W), int(box[1] * H), int(box[2] * W), int(box[3] * H)
+    m = np.zeros_like(ba); m[y0:y1, x0:x1] = 1
+    score = 0
+    for c in range(3):
+        f = (bc[..., c] - 0.5) * ba * m; g = (pc[..., c] - 0.5) * pa
+        score = score + fftconvolve(f, g[::-1, ::-1], mode="full")
+    score = score + 0.15 * fftconvolve(ba * m, pa[::-1, ::-1], mode="full")
+    oy, ox = np.unravel_index(score.argmax(), score.shape)
+    return (ox - pa.shape[1] + 1) * k, (oy - pa.shape[0] + 1) * k
+
+
+def unit_anchors(S):
+    out = {}
+    for name in S:
+        if not is_unit(name) or "_" in name: continue
+        base = S[name]
+        ax, ay, ref = anchor(name, base)
+        out[name] = (ax, ay, ref)
+        for other in S:
+            if not other.startswith(name + "_"): continue
+            pose = S[other]
+            dx, dy = register(base, pose, CORE.get(name, (0.15, 0.25, 0.85, 1.0)))
+            px = (ax * base.width - dx) / pose.width
+            if name in FLYERS or name == "warg":
+                py = (ay * base.height - dy) / pose.height
+            else:
+                py = anchor(other, pose)[1]
+            out[other] = (px, py, ref)
+    return out
 
 
 def soften_plot(im):
@@ -158,32 +225,66 @@ def soften_plot(im):
     return img(rgb, al)
 
 
-def main(src, out, manifest):
+def skyline(S, W, pad):
+    """Bottom-left skyline packing."""
+    sky = np.full(W, pad)
+    pos = {}
+    for k in sorted(S, key=lambda k: (-S[k].height, k)):
+        w, h = S[k].width + pad, S[k].height + pad
+        xs = np.arange(pad, W - w, 4)
+        win = np.lib.stride_tricks.sliding_window_view(sky, w).max(1)[xs]
+        j = int(np.argmin(win)); x, y = int(xs[j]), int(win[j])
+        pos[k] = (x, y); sky[x:x + w] = y + h
+    return pos, int(sky.max())
+
+
+def icons(S, out):
+    os.makedirs(out, exist_ok=True)
+    for k, im in S.items():
+        # rigged towers are assembled in the browser, so their icons are kept
+        if not k.endswith("-1") or k[:-2] in RIGGED: continue
+        im = im.copy(); im.thumbnail((176, 176), Image.LANCZOS)
+        c = Image.new("RGBA", (192, 192)); c.paste(im, ((192 - im.width) // 2, (192 - im.height) // 2))
+        c.save(os.path.join(out, k[:-2] + ".webp"), quality=90, method=6)
+
+
+def unpack(atlas, manifest, out):
+    """Recover cutouts from a packed atlas. plot, foundation and sails come out
+    already graded, so keep their originals."""
+    os.makedirs(out, exist_ok=True)
+    im = Image.open(atlas).convert("RGBA")
+    proc = set(effects())
+    for k, (x, y, w, h, *_) in json.load(open(manifest))["sprites"].items():
+        if k not in proc:
+            im.crop((x, y, x + w, y + h)).save(os.path.join(out, k + ".png"))
+
+
+def main(src, out, manifest, icon_dir=None):
     S = {os.path.basename(f).rsplit(".", 1)[0]: Image.open(f).convert("RGBA") for f in sorted(glob.glob(os.path.join(src, "*")))}
     for k in ("plot", "foundation"):
         if k in S: S[k] = soften_plot(S[k])
     if "sails" in S:
         a = np.asarray(S["sails"]).astype(np.float32) / 255
         S["sails"] = img(a[..., :3] * np.array([0.86, 0.8, 0.74]), a[..., 3])
-    S.update(effects())
-    W, pad = 2048, 6
-    order = sorted(S, key=lambda k: -S[k].height)
-    x = y = pad; shelf = 0; pos = {}
-    for k in order:
-        w, h = S[k].size
-        if x + w + pad > W: x = pad; y += shelf + pad; shelf = 0
-        pos[k] = (x, y); x += w + pad; shelf = max(shelf, h)
-    H = 1 << math.ceil(math.log2(y + shelf + pad))
+    if icon_dir: icons(S, icon_dir)
+    S = {**effects(), **S}
+    units = unit_anchors(S)
+    area = sum(im.width * im.height for im in S.values())
+    W, pad = (2048 if area < 3.4e6 else 4096), 8
+    pos, used = skyline(S, W, pad)
+    H = 1 << math.ceil(math.log2(used))
+    if H > 4096: sys.exit(f"atlas too tall ({used}px): shrink the cutouts")
     atlas = Image.new("RGBA", (W, H))
     man = {"size": [W, H], "sprites": {}}
     for k, (px, py) in pos.items():
         im = S[k]; atlas.paste(im, (px, py))
-        ax, ay, bw = anchor(k, im)
+        ax, ay, bw = units.get(k) or anchor(k, im)
         man["sprites"][k] = [px, py, im.width, im.height, round(float(ax), 3), round(float(ay), 3), int(bw)]
-    atlas.save(out, quality=92, method=6)
+    atlas.save(out, quality=90, method=6)
     json.dump(man, open(manifest, "w"), separators=(",", ":"))
-    print(out, W, H, os.path.getsize(out))
+    print(out, W, H, f"used {used}", os.path.getsize(out))
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    if sys.argv[1] == "--unpack": unpack(*sys.argv[2:])
+    else: main(*sys.argv[1:])

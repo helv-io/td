@@ -1,7 +1,8 @@
 // Painted 2.5D battlefield renderer. Implements the same surface as the
 // legacy Board in render3d.js so game.js can drive either.
 import { Batch, program, texture } from "./gl2d.js";
-import { PAINTED_MAPS, TOWER_ART, ENEMY_ART, MINION_ART, loadAtlas, loadImage, mapUrl } from "./art3.js";
+import { PAINTED_MAPS, loadAtlas, loadImage, mapUrl } from "./art3.js";
+import { battle } from "./battle3.js";
 
 const SPAN = 1.02; // legacy camera units per tile, kept for game.js
 const BASE_DIST = 20;
@@ -95,7 +96,6 @@ void main(){
 const rand = (a = 0, b = 1) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
-const easeOutBack = (t) => { const c = 1.9; return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2; };
 
 function noiseCanvas() {
   const N = 256;
@@ -193,14 +193,7 @@ export class PaintedBoard {
   }
 
   reset() {
-    this.enemies = new Map();
-    this.corpses = [];
-    this.towers = new Map();
-    this.parts = [];
-    this.decals = [];
-    this.liveShots = [];
-    this.floats = [];
-    this.seenFloats = [];
+    this.resetBattle();
     this.ambient = [];
     this.birds = [];
     this.birdT = 4;
@@ -432,281 +425,13 @@ export class PaintedBoard {
     this.duskGoal = t * t * (3 - 2 * t) * 0.85;
   }
 
-  // ---------- simulation sync ----------
-  towerGeom(kind, tier) {
-    const art = TOWER_ART[kind];
-    const s = this.S[`${art.key}-${tier}`];
-    const sc = art.size[tier] / s.bw;
-    return { s, sc, art, top: s.h * s.ay * sc, half: (art.size[tier] / 2) * 0.9 };
-  }
-
-  sync(world, dt) {
-    if (!this.S || !this.path.length) return;
-    const k = this.k2c;
-    const simDt = this.paused ? 0 : dt * (this.speed || 1);
-    this.simDt = simDt;
-
-    // towers
-    for (const p of this.plots) p.used = false;
-    const seenT = new Set();
-    for (const t of world.towers) {
-      seenT.add(t.id);
-      const plot = this.plotByCell.get(t.col + t.row * 16);
-      if (plot) plot.used = true;
-      let a = this.towers.get(t.id);
-      if (!a || a.kind !== t.kind || a.tier !== t.tier || a.plot !== plot) {
-        const up = a && a.kind === t.kind && t.tier > a.tier;
-        a = { ...this.towerGeom(t.kind, t.tier), kind: t.kind, tier: t.tier, plot, x: t.x * k, y: t.y * k, age: 0, kick: 0, fade: 1, ph: rand(0, 6) };
-        this.towers.set(t.id, a);
-        this.burstDust(a.x, a.y, 12);
-        if (up) this.burstSparkle(a.x, a.y, a.top);
-      }
-    }
-    for (const [id, a] of this.towers) if (!seenT.has(id)) { this.burstDust(a.x, a.y, 10); this.towers.delete(id); }
-
-    // enemies
-    const seenE = new Set();
-    for (const e of world.enemies) {
-      seenE.add(e.id);
-      let a = this.enemies.get(e.id);
-      const d = (e.dist / this.def.scale);
-      if (a && (a.kind !== e.kind || d < a.d - 30)) { this.kill(a); this.enemies.delete(e.id); a = null; }
-      if (!a) {
-        const art = e.child ? MINION_ART : ENEMY_ART[e.kind] || ENEMY_ART[0];
-        a = { kind: e.kind, art, s: this.S[art.key], lane: art.boss ? 0 : art.fly ? ((e.id * 0.618) % 1 - 0.5) * 60 : [-13, 12, 0, 7, -7][e.id % 5] * (art.h > 60 ? 0.6 : 1), face: 1, ph: rand(0, 6), x: e.x * k, y: e.y * k, d, hp: 1, lag: 1, flash: 0, hit: 0, age: 0 };
-        this.enemies.set(e.id, a);
-      }
-      let x = (e.rx ?? e.x) * k, y = (e.ry ?? e.y) * k;
-      let dx = x - a.x;
-      if (!a.art.fly) {
-        const p = this.along(d);
-        const q = this.along(d + 14), r = this.along(d - 14);
-        let tx = q.x - r.x, ty = q.y - r.y; const n = Math.hypot(tx, ty) || 1; tx /= n; ty /= n;
-        const spread = clamp(Math.min(d, this.pathLen - d) / 80, 0, 1);
-        // keep formation tight over the bridge
-        const br = this.def.bridge;
-        const narrow = br && Math.abs(p.x - br[0]) < br[2] && Math.abs(p.y - br[1]) < br[3] ? 0.35 : 1;
-        a.narrow = lerp(a.narrow ?? narrow, narrow, 0.08);
-        const off = a.lane * spread * a.narrow;
-        x += -ty * off; y += tx * off;
-        dx = tx;
-        a.left = this.pathLen - d;
-      } else {
-        const end = this.path[this.path.length - 1];
-        a.left = Math.hypot(end.x - x, end.y - y);
-        y += a.lane * clamp(Math.min(d, a.left) / 120, 0, 1);
-        if (Math.abs(dx) < 0.01) dx = a.face;
-      }
-      if (Math.abs(dx) > (a.art.fly ? 0.05 : 0.25)) a.face = dx > 0 ? 1 : -1;
-      a.x = x; a.y = y; a.d = d;
-      a.hp = clamp(e.hp / Math.max(1, e.max), 0, 1);
-      if (e.flash > 0 && e.flash > (a.lastFlash || 0) && this.time - (a.hitAt || 0) > (a.art.boss ? 0.45 : 0.18)) {
-        a.flash = 1; a.hit = 1; a.hitAt = this.time;
-      }
-      a.lastFlash = e.flash;
-      a.slow = e.slow;
-    }
-    for (const [id, a] of this.enemies) if (!seenE.has(id)) { this.kill(a); this.enemies.delete(id); }
-
-    // shots
-    const next = [];
-    const prev = this.liveShots;
-    for (const s of world.shots) {
-      const sx = s.sx * k, sy = s.sy * k, tx = s.tx * k, ty = s.ty * k;
-      let m = prev.find((o) => !o.taken && o.kind === s.kind && Math.abs(o.sx - sx) < 0.5 && Math.abs(o.sy - sy) < 0.5 && s.t >= o.t - 0.01);
-      if (m) m.taken = true;
-      else {
-        const tw = [...this.towers.values()].find((t) => Math.abs(t.x - sx) < 1 && Math.abs(t.y - sy) < 1);
-        m = { kind: s.kind, sx, sy, h0: tw ? tw.top * tw.art.muzzle : 50, tier: tw ? tw.tier : 0, trail: 0 };
-        if (tw) { tw.kick = 1; tw.dir = tx > sx ? 1 : -1; }
-        this.muzzle(m);
-      }
-      m.tx = tx; m.ty = ty; m.t = s.t;
-      m.gx = s.kind === 1 ? lerp(sx, tx, clamp(s.t, 0, 1)) : s.x * k;
-      m.gy = s.kind === 1 ? lerp(sy, ty, clamp(s.t, 0, 1)) : s.y * k;
-      next.push(m);
-    }
-    for (const o of prev) if (!o.taken) this.impact(o);
-    for (const m of next) m.taken = false;
-    this.liveShots = next;
-
-    // floating numbers: only gold and heavy hits, to keep the field clean
-    const fl = [];
-    for (const f of world.floats) {
-      const old = this.seenFloats.find((o) => !o.taken && o.kind === f.kind && o.value === f.value && Math.abs(o.x - f.x) < 0.01 && f.life <= o.life);
-      if (old) { old.taken = true; old.life = f.life; fl.push(old); continue; }
-      const o = { kind: f.kind, value: f.value, x: f.x, life: f.life };
-      fl.push(o);
-      const gold = f.kind === 1;
-      if (gold || f.value >= 30) {
-        const x = f.x * k, y = f.y * k;
-        // one number per cluster keeps a busy fight readable
-        const crowded = this.floats.some((o) => o.age < (gold ? 0.45 : 0.7) && Math.abs(o.x - x) < 70 && Math.abs(o.y - y) < 64);
-        if (!crowded && this.floats.length < 6) {
-          // start above the health bar of whatever was hit
-          let h = 50;
-          for (const e of this.enemies.values()) if (Math.abs(e.x - x) < 24 && Math.abs(e.y - y) < 24) h = Math.max(h, (e.art.fly || 0) + e.art.h);
-          this.floats.push({ x: x + rand(-8, 8), y, h: h + 24, text: (gold ? "+" : "") + f.value, gold, age: 0 });
-        }
-      }
-    }
-    for (const o of fl) o.taken = false;
-    this.seenFloats = fl;
-  }
-
-  meteor(x, y) {
-    const cx = x * this.k2c, cy = y * this.k2c;
-    this.explode(cx, cy, 2.2);
-    for (let i = 0; i < 5; i++) this.explode(cx + rand(-70, 70), cy + rand(-45, 45), 0.9);
-  }
-
-  kill(a) {
-    if (a.left < 30) return;
-    this.corpses.push({ ...a, die: 0 });
-    const n = a.art.boss ? 26 : 7;
-    for (let i = 0; i < n; i++) this.puff(a.x + rand(-8, 8), a.y + rand(-4, 4), rand(4, 16), { size: rand(10, 18) * (a.art.boss ? 2.2 : 1), col: [0.93, 0.86, 0.74], life: rand(0.4, 0.8), sp: 30 });
-    for (let i = 0; i < (a.art.boss ? 20 : 4); i++) this.spark(a.x, a.y, a.art.h * 0.5, [1, 0.82, 0.3], 70, 7);
-    if (a.art.boss) this.explode(a.x, a.y, 2);
-  }
-
-  // ---------- particles ----------
-  add(p) {
-    const cap = this.quality === "low" ? 220 : this.quality === "medium" ? 500 : 900;
-    if (this.parts.length >= cap) return;
-    p.age = 0;
-    p.vx ||= 0; p.vy ||= 0; p.vh ||= 0; p.g ||= 0; p.drag ||= 0; p.rot ||= 0; p.vr ||= 0;
-    p.grow ??= 1; p.a ??= 1; p.add ??= 0; p.col ||= [1, 1, 1];
-    this.parts.push(p);
-  }
-  puff(x, y, h, o = {}) {
-    const ang = rand(0, 6.28), sp = (o.sp ?? 20) * rand(0.4, 1);
-    this.add({ s: "fx-smoke" + ((Math.random() * 3) | 0), x, y, h, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp * 0.6, vh: o.vh ?? rand(8, 22), drag: 2.5, life: o.life ?? 0.8, size: o.size ?? 14, grow: o.grow ?? 2.1, col: o.col || [0.8, 0.75, 0.7], a: o.a ?? 0.7, rot: rand(0, 6), vr: rand(-1, 1), fadeIn: 0.1 });
-  }
-  spark(x, y, h, col, sp = 90, size = 6, life) {
-    const ang = rand(0, 6.28), v = sp * rand(0.3, 1);
-    this.add({ s: "fx-glow", x, y, h, vx: Math.cos(ang) * v, vy: Math.sin(ang) * v * 0.7, vh: rand(20, sp * 1.3), g: 220, life: life ?? rand(0.25, 0.55), size: size * rand(0.7, 1.3), grow: 0.3, col, add: 1 });
-  }
-  glow(x, y, h, col, size, life = 0.25, a = 0.9) {
-    this.add({ s: "fx-glow", x, y, h, life, size, grow: 1.5, col, add: 1, a });
-  }
-  ring(x, y, col, size, life = 0.4, a = 0.55) {
-    this.decals.push({ s: "fx-ring", x, y, size, from: 0.2, life, age: 0, col, add: 1, a });
-  }
-  burstDust(x, y, n) {
-    for (let i = 0; i < n; i++) {
-      const ang = (i / n) * 6.28;
-      this.add({ s: "fx-smoke" + (i % 3), x: x + Math.cos(ang) * 22, y: y + Math.sin(ang) * 13, h: 4, vx: Math.cos(ang) * 50, vy: Math.sin(ang) * 30, vh: rand(5, 18), drag: 3, life: rand(0.5, 0.9), size: rand(14, 22), grow: 2, col: [0.86, 0.76, 0.6], a: 0.75, rot: rand(0, 6) });
-    }
-  }
-  burstSparkle(x, y, top) {
-    this.ring(x, y, [1, 0.8, 0.35], 130, 0.6);
-    this.glow(x, y, top * 0.5, [1, 0.8, 0.4], 120, 0.5);
-    for (let i = 0; i < 18; i++) this.add({ s: "fx-star", x: x + rand(-30, 30), y: y + rand(-10, 14), h: rand(0, top), vh: rand(30, 80), life: rand(0.5, 1), size: rand(8, 16), grow: 0.2, col: [1, 0.85, 0.4], add: 1 });
-  }
-  explode(x, y, m = 1) {
-    this.glow(x, y, 14, [1, 0.6, 0.25], 100 * m, 0.3, 0.75);
-    this.glow(x, y, 14, [1, 0.9, 0.6], 50 * m, 0.18);
-    this.ring(x, y, [1, 0.7, 0.4], 120 * m, 0.35);
-    if (this.decals.length < 40) this.decals.push({ s: "fx-scorch", x, y, size: 56 * m, life: 3, age: 0, col: [1, 1, 1], a: 0.3, hold: true });
-    this.lights.push({ x, y, r: 150 * m, i: 1.1, col: [1, 0.55, 0.2], life: 0.5, age: 0 });
-    const n = Math.round(8 * Math.min(m, 1.6));
-    for (let i = 0; i < n; i++) {
-      const ang = rand(0, 6.28), v = rand(10, 60) * m;
-      this.add({ s: "fx-smoke" + (i % 3), x, y, h: rand(6, 18), vx: Math.cos(ang) * v, vy: Math.sin(ang) * v * 0.6, vh: rand(20, 70), drag: 3, life: rand(0.3, 0.55), size: rand(18, 30) * m, grow: 1.7, col: [1, rand(0.45, 0.7), 0.18], add: 0.85, a: 0.95, rot: rand(0, 6), vr: rand(-3, 3) });
-    }
-    for (let i = 0; i < n; i++) this.puff(x + rand(-14, 14) * m, y + rand(-8, 8) * m, rand(8, 24), { size: rand(16, 26) * m, col: [0.42, 0.37, 0.35], life: rand(0.7, 1.3), vh: rand(18, 40), sp: 40, a: 0.5 });
-    for (let i = 0; i < 12 * m; i++) this.spark(x, y, 10, [1, rand(0.5, 0.8), 0.2], 130 * Math.min(m, 1.5), 7, rand(0.4, 0.9));
-    for (let i = 0; i < 5; i++) {
-      const ang = rand(0, 6.28), v = rand(40, 100);
-      this.add({ s: "fx-rock", x, y, h: 8, vx: Math.cos(ang) * v, vy: Math.sin(ang) * v * 0.6, vh: rand(90, 170), g: 420, life: 0.7, size: rand(4, 7), vr: rand(-10, 10), col: [0.7, 0.6, 0.5] });
-    }
-  }
-  muzzle(m) {
-    if (m.kind === 2) this.glow(m.sx, m.sy, m.h0, [0.4, 0.8, 1], 46, 0.25);
-    else if (m.kind === 3) this.glow(m.sx, m.sy, m.h0, [1, 0.85, 0.6], 30, 0.15);
-    else if (m.kind === 1) this.puff(m.sx, m.sy, m.h0, { size: 10, col: [0.5, 0.45, 0.42], life: 0.6, a: 0.5 });
-  }
-  impact(m) {
-    const { tx: x, ty: y } = m;
-    if (m.kind === 1) this.explode(x, y, 0.8 + m.tier * 0.15);
-    else if (m.kind === 2) {
-      this.glow(x, y, 18, [0.4, 0.8, 1], 70, 0.35);
-      this.ring(x, y, [0.5, 0.85, 1], 80, 0.4);
-      if (this.decals.length < 40) this.decals.push({ s: "fx-frost", x, y, size: 56, life: 1.6, age: 0, col: [1, 1, 1], a: 0.6, hold: true });
-      for (let i = 0; i < 7; i++) {
-        const ang = rand(0, 6.28), v = rand(30, 80);
-        this.add({ s: "fx-shard", x, y, h: 18, vx: Math.cos(ang) * v, vy: Math.sin(ang) * v * 0.6, vh: rand(40, 110), g: 300, life: 0.5, size: rand(7, 11), rot: ang, vr: rand(-8, 8), add: 0.3 });
-      }
-    } else {
-      const big = m.kind === 3;
-      this.glow(x, y, 20, [1, 0.85, 0.55], big ? 50 : 24, 0.14);
-      this.add({ s: "fx-star", x, y, h: 20, life: 0.12, size: big ? 40 : 22, grow: 1.3, col: [1, 0.95, 0.8], add: 1, rot: rand(0, 3) });
-      for (let i = 0; i < (big ? 8 : 3); i++) this.spark(x, y, 20, [1, 0.8, 0.5], big ? 110 : 70, 5);
-    }
-  }
-
-  shotPos(m, t) {
-    const total = Math.hypot(m.tx - m.sx, m.ty - m.sy) || 1;
-    const u = clamp(t, 0, 1);
-    const arc = m.kind === 1 ? 70 + total * 0.35 : m.kind === 0 ? 10 + total * 0.12 : m.kind === 2 ? 8 : 2;
-    const h = lerp(m.h0, 16, u) + Math.sin(u * Math.PI) * arc;
-    return { x: lerp(m.sx, m.tx, u), y: lerp(m.sy, m.ty, u), h };
-  }
-  shotU(m) {
-    if (m.kind === 1) return clamp(m.t, 0, 1);
-    const done = Math.hypot(m.gx - m.sx, m.gy - m.sy), left = Math.hypot(m.tx - m.gx, m.ty - m.gy);
-    return done / Math.max(1e-3, done + left);
-  }
-
   // ---------- per-frame update ----------
   update(dt) {
-    const sdt = this.simDt ?? dt;
     this.time += dt;
     this.dusk += (this.duskGoal - this.dusk) * Math.min(1, dt * 0.6);
     this.buildFade += ((this.buildOn ? 1 : 0) - this.buildFade) * Math.min(1, dt * 10);
 
-    for (const a of this.enemies.values()) {
-      a.age += dt;
-      a.flash = Math.max(0, a.flash - dt * 7);
-      a.hit = Math.max(0, a.hit - dt * 6);
-      a.lag += (a.hp - a.lag) * Math.min(1, dt * 4);
-      a.ph += sdt * (a.art.fly ? 14 : 0);
-      if (a.art.aura && sdt > 0 && Math.random() < sdt * 8) this.add({ s: "fx-glow", x: a.x + rand(-14, 14), y: a.y + rand(-6, 6), h: rand(5, 40), vh: 30, life: 0.8, size: 8, grow: 0.3, col: a.art.aura, add: 1 });
-      if (a.art.aura && sdt > 0) { a.healT = (a.healT ?? 0.6) - sdt; if (a.healT <= 0) { a.healT = 0.9; this.ring(a.x, a.y, a.art.aura, 120, 0.7, 0.28); } }
-      if (a.art.boss && sdt > 0 && Math.random() < sdt * 10) this.spark(a.x + a.face * 40, a.y, 70, [1, 0.5, 0.15], 30, 9, 0.8);
-      if (!a.art.fly && sdt > 0 && a.art.h > 55 && Math.random() < sdt * 3) this.puff(a.x, a.y, 2, { size: 8, col: [0.85, 0.75, 0.6], life: 0.6, a: 0.4 });
-    }
-    for (const c of this.corpses) c.die += Math.max(sdt, dt * 0.5);
-    this.corpses = this.corpses.filter((c) => c.die < 0.6);
-
-    for (const t of this.towers.values()) {
-      t.age += dt;
-      t.kick = Math.max(0, t.kick - dt * 5);
-      let hidden = 0;
-      for (const e of this.enemies.values()) {
-        const up = (t.y - e.y) * this._k;
-        // only when the tower body covers a real share of the enemy
-        if (!e.art.fly && up > 4 && up < t.top - e.art.h * 0.35 && Math.abs(e.x - t.x) < t.half * 0.85 + (e.art.boss ? 30 : 0)) {
-          if (e.art.boss) hidden = 2; else { hidden ||= 1; e.behind = true; }
-        }
-      }
-      t.fade += ((hidden === 2 ? 0.45 : hidden ? 0.66 : 1) - t.fade) * Math.min(1, dt * 8);
-      if (t.kind === 4 && Math.random() < dt * 5) this.add({ s: "fx-star", x: t.x + rand(-26, 26), y: t.y + rand(-8, 10), h: rand(10, t.top), vh: 18, life: 1.2, size: rand(6, 11), grow: 0.2, col: [1, 0.82, 0.4], add: 1, fadeIn: 0.3 });
-      if (t.kind === 2 && Math.random() < dt * 4) this.add({ s: "fx-glow", x: t.x + rand(-14, 14), y: t.y, h: t.top * rand(0.6, 1), vh: rand(8, 20), vx: rand(-8, 8), life: 1, size: 6, grow: 0.2, col: [0.5, 0.85, 1], add: 1 });
-    }
-
-    for (const m of this.liveShots) {
-      if (sdt <= 0) break;
-      const p = this.shotPos(m, this.shotU(m));
-      if (m.kind === 1) {
-        this.add({ s: "fx-glow", x: p.x, y: p.y, h: p.h, life: 0.22, size: 20, grow: 0.3, col: [1, 0.5, 0.15], add: 1 });
-        if (Math.random() < 0.6) this.puff(p.x, p.y, p.h, { size: 7, col: [0.4, 0.36, 0.34], life: 0.6, sp: 5, vh: 6, a: 0.45 });
-        if (Math.random() < 0.5) this.spark(p.x, p.y, p.h, [1, 0.6, 0.2], 25, 5);
-      } else if (m.kind === 2) {
-        this.add({ s: "fx-glow", x: p.x + rand(-3, 3), y: p.y, h: p.h + rand(-3, 3), life: 0.3, size: 14, grow: 0.2, col: [0.35, 0.75, 1], add: 1 });
-        if (Math.random() < 0.4) this.add({ s: "fx-star", x: p.x, y: p.y, h: p.h, vh: -20, life: 0.4, size: 9, grow: 0.2, col: [0.7, 0.9, 1], add: 1 });
-      }
-    }
+    this.updateBattle(dt);
 
     // ambience
     const amb = this.reduced ? 0.3 : this.quality === "low" ? 0.4 : 1;
@@ -793,57 +518,6 @@ export class PaintedBoard {
     this.batch.quad(l + ox, Y + oy - len * 0.12, r + ox, Y + oy - len * 0.12, r, Y, l, Y, u0, s.v0, u1, vb, this.style(0.1, 0.08, 0.2, alpha, 0, 0, 0, 1));
   }
 
-  // deformable creature mesh
-  creature(a, st, o = {}) {
-    const s = a.s, art = a.art, z = this._z;
-    const sc = (art.h / s.h) * (o.scale || 1);
-    const w = s.w * sc * z, hh = s.h * sc * z;
-    const step = (a.d / 100) * art.gait * Math.PI + a.ph;
-    const walk = o.still ? 0 : 1;
-    const bob = art.fly ? Math.sin(a.ph * 0.5) * art.bob : Math.abs(Math.sin(step)) * art.bob * walk;
-    const lift = (art.fly || 0) + bob + (o.lift || 0);
-    const X = this.sx(a.x) - a.face * a.hit * 2.5 * z, Y = this.sy(a.y, lift);
-    const flip = a.face;
-    const ax = flip > 0 ? s.ax : 1 - s.ax;
-    const squash = 1 + (art.fly ? 0 : Math.cos(step * 2) * 0.025 * walk) - a.hit * 0.06;
-    const lean = (art.fly ? 0 : Math.sin(step) * 0.035 * walk) + (o.lean || 0);
-    const cols = art.flap ? 6 : 1, rows = 5;
-    const flap = art.fly ? Math.sin(a.ph) : Math.sin(this.time * 3 + a.ph) * 0.6;
-    const P = (u, v) => {
-      // u across screen 0..1, v 0 top .. 1 bottom
-      let px = (u - ax) * w * (2 - squash), py = (v - s.ay) * hh * squash;
-      const up = 1 - v;
-      px += lean * up * hh;
-      if (!art.fly && walk) {
-        // stride: feet scissor, body sways
-        const foot = clamp((v - 0.7) / 0.3, 0, 1);
-        px += Math.sin(step) * foot * w * 0.05;
-        px += Math.sin(step + 1) * up * w * 0.02;
-      }
-      if (art.flap) {
-        const tu = flip > 0 ? u : 1 - u; // texture u
-        if (art.fly) {
-          const wing = Math.abs(tu - 0.55) * 2;
-          py += flap * wing * wing * hh * 0.45 - flap * hh * 0.06;
-          px *= 1 - Math.abs(flap) * 0.12;
-        } else {
-          const wing = clamp(1 - tu * 1.6, 0, 1) * clamp(1 - v * 1.8, 0, 1);
-          py += flap * wing * hh * 0.12 * art.flap * 2;
-        }
-      }
-      if (o.rot) { const c = Math.cos(o.rot), n = Math.sin(o.rot); const qx = px * c - py * n; py = px * n + py * c; px = qx; }
-      return [X + px, Y + py];
-    };
-    const U = (u) => lerp(s.u0, s.u1, flip > 0 ? u : 1 - u);
-    const V = (v) => lerp(s.v0, s.v1, v);
-    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
-      const u0 = i / cols, u1 = (i + 1) / cols, v0 = j / rows, v1 = (j + 1) / rows;
-      const p0 = P(u0, v0), p1 = P(u1, v0), p2 = P(u1, v1), p3 = P(u0, v1);
-      this.batch.quad(p0[0], p0[1], p1[0], p1[1], p2[0], p2[1], p3[0], p3[1], U(u0), V(v0), U(u1), V(v1), st);
-    }
-    return lift;
-  }
-
   drawGround() {
     const gl = this.gl, u = this.ground.u, d = this.def;
     gl.useProgram(this.ground.p);
@@ -875,10 +549,12 @@ export class PaintedBoard {
       for (const [x, y] of d.hearths) L(x, y, 115, dk * 0.75 * fl, [1, 0.62, 0.28]);
       L(d.lair[0], d.lair[1], 110, dk * 0.6, [0.9, 0.25, 0.15]);
     }
-    const lit = [...this.towers.values()].sort((p, q) => (q.kind === 2 || q.kind === 4) - (p.kind === 2 || p.kind === 4));
+    for (const z of this.zones.slice(-2)) L(z.x, z.y, z.r * 2.4, (0.4 + dk * 0.6) * Math.min(1, z.t), z.kind === 1 ? [1, 0.5, 0.15] : [0.4, 0.9, 0.2]);
+    for (const e of this.enemies.values()) if (e.art.boss && (e.rage || dk > 0.05)) L(e.x, e.y, 170, 0.3 + dk * 0.5, [1, 0.4, 0.15]);
+    const lit = [...this.towers.values()].sort((p, q) => !!q.lv.col - !!p.lv.col);
     for (const t of lit) {
-      if (t.kind === 2) L(t.x, t.y, 130, 0.15 + dk * 0.7, [0.3, 0.7, 1]);
-      else if (t.kind === 4) L(t.x, t.y, 120, 0.1 + dk * 0.6, [1, 0.75, 0.35]);
+      if (t.off > 0) L(t.x, t.y, 120, 0.5 * fl, [1, 0.45, 0.15]);
+      else if (t.lv.col) L(t.x, t.y, 130, 0.12 + dk * 0.7, t.lv.col);
       else if (dk > 0.05) L(t.x, t.y + 10, 120, dk * 0.6 * fl, [1, 0.62, 0.28]);
     }
     gl.uniform1i(u.uLights, n);
@@ -921,82 +597,10 @@ export class PaintedBoard {
     quad(X, Y, this.style());
   }
 
-  drawTower(t, alpha = 1, ghost = false) {
-    const pop = ghost || this.reduced ? 1 : t.age < 0.45 ? Math.max(0.05, easeOutBack(t.age / 0.45)) : 1;
-    const kick = this.reduced ? 0 : Math.sin(t.kick * Math.PI) * (t.kind === 1 || t.kind === 3 ? 1 : 0.4);
-    const st = ghost ? (t.valid ? this.style(0.85, 1, 0.85, alpha) : this.style(1, 0.5, 0.45, alpha)) : this.style(1, 0.985, 0.95, alpha);
-    if (t.kind === 4 && !ghost) this.waving(t, pop, st);
-    else {
-      const grow = 0.6 + 0.4 * pop;
-      this.stand(t.s, t.x, t.y, 0, t.sc * grow, st, { fy: (pop / grow) * (1 - kick * 0.05), fx: 1 + kick * 0.03, skew: -(t.dir || 1) * kick * 3 });
-    }
-  }
-
-  waving(t, pop, st) {
-    const s = t.s, z = this._z, sc = t.sc * pop;
-    const w = s.w * sc * z, hh = s.h * sc * z;
-    const X = this.sx(t.x) - w * s.ax, Y = this.sy(t.y) - hh * s.ay;
-    const rows = 10, amp = this.reduced ? 0 : 1.6 * z;
-    const off = (v) => Math.sin(this.time * 3.2 + v * 7 + t.ph) * amp * clamp(1 - Math.abs(v - 0.35) * 2.6, 0, 1);
-    for (let j = 0; j < rows; j++) {
-      const v0 = j / rows, v1 = (j + 1) / rows, o0 = off(v0), o1 = off(v1);
-      this.batch.quad(X + o0, Y + hh * v0, X + w + o0, Y + hh * v0, X + w + o1, Y + hh * v1, X + o1, Y + hh * v1, s.u0, lerp(s.v0, s.v1, v0), s.u1, lerp(s.v0, s.v1, v1), st);
-    }
-  }
-
-  drawPart(p) {
-    const u = p.age / p.life;
-    const size = p.size * lerp(1, p.grow, u);
-    let a = p.add ? p.a * (1 - u) : p.a * Math.min(1, (1 - u) / 0.4);
-    if (p.fadeIn) a = p.a * Math.min(1, u / p.fadeIn) * (1 - u);
-    const s = this.S[p.s];
-    this.air(s, p.x, p.y, p.h, size, (size * s.h) / s.w, this.style(p.col[0], p.col[1], p.col[2], a, p.add), p.rot);
-  }
-
-  drawShot(m) {
-    const u = this.shotU(m);
-    const p = this.shotPos(m, u), q = this.shotPos(m, Math.max(0, u - 0.04));
-    const X = this.sx(p.x), Y = this.sy(p.y, p.h);
-    let rot = Math.atan2(Y - this.sy(q.y, q.h), X - this.sx(q.x));
-    if (u < 0.04) { const r = this.shotPos(m, u + 0.05); rot = Math.atan2(this.sy(r.y, r.h) - Y, this.sx(r.x) - X); }
-    const z = this._z, c = Math.cos(rot), n = Math.sin(rot);
-    const trail = (len, wd, col, a) => this.blit("fx-streak", X - c * len * z * 0.5, Y - n * len * z * 0.5, len * z, wd * z, rot, this.style(col[0], col[1], col[2], a, 1));
-    if (m.kind === 0) {
-      trail(34, 5, [1, 0.95, 0.8], 0.55);
-      this.blit("fx-arrow", X, Y, 24 * z, 6 * z, rot, this.style());
-    } else if (m.kind === 3) {
-      trail(80, 12, [1, 0.8, 0.5], 0.8);
-      this.blit("fx-bolt", X, Y, 40 * z, 9 * z, rot, this.style());
-    } else if (m.kind === 1) {
-      this.flat("fx-shadow", p.x, p.y, 16, 9, this.style(0, 0, 0, 0.3));
-      trail(40, 16, [1, 0.5, 0.15], 0.8);
-      this.blit("fx-glow", X, Y, 40 * z, 40 * z, 0, this.style(1, 0.5, 0.15, 0.8, 1));
-      this.blit("fx-rock", X, Y, 15 * z, 15 * z, u * 9, this.style(1, 0.75, 0.6));
-    } else if (m.kind === 2) {
-      trail(44, 14, [0.3, 0.7, 1], 0.9);
-      this.blit("fx-glow", X, Y, 34 * z, 34 * z, 0, this.style(0.35, 0.75, 1, 0.9, 1));
-      this.blit("fx-shard", X, Y, 20 * z, 10 * z, rot, this.style());
-    }
-  }
-
   rect(x, y, w, h, st) {
     const s = this.S["fx-white"];
     const u = (s.u0 + s.u1) / 2, v = (s.v0 + s.v1) / 2;
     this.batch.quad(x, y, x + w, y, x + w, y + h, x, y + h, u, v, u, v, st);
-  }
-
-  drawBar(a) {
-    if (a.hp >= 0.999 && !a.art.boss) return;
-    const z = clamp(this._z, 0.75, 1.6);
-    const w = (a.art.boss ? 84 : a.art.h * 0.55) * z, h = (a.art.boss ? 7 : 4) * z;
-    const X = Math.round(this.sx(a.x) - w / 2), Y = Math.round(this.sy(a.y, (a.art.fly || 0) + a.art.h + 8));
-    const b = Math.max(1, 1.3 * z);
-    this.rect(X - b, Y - b, w + 2 * b, h + 2 * b, this.style(0.13, 0.08, 0.05, 0.9));
-    this.rect(X, Y, w, h, this.style(0.35, 0.1, 0.08, 1));
-    this.rect(X, Y, w * a.lag, h, this.style(1, 0.9, 0.6, 1));
-    const c = a.hp > 0.5 ? [0.45, 0.82, 0.25] : a.hp > 0.25 ? [0.95, 0.7, 0.2] : [0.92, 0.28, 0.18];
-    this.rect(X, Y, w * a.hp, h, this.style(c[0], c[1], c[2], 1));
-    this.rect(X, Y, w * a.hp, h * 0.4, this.style(1, 1, 1, 0.25));
   }
 
   drawText(f) {
@@ -1041,10 +645,7 @@ export class PaintedBoard {
       const a = d.hold ? d.a * Math.min(1, (1 - u) * 3) : d.a * (1 - u);
       this.flat(d.s, d.x, d.y, sz, sz * 0.72, this.style(d.col[0], d.col[1], d.col[2], a, d.add || 0));
     }
-    for (const t of this.towers.values()) if (t.kind === 4) {
-      const r = (108 + t.tier * 16) / this.def.scale;
-      this.flat("fx-glow", t.x, t.y, r * 2, r * 2, this.style(1, 0.75, 0.3, 0.16 + Math.sin(T * 2) * 0.04, 1));
-    }
+    this.drawGroundFx();
     if (this.range) {
       const r = this.range, g = this.reduced ? 1 : Math.min(1, (T - r.born) / 0.2);
       const R = r.r * 2 * (0.85 + 0.15 * g);
@@ -1064,41 +665,40 @@ export class PaintedBoard {
     }
     const vis = (a) => clamp(Math.min(a.d / 40, a.left / 30), 0, 1);
     for (const a of this.enemies.values()) {
-      const v = vis(a), w = a.art.h * (a.art.fly ? 0.9 : 0.75);
-      if (!a.art.fly) this.castShadow(a.s, a.x, a.y, a.art.h / a.s.h, shA * 0.8 * v, a.face);
+      const v = vis(a), w = Math.max(a.art.h * (a.art.fly ? 0.9 : 0.75), (a.s.w / a.s.bw) * a.art.h * 0.7);
+      if (!a.art.fly && a.state !== 4) this.castShadow(a.poses[a.act] || a.s, a.x, a.y, a.art.h / a.s.bw, shA * 0.8 * v, a.face);
       this.flat("fx-shadow", a.x + (a.art.fly ? 14 : 2), a.y + (a.art.fly ? 8 : 1), w, w * 0.5, this.style(0.1, 0.07, 0.12, (a.art.fly ? 0.3 : 0.5) * v));
-      if (a.slow > 0) this.flat("fx-frost", a.x, a.y, w * 1.3, w * 0.7, this.style(1, 1, 1, 0.6 * v));
+      if (a.slow > 0 && !a.art.fly) this.flat("fx-frost", a.x, a.y, w * 1.3, w * 0.7, this.style(1, 1, 1, 0.6 * v));
       if (!a.art.fly) list.push({ y: a.y, a, v });
     }
+    for (const a of this.soldiers.values()) {
+      this.castShadow(a.s, a.x, a.y, a.art.h / a.s.bw, shA * 0.8, a.face);
+      this.flat("fx-shadow", a.x + 2, a.y + 1, 30, 15, this.style(0.1, 0.07, 0.12, 0.5));
+      list.push({ y: a.y, a, v: 1 });
+    }
     for (const c of this.corpses) list.push({ y: c.y - 2, c });
+    for (const b of this.beams) if (b.type === "spike" && b.age > 0) list.push({ y: b.y, b });
+    const sel = this.towers.get(this.selected);
+    if (sel && sel.kind === 5) list.push({ y: sel.ry - 6, flag: sel });
     if (this.ghost) list.push({ y: this.ghost.y, g: this.ghost });
     list.sort((p, q) => p.y - q.y);
 
-    const drawEnemy = (a, v) => {
-      const emerge = clamp(a.d / 70, 0, 1);
-      const l = lerp(0.35, 1, a.art.fly ? 1 : emerge);
-      this.creature(a, this.style(l, l * 0.98, l * 0.95, v, 0, a.flash * (a.art.boss ? 0.22 : 0.5), a.slow > 0 ? (a.art.boss ? 0.12 : 0.3) : 0));
-    };
     for (const it of list) {
       if (it.t) this.drawTower(it.t, it.t.fade);
-      else if (it.a) drawEnemy(it.a, it.v);
-      else if (it.c) {
-        const c = it.c, u = c.die / 0.6;
-        c.hit = 0;
-        this.creature(c, this.style(1 - u * 0.5, 1 - u * 0.6, 1 - u * 0.6, 1 - u * u, 0, Math.max(0, 0.6 - u * 3)), { still: true, rot: -c.face * Math.min(1, u * 2.2) * 1.3, lift: c.art.fly ? -c.art.fly * Math.min(1, u * 1.8) : 0 });
+      else if (it.a) this.drawUnit(it.a, it.v);
+      else if (it.c) this.drawCorpse(it.c);
+      else if (it.b) {
+        const b = it.b, s = this.S["p-ice"], u = b.age / b.life;
+        this.stand(s, b.x, b.y, 0, b.size / s.w, this.style(1, 1, 1, Math.min(1, (1 - u) * 3) * 0.9), { fy: Math.min(1, b.age * 8), flip: b.flip });
+      } else if (it.flag) {
+        const s = this.S["p-flag"];
+        this.stand(s, it.flag.rx, it.flag.ry - 6, 0, 34 / s.h, this.style(), { skew: this.reduced ? 0 : Math.sin(T * 5) * 1.5 });
       } else if (it.g) this.drawTower({ ...this.towerGeom(it.g.kind, 0), ...it.g, kick: 0 }, 0.78, true);
     }
     // keep enemies behind towers readable
-    for (const a of this.enemies.values()) if (a.behind) this.creature(a, this.style(1, 1, 1, 0.5 * vis(a), 0, a.flash * 0.4, a.slow > 0 ? 0.3 : 0));
+    for (const a of this.enemies.values()) if (a.behind) this.drawUnit(a, 0.5 * vis(a), true);
 
-    // tower glows
-    for (const t of this.towers.values()) {
-      const g = t.art.glow?.[t.tier];
-      if (!g || t.age < 0.3) continue;
-      const pulse = 0.75 + Math.sin(T * 3 + t.ph) * 0.15 + t.kick * 0.5;
-      const sz = t.kind === 2 ? 54 : 40;
-      this.air("fx-glow", t.x + g[3] * t.half * 2, t.y, t.top * g[4], sz, sz, this.style(g[0], g[1], g[2], (t.kind === 4 ? 0.25 : 0.5) * pulse * (0.8 + dk * 0.6), 1));
-    }
+    for (const t of this.towers.values()) this.drawTowerGlow(t);
     // torches and windows
     this.def.torches.forEach(([x, y], i) => {
       const f = 0.85 + Math.sin(T * 13 + i * 2) * 0.1 + Math.sin(T * 7.1 + i) * 0.08;
@@ -1108,8 +708,9 @@ export class PaintedBoard {
     if (dk > 0.05) for (const [x, y, s] of this.def.windows) this.air("fx-glow", x, y, 0, 50 * s, 50 * s, this.style(1, 0.65, 0.3, dk * 0.7, 1));
 
     for (const p of this.parts) if (!p.add) this.drawPart(p);
-    for (const a of this.enemies.values()) if (a.art.fly) drawEnemy(a, vis(a));
+    for (const a of this.enemies.values()) if (a.art.fly) this.drawUnit(a, vis(a));
     for (const m of this.liveShots) this.drawShot(m);
+    this.drawBeams();
     for (const p of this.parts) if (p.add) this.drawPart(p);
 
     // motes, leaves, fireflies
@@ -1140,6 +741,7 @@ export class PaintedBoard {
 
     B.flush();
     B.grade = [1, 1, 1];
+    for (const a of this.soldiers.values()) this.drawBar(a);
     for (const a of this.enemies.values()) if (vis(a) > 0.5) this.drawBar(a);
     B.flush();
     if (this.floats.length) {
@@ -1160,3 +762,5 @@ export class PaintedBoard {
     }
   }
 }
+
+Object.assign(PaintedBoard.prototype, battle);

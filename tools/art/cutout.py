@@ -5,7 +5,9 @@ usage: cutout.py sheet.jpg out_prefix count [--max 384]
 
 Estimates the key colour from the border, builds a soft alpha from chroma
 distance, unmixes the key from edge pixels, and splits the sheet into `count`
-sprites ordered left to right. Dev-only tool: needs numpy, scipy, pillow.
+sprites ordered left to right. With --glow the sheet holds light effects
+painted on black and alpha comes from brightness. Dev-only tool: needs numpy,
+scipy, pillow.
 """
 import argparse
 import numpy as np
@@ -102,6 +104,24 @@ def split_grid(alpha, cols, rows):
     return owner[idx[0], idx[1]]
 
 
+def glow_matte(a):
+    """Light painted on black: brightness is coverage, colour is unpremultiplied."""
+    peak = a.max(-1)
+    alpha = np.clip((peak - 0.04) / 0.96, 0, 1)
+    fg = np.clip(a / np.maximum(peak, 0.04)[..., None], 0, 1)
+    return fg, alpha
+
+
+def drop_strays(alpha):
+    """Remove specks that spilled in from a neighbouring cell."""
+    lab, n = ndi.label(ndi.binary_dilation(alpha > 0.05, iterations=6))
+    if n < 2:
+        return alpha
+    mass = ndi.sum(alpha, lab, range(1, n + 1))
+    keep = np.isin(lab, [i + 1 for i, m in enumerate(mass) if m > mass.max() * 0.02])
+    return alpha * keep
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("sheet"); ap.add_argument("out"); ap.add_argument("count", type=int)
@@ -111,10 +131,18 @@ def main():
     ap.add_argument("--shared", action="store_true", help="one scale for every sprite on the sheet")
     ap.add_argument("--grid", default="", help="COLSxROWS for multi-row sheets")
     ap.add_argument("--square", action="store_true", help="pad every sprite to a square")
+    ap.add_argument("--glow", action="store_true", help="effects painted on black")
     args = ap.parse_args()
     a = np.asarray(Image.open(args.sheet).convert("RGB"), np.float32) / 255
-    fg, alpha = matte(a, args.lo, args.hi)
-    owner = split_grid(alpha, *map(int, args.grid.split("x"))) if args.grid else split(alpha, args.count)
+    fg, alpha = glow_matte(a) if args.glow else matte(a, args.lo, args.hi)
+    if args.glow:
+        cols, rows = map(int, (args.grid or f"{args.count}x1").split("x"))
+        yy, xx = np.mgrid[0:a.shape[0], 0:a.shape[1]]
+        owner = (yy * rows // a.shape[0]) * cols + xx * cols // a.shape[1] + 1
+    else:
+        owner = split_grid(alpha, *map(int, args.grid.split("x"))) if args.grid else split(alpha, args.count)
+    if args.glow:
+        alpha = sum(drop_strays(alpha * (owner == j + 1)) for j in range(args.count))
     boxes = []
     for j in range(args.count):
         ys, xs = np.where((owner == j + 1) & (alpha > 0.05))
@@ -122,6 +150,8 @@ def main():
     shared = max(max(b[2] - b[0], b[3] - b[1]) for b in boxes)
     names = args.names.split(",") if args.names else [str(j) for j in range(args.count)]
     for j, (x0, y0, x1, y1) in enumerate(boxes):
+        if names[j] == "_":
+            continue
         x0, y0 = max(x0, 0), max(y0, 0)
         al = alpha[y0:y1, x0:x1] * (owner[y0:y1, x0:x1] == j + 1)
         rgba = np.dstack([fg[y0:y1, x0:x1], al])
@@ -133,7 +163,7 @@ def main():
         if s < 1:
             im = im.convert("RGBa").resize((round(im.width * s), round(im.height * s)), Image.LANCZOS).convert("RGBA")
         path = f"{args.out}{names[j]}.webp"
-        im.save(path, quality=90, method=6, exact=False)
+        im.save(path, quality=92, method=4, exact=False)
         print(path, im.size)
 
 

@@ -1,0 +1,83 @@
+// Decoders for the v3 extension written by wire3.blood. Positions arrive in
+// tiles (64 simulation units) except events, which stay in simulation units.
+
+export const FOE = { WALK: 0, FIGHT: 1, WINDUP: 2, CAST: 3, BONES: 4, RISE: 5 };
+export const FLAG = { BURN: 1, VENOM: 2, FROZEN: 4, STUN: 8, SHRED: 16, HASTE: 32, SWING: 64, REGEN: 128 };
+export const ABILITY = { HEAL: 1, RAISE: 2, RAM: 3, ROAR: 4, BREATH: 5, RAGE: 6 };
+export const EV = {
+  HIT: 1, BLOCK: 2, BLAST: 3, DEATH: 4, ZAP: 5, MELEE: 6, CLAW: 7, HEAL: 8, RAISE: 9, RAM: 10, ROAR: 11,
+  BREATH: 12, RAGE: 13, FREEZE: 14, COLLAPSE: 15, RISE: 16, FALLEN: 17, MEND: 18, COIN: 19, INTERRUPT: 20,
+  WARD: 21, FIRE: 22, LEAK: 23,
+};
+export const ACT = { SPEC: 14, RALLY: 15 };
+
+function reader(bytes, o) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return {
+    u8: () => bytes[o++],
+    u16: () => { const x = v.getUint16(o, true); o += 2; return x; },
+    u32: () => { const x = v.getUint32(o, true); o += 4; return x; },
+    f32: () => { const x = v.getFloat32(o, true); o += 4; return x; },
+    skip: (n) => { o += n; },
+  };
+}
+
+const layouts = {};
+
+// Reads everything after the legacy sections of a world snapshot.
+export function readWorld3(bytes, offset, world) {
+  const { u8, u16, u32, f32, skip } = reader(bytes, offset);
+  let layout = layouts[world.map];
+  const np = u16();
+  if (layout) skip(np * 8);
+  else {
+    layout = { path: [], plots: [] };
+    for (let i = 0; i < np; i++) layout.path.push([f32(), f32()]);
+  }
+  const nq = u16();
+  if (layout.plots.length) skip(nq * 10);
+  else for (let i = 0; i < nq; i++) layout.plots.push({ col: u8(), row: u8(), x: f32(), y: f32() });
+  layouts[world.map] = world.layout = layout;
+  world.v3 = true;
+  world.time = f32();
+  world.ward = f32();
+  for (const e of world.enemies) {
+    e.uid = u16(); e.state = u8(); e.flags = u8(); e.ability = u8(); e.phase = u8();
+    e.aim = u8(); e.blocker = u8(); e.timer = f32();
+  }
+  for (const t of world.towers) {
+    t.off = f32(); t.cd = f32(); t.rx = f32(); t.ry = f32(); t.buff = f32(); t.range = f32();
+  }
+  for (const s of world.shots) {
+    s.uid = u16(); s.level = u8();
+    const f = u8(); s.air = !!(f & 1); s.freeze = !!(f & 2);
+    s.sx = f32(); s.sy = f32(); s.t = f32(); s.dur = f32();
+  }
+  const list = (key, n, read) => {
+    const out = (world[key] ||= []);
+    out.length = n;
+    for (let i = 0; i < n; i++) read((out[i] ||= {}));
+  };
+  list("soldiers", u16(), (s) => {
+    s.id = u8(); s.level = u8();
+    const f = u8(); s.state = f & 3; s.swing = !!(f & 4); s.face = f & 8 ? -1 : 1;
+    s.x = f32(); s.y = f32(); s.hp = f32();
+  });
+  list("zones", u16(), (z) => { z.id = u8(); z.kind = u8(); z.x = f32(); z.y = f32(); z.r = f32(); z.t = f32(); z.life = f32(); });
+  list("events", u16(), (e) => { e.seq = u32(); e.kind = u8(); e.arg = u8(); e.x = f32(); e.y = f32(); e.x2 = f32(); e.y2 = f32(); e.v = f32(); });
+  return world;
+}
+
+export function readHud3(bytes, offset, hud) {
+  const { u8, u32, f32 } = reader(bytes, offset);
+  hud.v3 = true;
+  const nt = u8();
+  hud.costs.length = nt;
+  for (let i = 0; i < nt; i++) hud.costs[i] = u32();
+  const ne = u8();
+  hud.preview.length = ne;
+  for (let i = 0; i < ne; i++) hud.preview[i] = u8();
+  hud.sel.specA = u32(); hud.sel.specB = u32();
+  hud.sel.buff = f32(); hud.sel.off = f32();
+  return hud;
+}
