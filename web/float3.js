@@ -399,7 +399,9 @@ function planInspect(ctx, f, it) {
       // stays under the thumb and grows as the tower makes way.
       const need = b ? b.bottom + PAD + h - dock.y : 0;
       if (stay.length && need > PAD && f.res?.side === "bottom-center" && !up("splash")) {
-        f.rising = !!H.board?.liftView?.(f.cell.col, f.cell.row, need + 4, ceiling(ctx) + PAD * 2, (n) => dock.y - n.bottom - PAD >= fair.height + 2);
+        const lift = (top) => !!H.board?.liftView?.(f.cell.col, f.cell.row, need + 4, ceiling(ctx) + top, (n) => dock.y - n.bottom - PAD >= fair.height + 2);
+        // where it can, keep a strip above the tower for passing notices
+        f.rising = lift(76) || lift(PAD * 2);
       }
     } else if (f.rising && !H.board.gliding()) f.rising = false;
     if (f.rising && stay.length) {
@@ -421,6 +423,15 @@ function planInspect(ctx, f, it) {
     }
     const core = sp.core, home = stay[0] || {};
     stay = [{ ...home, hard: core }, { ...home, hard: core, min: fair }, ...(stay.length ? [{ hard: core, min: fair }] : []), ...stay];
+  }
+  // and for a notice, which often answers a tap on the panel itself
+  const note = ["toast", "deed"].map((id) => byId[id]).find((n) => n?.on && up(n.id) && !(n.clock && n.clock.born !== "hud"));
+  if (note && stay.length && !up("splash")) {
+    const nh = natural(note).height + PAD * 2;
+    const band = (y) => [{ left: view.left, right: view.right, top: y, bottom: y + nh }];
+    const low = { width: w, height: min.height };
+    const above = ceiling(ctx) + PAD, give = [above + nh + PAD <= b.top ? band(above) : band(b.bottom + PAD)].flatMap((core) => [{ prefer: stay[0].prefer, reach: 0, hard: core, min: fair }, { prefer: stay[0].prefer, reach: 0, hard: core, min: low }]);
+    stay = [...give, ...stay];
   }
   const free = { hard: [], reach: Infinity, prefer: o.prefer, min: null };
   const tries = [...stay, {}, { min: { width: w, height: min.height } }, { min }];
@@ -461,7 +472,7 @@ function planToast(ctx, f, it) {
   if (layer !== "hud") return { prefer: ["top-center", "bottom-center"], step: 200 };
   const wide = !view.upright && !view.low;
   const spot = wide ? { x: view.right - 12, y: view.top + 12, ax: 1, ay: 0, side: "top-right" } : under(ctx, w);
-  return { prefer: [spot], hard: ctx.cells, stick: 160 };
+  return { prefer: [spot], hard: ctx.cells, stick: 160, then: [reflow(f, it), { scale: 0.8 }] };
 }
 function planDeed(ctx, f, it) {
   if (layer !== "hud") return { prefer: ["top-center", "bottom-center"], step: 200 };
