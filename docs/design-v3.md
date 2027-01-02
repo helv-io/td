@@ -12,6 +12,7 @@ TD v3 turns the game into a hand-painted medieval fantasy tower defense. This do
 | 4 | Mode select, Run mode entry, the Campaign overworld with stages, stars, and challenges, permanent unlocks, and Legendary mode tuned with the simulation |
 | 5 | Sign in with Google, the progress store in the container, and sync across devices |
 | 6 | Audio, UI polish, removal of the v2 rules and renderer, v3.0.0 release |
+| v3.1 | Rigged 3D creatures, wave banners, the Meteor sequence, and a 3D compendium viewer |
 
 All six milestones are done. Milestone 6 also added `/privacy` and `/terms` and the option to delete an account's data.
 
@@ -179,21 +180,32 @@ From wave 6 some monsters are elites. They have 30 percent more health, pay doub
 
 - Towers drop in with dust and overshoot, recoil when firing, and burst with gold sparks on upgrade.
 - Catapult and trebuchet arms swing and reload. Ballistas and bombards turn toward their target and recoil. Banners wave, crystals orbit, and vats bubble.
-- Creatures blend painted key poses for windups and strikes with a deformable mesh that carries each gait: a goblin's hop, an orc's stomp, a warg's gallop, a necromancer's glide, and wingbeats for flyers.
+- Every monster and soldier is a rigged 3D model with its own gait: a goblin's scamper, an orc's stomp, a warg's gallop, a necromancer's glide, and wingbeats for flyers. See [3D creatures](#3d-creatures).
 - Projectiles arc and trail. Impacts throw sparks, embers, ice shards, smoke, and debris, and leave brief scorch or frost marks.
-- Hits flash and nudge the target. Health bars show a trailing chip of recent damage, with small marks for burning, poison, and chill on sturdier foes and for cracked armor. Deaths topple in a puff of dust, flyers drop, skeletons scatter, and rams leave a wreck.
+- Hits flash and make the target flinch. Health bars show a trailing chip of recent damage, with small marks for burning, poison, and chill on sturdier foes and for cracked armor. The dead collapse and then burn away: knights crash onto their backs, flyers drop, skeletons scatter into bones, and rams cave in.
+- Each wave opens with a gilded crest carrying its number and a short sting. Dragon waves get a black iron crest with dragon heads, fire, and a red vignette. The last wave of a battle, and the champion who leads it in the campaign, get a crowned crimson crest. The crest never blocks input, and under reduced motion it only fades.
+- Meteor darkens the sky and drops a burning rock that slows just before it lands, then bursts with a flash, a shockwave, debris, and a smouldering crater. See [Meteor](#meteor).
 - The world stays alive between waves: flowing water, waterfall mist, chimney smoke, turning sails, torches, drifting leaves, birds, and cloud shadows.
 - Daylight sinks toward dusk as the campaign advances, and torches, windows, forges, and towers light the ground. Ironridge sheds autumn leaves and Frostmere snows. Endless runs pass through dusk and back to dawn every thirty waves.
 - Screen shake is short and can be turned off. Reduced motion stills ambient animation and removes shake and overshoot.
 
 ### Boss waves
 
-The Red Dragon arrives every fifth wave with an escort, its own music, and a larger health bar marked at two thirds and one third.
+The Red Dragon arrives every fifth wave with an escort, its own banner and music, and a larger health bar marked at two thirds and one third. When its fall ends a battle, the tally waits for it to hit the ground.
 
 - At two thirds it roars, which hastens its escort up behind it and calls bats. From then on it breathes fire that silences a tower for five seconds.
 - At one third it enrages: it moves faster, breathes more often, and scorches nearby soldiers.
 - No burst of damage skips a phase. The dragon always gets to roar and to try one breath.
 - Every ability winds up for 1.6 seconds with a warning on the ground. Meteor breaks the windup. Guard shields every tower for ten seconds, restores disabled ones, and heals soldiers. Once every five waves it also mends up to three lives, never past the starting count. A dragon that reaches the castle costs six lives.
+
+### Meteor
+
+The sequence lasts about two and a half seconds. The sky darkens and a sigil marks the target. The rock rushes in over 0.6 seconds, crawls for half a second just above the ground, and lands 1.3 seconds after the cast. The blast plays out slowly and the battle is back at full speed a second later.
+
+- The simulation resolves the strike on the frame it is cast, exactly as before. A windup broken by Meteor is broken at once, and the rules and balance tests are untouched.
+- While the rock falls, the renderer, the HUD, and the sound hold back the outcome. Survivors keep walking with the simulation and the doomed keep walking at the pace they had.
+- Slow motion only spaces out the fixed simulation steps. Under half a second of battle passes during the fall at any game speed. Opening a menu lands the rock at once.
+- Reduced motion shortens the fall and drops the slow motion, shake, and push of the camera, and softens the flash.
 
 ### Difficulty
 
@@ -425,6 +437,16 @@ Sign in with Google is optional. It opens from a portrait plaque on mode select,
 
 Every screen shares one kit of walnut plaques, parchment panels, and brass-rimmed buttons. The title sets the crest in the open sky of a painted valley, with a separate painting for upright screens. Settings gathers sound, music and effects volume, screen shake, graphics, and achievements. Quick Play lays the three hero maps side by side. Each battle opens with a title card and has a menu to resume, change settings, restart, or leave, and every mode ends on the same kind of spoils panel.
 
+### Compendium
+
+The compendium gives the whole screen to one entry. Entries sit in a rail on the left and details in a panel that folds away on the right. On upright phones both sit below the stage. Fullscreen hides everything but the stage and its controls.
+
+- Each monster is shown as the same 3D model the battle uses, standing on a diorama of the region where it belongs: a tile of that region's ground with a road, a gate, an archer tower, and a defender.
+- The camera turns freely around the vertical and tilts between 10 degrees below and 60 above the horizon. It never rolls, and zoom is clamped. Scenery between the camera and the monster fades.
+- Buttons play each animation. Showcase loops a short fight: the monster walks on, attacks, takes fire from the tower, falls, and returns. Fighters duel the defender, the troll crushes it, the ram batters the gate, flyers swoop, casters hurl spells, and the dragon burns the gate and its guard. The camera stays free throughout.
+- Towers are shown large in their painted form, at one scale across tiers so that upgrades are seen to grow.
+- Phones render the viewer at a lower resolution with a smaller shadow map and fewer particles, and the resolution drops further if frames run slow. Closing the compendium frees its graphics memory.
+
 ## Audio
 
 ### Music
@@ -454,7 +476,7 @@ Every prompt began with "instrumental, no vocals", and those for loops ended by 
 
 ### Sound effects
 
-97 effects in 170 takes are layered from CC0 recordings: real bows, swords, anvils, fire, and creatures, with horns, harp, and war drums from orchestral sample libraries. Synthesis only adds low thumps, air, and shimmer. Tonal cues share one key family. `tools/audio/build_sfx.py` masters each take to one loudness and packs them into a single sprite per format, under 2 MB. Every tower family and specialization has its own firing and impact sound, arrows clank off plate, and each monster falls in its own way. Horns and war drums call waves, and a dragon's inhale warns of its attack. Quiet ambience for each land, rain, and gale sits under the music.
+101 effects in 175 takes are layered from CC0 recordings: real bows, swords, anvils, fire, and creatures, with horns, harp, and war drums from orchestral sample libraries. Synthesis only adds low thumps, air, and shimmer. Tonal cues share one key family. `tools/audio/build_sfx.py` masters each take to one loudness and packs them into a single sprite per format, under 2 MB. Every tower family and specialization has its own firing and impact sound, arrows clank off plate, and each monster falls in its own way. Horns and war drums call waves, layered with a trumpet flourish or a gong as the banner lands. A dragon's inhale warns of its attack, and Meteor roars down before it bursts. Quiet ambience for each land, rain, and gale sits under the music.
 
 Combat sounds come from the same events the renderer draws, panned across the view. The engine limits how often and how many times one sound plays, thins crowds, and keeps room for important sounds.
 
@@ -480,19 +502,34 @@ Storybook gouache with chunky, slightly exaggerated proportions, seen from a ste
 - **UI.** Painted walnut plaques, brass and iron rims, parchment panels. Grenze, a sturdy roman with blackletter roots, sets all text.
 - **Camera.** The default view shows the painting exactly. Drag pans, pinch or wheel zooms, and two-finger or right drag tilts within a narrow range. Portrait phones open zoomed on the entrance half of the map, and painted forest above and below fills the screen.
 
+## 3D creatures
+
+The thirteen monsters, the treasure caravan, and four kinds of soldier are skinned meshes of 2,000 to 5,000 triangles with 20 to 40 bones. The Red Dragon has about 12,000 triangles and over 50 bones. Each has clips for walking, idling, attacking, flinching, and dying, and some add a spell, a roar, fire breath, or rising from bones.
+
+**Why real time.** Pre-rendering every clip from eight headings would take thousands of frames per creature set, far more texture memory than a phone should spend, and would still snap between headings. Drawing the models live costs about 7 MB of downloads for all eighteen, turns smoothly to any heading, blends between clips, stays sharp at any zoom, and lets the compendium show the very same models.
+
+- `web/foes3.js` reads the glTF files and bakes every clip into a texture of bone matrices. The GPU skins the meshes, with one instanced draw per kind.
+- Each frame the creatures in view are drawn into cells of one offscreen sheet. The battlefield lays those cells among its sprites, so creatures sort with towers and take the same shadows, tints, fades, and dark outline.
+- Past a budget of triangles, which shrinks with the graphics setting, creatures of one kind heading the same way march in three files, and each file is drawn once and shared. If that is still too much, each cell is redrawn every second or third frame while its creature keeps moving every frame. A horde of 120 mixed monsters costs about 180,000 triangles a frame on high and about 60,000 on low.
+- `web/anim3.js` picks the clip. Steps follow the ground covered, attacks are timed so the blow meets the simulation's hit, and spells split at their release to fill the simulation's windup. A monster that reaches the gate strikes it once.
+- Shading imitates gouache: a warm key with a soft edge, coloured shadows, a cool rim, and painted metal.
+
+The models are generated by Blender scripts in `tools/models/`. Bodies are sculpted from blended signed distance shapes, decimated, and bound to bones by the shapes that formed them. Armor and weapons are built as rigid pieces. Textures with ambient occlusion and edge wear are baked per model.
+
 ## Pipeline
 
 1. Sketch the layout and generate a 1280x720 master painting over it.
 2. Repaint four overlapping quadrants at higher detail and outpaint 400 px above and below. `tools/art/stitch.py` registers, color-matches, and blends them into a 2560x3040 painting.
 3. `tools/art/trace_road.py` snaps rough waypoints to the painted road. The result, the flight path, and the plots live in `tools/art/layouts/`, and `tools/art/gen_layout.py` compiles them to `layouts.blood`.
-4. Sprites are generated on a flat chroma background and glowing effects on black. `tools/art/cutout.py` cuts them, and `tools/art/pack.py` registers each creature's poses to one another and packs everything with procedural effects into one atlas.
+4. Sprites are generated on a flat chroma background and glowing effects on black. `tools/art/cutout.py` cuts them, `tools/models/stills.mjs` renders creature icons from the 3D models, and `tools/art/pack.py` packs everything with procedural effects into one atlas.
 5. `tools/gen_roster.py` holds every stat, description, and wave. It writes `roster.blood` for the simulation and `web/roster.js` for the interface.
 6. `battle.blood` simulates combat and reports hits, casts, and deaths as events. `wire3.blood` and `web/wire3.js` carry them to the browser.
-7. `web/painted.js` draws everything in a few WebGL2 batches. `web/battle3.js` stages combat, `web/field3.js` draws route markers, weather, and treasure, `web/anim3.js` animates creatures, `web/rig3.js` assembles siege engines, and `web/art3.js` holds sizes, anchors, and light positions. `web/ui3.js` builds the dock, specialization choices, wave preview, and compendium. `web/run3.js` builds the boon picks and the run interface.
+7. `web/painted.js` draws everything in a few WebGL2 batches. `web/battle3.js` stages combat, `web/field3.js` draws route markers, weather, and treasure, `web/foes3.js` and `web/anim3.js` draw and animate creatures, `web/meteor3.js` stages Meteor, `web/rig3.js` assembles siege engines, and `web/art3.js` holds sizes, anchors, and light positions. `web/ui3.js` builds the dock, specialization choices, wave preview, and compendium. `web/run3.js` builds the boon picks and the run interface.
 8. `balance.blood` holds the commander that plays maps headlessly. `sweep.blood` measures win rates with `blood run --release main`.
 9. `tools/campdefs.py` and the measured tuning in `tools/camptune.json` compile to `camp_defs.blood` and `web/campdefs.js`. `campaign.blood` runs campaign battles, `career.blood` simulates careers, `web/camp3.js` draws the menus, and `web/progress3.js` stores progress. `tools/art/menu.py` prepares the menu art.
 10. `server/` verifies Google sign-ins and stores progress. `web/merge3.js` holds the merge rules for both sides, `web/sync3.js` syncs in the background, and `web/account3.js` draws the account dialog.
 11. `web/game.js` runs the frame loop and input, `web/menu3.js` builds the remaining menus, `web/sound3.js` chooses sounds, and `web/audio3.js` plays them. `tools/audio/build_sfx.py` builds the sound effects and `tools/audio/import_music.py` installs music. `tools/art/brand.py` prepares the title art, logo, icons, and share image.
+12. `tools/models/build.py` builds the 3D models. `web/splash3.js` shows the wave banner from art prepared by `tools/art/splash.py`. `web/book3.js` runs the compendium viewer, `web/show3.js` directs its showcase, and `web/diorama3.js` draws it on ground painted by `tools/art/diorama.py`.
 
 ## Sources
 

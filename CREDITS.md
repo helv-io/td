@@ -5,7 +5,11 @@
 | Asset | Files | Source | License |
 | --- | --- | --- | --- |
 | Map paintings | `web/assets/v3/*.webp` | Generated for this project with AI image generation, stitched with `tools/art/stitch.py` | Original to this project |
-| Tower, monster, soldier, prop, and painted effect sprites | `web/assets/v3/atlas.webp`, `web/assets/v3/icons/` | Generated for this project with AI image generation, cut out with `tools/art/cutout.py` | Original to this project |
+| Rigged 3D monsters, soldiers, and diorama scenery | `web/assets/v3/foes/` | Built procedurally in Blender with `tools/models/` | Original to this project |
+| Monster icons | Creature stills in `web/assets/v3/atlas.webp` | Rendered from the 3D models with `tools/models/stills.mjs` | Original to this project |
+| Diorama ground | `web/assets/v3/dio/ground-*`, `side-*` | Composed from the map kit with `tools/art/diorama.py` | Original to this project |
+| Diorama backdrops, wave banners, viewer icons | `web/assets/v3/dio/back-*`, `web/ui/v3/splash/`, `web/ui/v3/view/` | Generated for this project with AI image generation | Original to this project |
+| Tower, prop, and painted effect sprites | `web/assets/v3/atlas.webp`, `web/assets/v3/icons/` | Generated for this project with AI image generation, cut out with `tools/art/cutout.py` | Original to this project |
 | Modular map kit: terrain swatches, props | `web/assets/v3/kit/` | Generated for this project with AI image generation, made tileable and packed with `tools/art/kit.py` | Original to this project |
 | Autotile transitions, road and river strips | `web/assets/v3/kit/auto.png`, `strips.webp` | Procedural, `tools/art/kit.py` | Original to this project |
 | Overworld, mode cards, Armory, reveal, Legendary, and account paintings | `web/assets/v3/realm/*.webp` | Generated for this project with AI image generation, prepared with `tools/art/menu.py` | Original to this project |

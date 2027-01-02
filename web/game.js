@@ -1,6 +1,6 @@
 // The host: loads the simulation, runs the frame loop, and ties the
 // battlefield, the HUD, the menus and sound together.
-import { Board, portrait } from "./board.js";
+import { Board } from "./board.js";
 import { Previews } from "./preview3.js";
 import { ROSTER_FOES, ROSTER_TOWERS } from "./roster.js";
 import { newWorld, readWorld, newHud, readHud, ACT, SFX, FOE, ABILITY, GEN_MAP, QUEST_MAP } from "./wire3.js";
@@ -12,6 +12,7 @@ import { runFromQuery, newSeed, runUrl, locked, buildRunUi, resetRunUi, hideRunU
 import { ui3Ready, towers3 as TOWERS, DOCK_ORDER, towerName, stats3, buildDock, buildInspect, paintInspect3, paintPreview3, resetPreview3, foeTip, fillBook3 } from "./ui3.js";
 import * as audio from "./audio3.js";
 import { BattleEar, cueOf, ambienceOf, REGION_CUES } from "./sound3.js";
+import { watchSplash, splashHolds, clearSplash } from "./splash3.js";
 
 const $ = (id) => document.getElementById(id);
 const query = new URLSearchParams(location.search);
@@ -52,7 +53,7 @@ const board = new Board(canvas);
 let wasm, handle = 0n, running = false, last = 0;
 let world = null, builtMap = -1, ended = false, battle = null;
 const worldScratch = newWorld(), hudScratch = newHud();
-let lastLives = null, lastGold = null, lastWave = 0;
+let finale = null, lastLives = null, lastGold = null, lastWave = 0;
 const seen = loadJSON("td.compendium.v3", { towers: [], enemies: [] });
 seen.towers ||= []; seen.enemies ||= [];
 
@@ -139,6 +140,7 @@ function refreshHud() {
   lastGold = hud.gold;
   text($("wave"), hud.maxWave ? `${hud.wave}/${hud.maxWave}` : `${hud.wave}`);
   if (hud.wave !== lastWave) { if (hud.wave > lastWave) bump($("wave").parentNode, "gain"); lastWave = hud.wave; }
+  watchSplash(hud, sfx);
   if (!hud.maxWave && hud.wave >= 25) unlockAch("endless");
 
   text(label($("btn-speed")), `${hud.speed || 1}x`);
@@ -174,7 +176,12 @@ function refreshHud() {
   paintInspect(hud);
   board.setBuildGrid(hud.selectedKind >= 0 || !!ghost);
 
-  if ((hud.phase === 1 || hud.phase === 2) && !ended) endBattle(hud);
+  if ((hud.phase === 1 || hud.phase === 2) && !ended) {
+    // let the last blow be seen before the tally covers it
+    running = false;
+    finale ??= performance.now() + (board.finale() || 0) * 1000;
+    if (performance.now() >= finale) endBattle(hud);
+  }
   if (running && world) {
     const quiet = camp.inDialog() || !$("compendium").hidden || !$("boons").hidden;
     audio.music(cueOf(hud), quiet ? 0.6 : paused ? 0.75 : 1);
@@ -256,7 +263,7 @@ function announce() {
     showToast({ [ABILITY.ROAR]: "The dragon draws breath to roar. Strike it with Meteor!", [ABILITY.BREATH]: "The dragon eyes a tower. Meteor or Guard!", [ABILITY.RAGE]: "The dragon is enraged!" }[boss.ability] || "", 2600, "warn");
   }
   bossCue = cue;
-  if (!$("boons").hidden || !$("toast").hidden || !$("quest-intro").hidden) return;
+  if (!$("boons").hidden || !$("toast").hidden || !$("quest-intro").hidden || splashHolds()) return;
   const next = nextCue();
   if (next) showToast(next, 4200);
   else if (debuts.length) showToast(foeTip(debuts.shift()), 4200);
@@ -303,23 +310,60 @@ async function buildField(w) {
   else camp.showIntro(`Quick Play, ${DIFFS[hud.diff]}`, MAPS[hud.map], hud.maxWave ? `${hud.maxWave} waves. ${hud.lives} lives.` : `Endless waves. ${hud.lives} lives.`);
 }
 
+// A falling meteor. The simulation has already struck; its outcome is kept
+// from the screen, the HUD and the speakers until the rock lands.
+let omen = null;
+function castMeteor(x, z) {
+  if (omen) landMeteor();
+  const before = world?.events.length ? world.events[world.events.length - 1].seq : 0;
+  point(x * 64, z * 64);
+  act(12);
+  omen = { seq: before, events: [], cues: takeCues() };
+  keepEvents(parseWorld());
+  board.meteor(x, z);
+  sfx("meteor_call");
+  if (!calm.matches) sfx("meteor_fall");
+}
+function keepEvents(w) {
+  for (const e of w?.events || []) if (e.seq > omen.seq) { omen.events.push({ ...e }); omen.seq = e.seq; }
+}
+function landMeteor() {
+  if (!omen) return;
+  const w = parseWorld();
+  keepEvents(w);
+  const { events, cues } = omen;
+  omen = null;
+  board.impactMeteor();
+  buzz(40);
+  if (!w) return;
+  world = w;
+  const live = w.events;
+  w.events = events.length ? events : live;
+  board.sync(lerpWorld(w, 1), 0);
+  const hud = refreshHud();
+  if (hud) ear.listen(w, hud, [...cues, ...takeCues()], hear);
+  w.events = live;
+}
+
 async function frame(ts) {
   const dt = last ? Math.min(0.05, Math.max(0, (ts - last) / 1000)) : 0.016;
   last = ts;
   const cpu0 = performance.now();
   if (handle && running && builtMap >= 0) {
-    simAccum += dt;
+    // slow motion only spaces the fixed steps further apart
+    simAccum += dt * board.pace;
     let steps = 0;
     while (simAccum >= SIM_STEP && steps < 4) {
       snapshotEnemies(world);
       wasm.td_tick(handle, SIM_STEP * 1000);
       simAccum -= SIM_STEP;
       steps++;
+      if (omen) keepEvents(parseWorld());
     }
     if (steps === 4) simAccum = Math.min(simAccum, SIM_STEP);
   }
   if (!$("map-max").hidden) drawScout(dt);
-  if (!battle || camp.inCampMenu()) {
+  if (!battle || camp.inCampMenu() || (!$("compendium").hidden && builtMap >= 0)) {
     // the menus cover the battlefield
     requestAnimationFrame(frame);
     return;
@@ -329,8 +373,13 @@ async function frame(ts) {
     try { await buildField(world); } catch { return; }
     world = parseWorld();
   }
-  if (world) {
-    board.sync(lerpWorld(world, Math.max(0, Math.min(1, simAccum / SIM_STEP))), dt);
+  const landed = board.tickMeteor(dt);
+  if (world && omen) {
+    keepEvents(world);
+    board.holdSync(world, dt * board.pace);
+    if (landed || !board.falling()) landMeteor();
+  } else if (world) {
+    board.sync(lerpWorld(world, Math.max(0, Math.min(1, simAccum / SIM_STEP))), dt * board.pace);
     const hud = refreshHud();
     const cues = takeCues();
     if (hud) ear.listen(world, hud, cues, hear);
@@ -346,6 +395,7 @@ async function frame(ts) {
 async function startGame(map, diff, seed, setup = []) {
   audio.unlockAudio();
   if (!wasm) await wasmReady;
+  omen = null; finale = null;
   if (handle) wasm.td_destroy(handle);
   const quest = map >= QUEST_MAP;
   const endless = !quest && setting("endless") ? 4 : 0;
@@ -366,6 +416,7 @@ async function startGame(map, diff, seed, setup = []) {
   }
   if (query.has("test")) window.__td = { act, point, tick: (ms) => wasm.td_tick(handle, ms), world: () => world, hud: () => hudScratch, read: parseWorld, readHud: parseHud };
   lastLives = lastGold = null; lastWave = 0;
+  clearSplash();
   wasm.td_tick(handle, 0);
   builtMap = -1; simAccum = 0; prevEnemy.length = 0;
   running = true;
@@ -392,6 +443,7 @@ function dropTools() {
   clearGhost(); endRally(); stopAiming();
   $("hint").hidden = true;
   $("toast").hidden = true;
+  clearSplash();
 }
 
 function endBattle(hud) {
@@ -430,6 +482,7 @@ function endBattle(hud) {
 }
 
 function leaveBattle() {
+  omen = null;
   running = false;
   hideRunUi();
   dropTools();
@@ -441,6 +494,7 @@ function leaveBattle() {
 }
 
 function openBattleMenu() {
+  landMeteor();
   if (!running || builtMap < 0 || camp.inDialog()) return;
   const hud = parseHud();
   if (!hud || hud.phase !== 0) return;
@@ -461,22 +515,24 @@ function openBattleMenu() {
 }
 
 // ---------- compendium ----------
-let portraitStop = null, portraitTurn = 0, bookHeld = false, bookFrom = null;
-async function showPortrait(kind, isEnemy, level) {
-  portraitStop?.();
-  portraitStop = null;
-  const turn = ++portraitTurn;
-  const stop = await portrait($("portrait"), kind, isEnemy, level);
-  if (turn !== portraitTurn) stop?.(); else portraitStop = stop;
-}
+let bookHeld = false, bookFrom = null, book = null, stepBook = null;
+const loadBook = () => import("./book3.js").then((m) => {
+  if (!book) { book = m; m.buildStage({ sfx, step: (d) => stepBook?.(d), quality: () => board.quality, shake: shakeAllowed }); }
+  return m;
+});
 function openBook() {
+  landMeteor();
   // hold the battle while the player reads up on counters
   bookHeld = running && hold(true);
   bookFrom = document.activeElement;
   endRally();
   sfx("book");
-  ui3Ready.then(() => fillBook3($("compendium-body"), showPortrait, camp.bookMarks(), () => sfx("page")));
   $("compendium").hidden = false;
+  Promise.all([ui3Ready, loadBook()]).then(([, m]) => {
+    if ($("compendium").hidden) return;
+    m.openStage();
+    stepBook = fillBook3($("compendium-body"), m.showEntry, camp.bookMarks(), () => sfx("page"), (k) => m.loreOf(k).lore);
+  }).catch((err) => console.warn("compendium", err));
   $("hud").hidden = true;
   $("btn-close-book").focus({ preventScroll: true });
 }
@@ -487,9 +543,7 @@ function closeBook() {
   $("hud").hidden = !battle;
   camp.bookClosed();
   if (bookHeld) { bookHeld = false; hold(false); }
-  portraitStop?.();
-  portraitStop = null;
-  portraitTurn++;
+  book?.closeStage();
   if (bookFrom?.isConnected) bookFrom.focus({ preventScroll: true });
 }
 
@@ -598,19 +652,16 @@ function bindCamera() {
 
 function onTap(hit) {
   if (aimingMeteor) {
-    point(hit.x * 64, hit.z * 64);
     const hud = parseHud();
     const ready = hud.quest ? hud.quest.charges > 0 : hud.gold >= 45;
-    act(12);
-    if (!ready) takeCues();
     stopAiming();
     endPrompt();
     board.clearMarks();
     if (!ready) { refuse("Meteor costs 45 gold."); return; }
-    board.meteor(hit.x, hit.z);
+    castMeteor(hit.x, hit.z);
     noteTutorial("meteor");
     unlockAch("meteor");
-    buzz(20);
+    buzz(12);
   } else if (rallying) {
     point(hit.x * 64, hit.z * 64);
     const find = () => parseWorld().towers.find((t) => t.id === hudScratch.selectedTower);
@@ -629,7 +680,11 @@ function onTap(hit) {
 function onKey(ev) {
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
   const key = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
-  if (!$("compendium").hidden) { if (key === "Escape") closeBook(); return; }
+  if (!$("compendium").hidden) {
+    if (book?.stageKey(ev)) ev.preventDefault();
+    else if (key === "Escape") closeBook();
+    return;
+  }
   if (!$("map-max").hidden) { if (key === "Escape") closeScout(); return; }
   if (!handle || !running || builtMap < 0 || camp.inDialog() || !$("boons").hidden) return;
   // a focused button answers Space and Enter itself
@@ -1026,7 +1081,6 @@ function bindUi() {
   press("btn-speed", () => { const hud = parseHud(); act(6, hud ? (hud.speed % 3) + 1 : 1); }, "toggle");
   press("btn-book", openBook, "");
   press("btn-close-book", closeBook, "");
-  $("compendium").addEventListener("click", (ev) => { if (ev.target.id === "compendium") closeBook(); });
   press("btn-menu", openBattleMenu, "");
   press("btn-wave", () => { act(5); noteTutorial("wave"); }, "");
   press("btn-meteor", aimMeteor, "");
@@ -1432,7 +1486,10 @@ async function boot() {
   wasmLoaded();
   $("title").classList.add("ready");
   if (direct) await startGame(direct.map, direct.diff, direct.seed);
-  else setTimeout(() => audio.warmAudio(), 800);
+  else {
+    setTimeout(() => audio.warmAudio(), 800);
+    if (!navigator.connection?.saveData) setTimeout(() => board.warm(), 2500);
+  }
   registerSW();
   requestAnimationFrame(frame);
 }

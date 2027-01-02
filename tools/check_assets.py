@@ -2,7 +2,7 @@
 """Stdlib checks for shipped assets: the precache list is current, referenced
 art and sound exist, generated sources are current, and game copy has no long
 dashes."""
-import glob, json, os, re, sys
+import glob, json, os, re, struct, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "web")
@@ -56,6 +56,39 @@ def check_audio(front):
     return errors
 
 
+def glb_meta(path):
+    """The notes tools/models/build.py leaves in a model, and its clip names."""
+    with open(path, "rb") as f:
+        head = f.read(20)
+        if head[:4] != b"glTF":
+            return None, []
+        doc = json.loads(f.read(struct.unpack_from("<I", head, 12)[0]))
+    meta = next((json.loads(n["extras"]["td"]) for n in doc.get("nodes", []) if "td" in n.get("extras", {})), None)
+    return meta, [a["name"] for a in doc.get("animations", [])]
+
+
+def check_models(units):
+    errors = []
+    show = read("web/show3.js")
+    props = set(re.findall(r'"(dio_\w+)"', show))
+    for k in sorted(set(units) | props):
+        path = f"{WEB}/assets/v3/foes/{k}.glb"
+        if not os.path.isfile(f"{ROOT}/tools/models/creatures/{k}.py"):
+            errors.append(f"missing source tools/models/creatures/{k}.py")
+        if not os.path.isfile(path):
+            errors.append(f"missing model {k}: run tools/models/build.py")
+            continue
+        meta, clips = glb_meta(path)
+        if not meta:
+            errors.append(f"{k}.glb is not a model built by tools/models/build.py")
+        elif k not in props:
+            errors += [f"{k}.glb lacks clip {c}" for c in ("walk", "idle", "attack", "hit", "death") if c not in clips]
+    regions = re.findall(r'"(\w+)"', re.search(r"export const REGIONS = \[(.*?)\]", show).group(1))
+    for r in regions:
+        errors += [f"missing diorama art {p}-{r}.webp" for p in ("ground", "side", "back") if not os.path.isfile(f"{WEB}/assets/v3/dio/{p}-{r}.webp")]
+    return errors
+
+
 def main():
     errors = []
     sw = read("web/sw.js")
@@ -63,7 +96,7 @@ def main():
         errors.append("the precache list in web/sw.js is stale: run python3 tools/precache.py")
 
     pages = [os.path.relpath(p, ROOT) for p in sorted(glob.glob(os.path.join(WEB, "*.js")) + glob.glob(os.path.join(WEB, "*.html")))]
-    front = "".join(read(p) for p in pages if p != "web/sw.js") + read("web/styles.css") + read("web/legal.css")
+    front = "".join(read(p) for p in pages if p != "web/sw.js") + "".join(read(os.path.relpath(p, ROOT)) for p in sorted(glob.glob(os.path.join(WEB, "*.css"))))
     used = set(re.findall(r'(/(?:assets|ui|icons|fonts)/[\w/.-]+\.(?:webp|png|jpg|json|woff2))', front))
     used |= set(re.findall(r'"src": "([^"]+)"', read("web/manifest.webmanifest")))
     errors += [f"missing file {u}" for u in sorted(used) if not os.path.isfile(WEB + u)]
@@ -80,8 +113,9 @@ def main():
     if tower_keys != [t["key"] for t in gen_roster.TOWERS] or foe_keys != [e["key"] for e in gen_roster.ENEMIES]:
         errors.append("web/art3.js and tools/gen_roster.py list different rosters")
     need = [f"{k}-{t}" for k in tower_keys for t in range(5)]
-    need += re.findall(r'key: "(\w+)"', units)
-    code = "".join(read(f"web/{n}.js") for n in ("art3", "painted", "battle3", "field3", "rig3"))
+    need += foe_keys + re.findall(r'key: "(\w+)"', re.search(r"LOOT_ART = \[(.*?)\];", units).group(1))
+    errors += check_models(re.findall(r'key: "(\w+)"', units))
+    code = "".join(read(f"web/{n}.js") for n in ("art3", "painted", "battle3", "field3", "rig3", "meteor3", "diorama3"))
     need += re.findall(r'"((?:fx|p|r)-[a-z]+[0-9]?)"(?! \+)', code)
     errors += [f"missing icon for {k}" for k in tower_keys if not os.path.isfile(f"{WEB}/assets/v3/icons/{k}.webp")]
     errors += [f"atlas lacks sprite {k}" for k in sorted(set(need)) if k not in sprites]

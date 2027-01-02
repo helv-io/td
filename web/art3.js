@@ -139,26 +139,27 @@ export const TOWER_ART = [
   ] },
 ];
 
-// h: height of the base pose in core pixels. gait: steps per 100 px.
-// move: walk | stomp | gallop | glide | roll | flap | soar
-// Poses: `<key>` moves, `<key>_1` winds up, `<key>_2` strikes.
+// The creatures are rigged 3D models built by tools/models/build.py.
+// h: height on screen in core pixels, for bars and effects.
+// size: core pixels that the model's own `height` spans, when not h.
+// move: walk | stomp | gallop | glide | roll | flap | soar | dragon
 export const ENEMY_ART = [
-  { key: "goblin", h: 48, gait: 7, bob: 3.4, move: "walk", hop: 1 },
-  { key: "orc", h: 70, gait: 4, bob: 2.6, move: "stomp" },
-  { key: "bat", h: 42, gait: 9, bob: 4, fly: 46, move: "flap" },
-  { key: "knight", h: 68, gait: 4, bob: 2.2, move: "stomp", metal: true },
-  { key: "shaman", h: 62, gait: 5, bob: 2.2, move: "walk", aura: [0.55, 1.0, 0.45] },
-  { key: "dragon", h: 141, gait: 2.4, bob: 4, move: "dragon", boss: true, mouth: [[0.78, 0.4], [0.66, 0.2], [0.84, 0.43], [0.77, 0.4]] },
-  { key: "warg", h: 44, gait: 5, bob: 4, move: "gallop" },
-  { key: "shield", h: 62, gait: 4.5, bob: 2, move: "walk" },
-  { key: "wyvern", h: 77, gait: 5, bob: 6, fly: 62, move: "soar" },
-  { key: "ram", h: 77, gait: 6, bob: 1, move: "roll" },
-  { key: "necro", h: 70, gait: 3, bob: 2.5, move: "glide", aura: [0.75, 0.4, 1.0] },
-  { key: "skeleton", h: 53, gait: 6, bob: 2.6, move: "walk", bones: true },
-  { key: "troll", h: 92, gait: 3, bob: 3.4, move: "stomp", runes: [0.35, 0.85, 1.0] },
+  { key: "goblin", h: 46, move: "walk" },
+  { key: "orc", h: 68, move: "stomp" },
+  { key: "bat", h: 40, size: 36, fly: 62, move: "flap" },
+  { key: "knight", h: 66, size: 62, move: "stomp", metal: true },
+  { key: "shaman", h: 60, move: "walk", aura: [0.55, 1.0, 0.45] },
+  { key: "dragon", h: 120, size: 112, move: "dragon", boss: true },
+  { key: "warg", h: 44, move: "gallop" },
+  { key: "shield", h: 60, move: "walk" },
+  { key: "wyvern", h: 64, size: 50, fly: 84, move: "soar" },
+  { key: "ram", h: 74, size: 62, move: "roll" },
+  { key: "necro", h: 70, size: 62, move: "glide", aura: [0.75, 0.4, 1.0], melt: true },
+  { key: "skeleton", h: 52, move: "walk", bones: true },
+  { key: "troll", h: 92, size: 80, move: "stomp", runes: [0.35, 0.85, 1.0] },
 ];
 // Endless run extras, numbered after the roster.
-export const LOOT_ART = [{ key: "caravan", h: 66, gait: 6, bob: 1.4, move: "roll", loot: true }];
+export const LOOT_ART = [{ key: "caravan", h: 62, size: 56, move: "roll", loot: true }];
 export const foeArt = (kind) => ENEMY_ART[kind] || LOOT_ART[kind - ENEMY_ART.length] || ENEMY_ART[0];
 
 // One colour and mark per elite affix, in AFFIXES order.
@@ -174,13 +175,14 @@ export const AFFIX_ART = [null,
 AFFIX_ART[16] = { col: [1.0, 0.78, 0.25], mark: "p-skull", champ: true };
 
 // Barracks soldiers by barracks level.
-const SOLDIER = { key: "soldier", h: 44, gait: 7, bob: 2.4, move: "walk" };
-const GUARD = { key: "guard", h: 50, gait: 6, bob: 2.2, move: "walk", metal: true };
+const SOLDIER = { key: "soldier", h: 44, move: "walk" };
+const GUARD = { key: "guard", h: 50, move: "walk", metal: true };
 export const SOLDIER_ART = [
-  SOLDIER, { ...GUARD, h: 46 }, GUARD,
-  { key: "paladin", h: 55, gait: 5.5, bob: 2.2, move: "walk", metal: true, aura: HOLY },
-  { key: "berserker", h: 53, gait: 6.5, bob: 3, move: "walk" },
+  SOLDIER, { ...GUARD, h: 47 }, GUARD,
+  { key: "paladin", h: 55, move: "walk", metal: true, aura: HOLY },
+  { key: "berserker", h: 53, move: "walk" },
 ];
+export const MODEL_KEYS = [...new Set([...ENEMY_ART, ...LOOT_ART, ...SOLDIER_ART].map((a) => a.key))];
 
 export const towerIconUrl = (kind) => `/assets/v3/icons/${TOWER_ART[kind].key}.webp`;
 
