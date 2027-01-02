@@ -48,15 +48,11 @@ def check_audio(front):
     if len(table) != 12:
         errors.append("could not read the twelve cues of CUES in web/sound3.js")
     errors += [f"music.json lists unknown cue {n}" for n in music["cues"] if n not in table]
-    for n, (_, kin, old) in table.items():
+    for n in table:
         if n in music["cues"]:
             errors += both(f"{audio}/music/{n}")
-        elif os.path.exists(f"{audio}/music/{n}.ogg"):
+        else:
             errors.append(f"music cue {n} is not in music.json: run python3 tools/audio/import_music.py")
-        elif old and not any(k in music["cues"] for k in kin):
-            if old not in music["old"]:
-                errors.append(f"music cue {n} has nothing to play")
-            errors += both(f"{audio}/fallback/{old}")
     return errors
 
 

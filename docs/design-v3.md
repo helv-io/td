@@ -429,26 +429,28 @@ Every screen shares one kit of walnut plaques, parchment panels, and brass-rimme
 
 ### Music
 
-`CUES` in `web/sound3.js` gives each cue below a slot. `tools/audio/import_music.py` installs the files. Until a cue has its file it borrows from a neighboring cue, and failing that from the nearest v2 track. `unlock` falls back on a sound effect.
+`CUES` in `web/sound3.js` gives each cue below a slot, and `tools/audio/import_music.py` installs the files. The score was generated with ACE Music V1 Flash from the prompts in the table. Loops are cut to whole bars near -16 LUFS. Stingers are 10.5 second one-shots near -14 LUFS. Browsers get Opus, and Safari gets AAC.
 
-Loops crossfade. A loop that is left picks up where it stopped, except `boss`, which starts over. Campaign battles play their region's cue, and Legendary keeps its own theme through its dragons. `victory` and `defeat` replace the loop, and a run that sets a new best ends on `victory`. `unlock` plays over a lowered loop. The loop also steps back under menus and the biggest sounds.
+Each loop plays gaplessly from a Web Audio buffer, ending at the exact sample recorded in `music.json`. Loops crossfade when the scene changes. A loop that is left picks up where it stopped, except `boss`, which starts over. Campaign battles play their region's cue, and Legendary keeps its own theme through its dragons.
 
-Generate every cue as instrumental music with no vocals. Lengths are for the generated take. Loops are cut on the beat afterwards, so they should hold one tempo and steady energy from start to end. Deliver `.ogg` (Opus) and `.m4a` (AAC), loops near -16 LUFS and stingers near -14 LUFS.
+Stingers play over the lowered loop, which comes back as they end. After a battle the land's theme returns softly behind the spoils. A run that sets a new best ends on `victory`. `unlock` starts 1.15 seconds in, so its swell meets the reveal, and `defeat` ends at 8.7 seconds, where its phrase dies away. The loop also steps back under menus and the biggest sounds. The service worker keeps the music for offline play.
+
+Every prompt began with "instrumental, no vocals", and those for loops ended by asking for a steady tempo, even energy, and no fade out.
 
 | File | Plays | Length | Tempo and key | Prompt |
 | --- | --- | --- | --- | --- |
-| `menu` | Title and mode select | 90 s loop | 92 BPM, D major | instrumental, no vocals, noble medieval fantasy main theme, heroic french horn melody over lute and harp, warm strings, stately frame drums, storybook kingdom at golden hour, hopeful and grand, steady tempo, consistent energy throughout, no fade out |
-| `realm` | Campaign overworld | 90 s loop | 76 BPM, G major | instrumental, no vocals, calm medieval exploration music, gentle lute arpeggios, wooden flute melody, soft cello and harp, light tambourine, wandering across a painted kingdom map, peaceful and curious, steady tempo, consistent energy throughout, no fade out |
-| `armory` | Armory | 60 s loop | 84 BPM, A dorian | instrumental, no vocals, cozy medieval blacksmith workshop music, plucked lute and hurdy gurdy, low bassoon, soft rhythmic anvil taps and hand drum, warm and industrious, understated, steady tempo, consistent energy throughout, no fade out |
-| `greenvale` | Battles in the Green Vale | 120 s loop | 112 BPM, G mixolydian | instrumental, no vocals, lively medieval folk battle music, fiddle and tin whistle melody, strummed lute, bodhran and marching snare, orchestral strings, sunny summer valley defense, brave and playful, steady tempo, consistent energy throughout, no breakdown, no fade out |
-| `ironridge` | Battles on the Iron Ridge | 120 s loop | 100 BPM, D minor | instrumental, no vocals, heavy medieval highland battle music, driving low strings and hurdy gurdy drone, deep war drums, anvil percussion, bagpipe and horn melody, mountain forges in autumn, determined and rugged, steady tempo, consistent energy throughout, no breakdown, no fade out |
-| `frostmere` | Battles in the Frost Mere | 120 s loop | 104 BPM, E minor | instrumental, no vocals, wintry medieval fantasy battle music, nyckelharpa melody, icy harp and celesta, urgent staccato strings, frame drums and low horns, haunted frozen lake, tense and resolute, steady tempo, consistent energy throughout, no breakdown, no fade out |
-| `run` | Run mode battles | 120 s loop | 120 BPM, A minor | instrumental, no vocals, restless medieval roguelike adventure music, galloping fiddle and mandolin ostinato, shawm melody, hand percussion and war drums, mysterious journey into unknown wilds, sly and driving, steady tempo, consistent energy throughout, no breakdown, no fade out |
-| `boss` | Dragon waves | 90 s loop | 138 BPM, C minor | instrumental, no vocals, ferocious medieval orchestral dragon battle, pounding war drums and timpani, blaring low brass, frantic strings, wordless choir stabs, fire and fury, steady fast tempo, consistent energy throughout, no breakdown, no fade out |
-| `legendary` | Legendary gauntlet | 120 s loop | 128 BPM, B minor | instrumental, no vocals, epic dark medieval orchestral last stand, relentless string ostinato, massive war drums, heroic yet desperate brass theme, tolling bells, wordless choir, blood red dusk over the final siege, steady tempo, consistent energy throughout, no breakdown, no fade out |
-| `victory` | Battle won, or a new best run | 10 s stinger | 110 BPM, D major | instrumental, no vocals, short triumphant medieval victory fanfare, herald trumpets and horns, snare roll, lute strum, joyful final chord |
-| `defeat` | Battle lost | 10 s stinger | 60 BPM, D minor | instrumental, no vocals, short somber medieval defeat lament, solo cello and mournful horn, slow descending phrase, single low drum |
-| `unlock` | Unlock reveal | 10 s stinger | 100 BPM, G major | instrumental, no vocals, short magical medieval reward reveal, rising harp glissando, shimmering bells, bright brass swell into a glorious chord |
+| `menu` | Title and mode select | 89 s loop | 92 BPM, D major | noble medieval fantasy main theme, heroic french horn melody over lute and harp, warm strings, stately frame drums, storybook kingdom at golden hour, hopeful and grand |
+| `realm` | Campaign overworld | 92 s loop | 76 BPM, G major | calm medieval exploration music, gentle lute arpeggios, wooden flute melody, soft cello and harp, light tambourine, wandering across a painted kingdom map, peaceful and curious |
+| `armory` | Armory | 63 s loop | 84 BPM, A dorian | cozy medieval blacksmith workshop music, plucked lute and hurdy gurdy, low bassoon, soft rhythmic anvil taps and hand drum, warm and industrious, understated |
+| `greenvale` | Battles in the Green Vale | 118 s loop | 112 BPM, G mixolydian | lively medieval folk battle music, fiddle and tin whistle melody, strummed lute, bodhran and marching snare, orchestral strings, sunny summer valley defense, brave and playful |
+| `ironridge` | Battles on the Iron Ridge | 122 s loop | 100 BPM, D minor | heavy medieval highland battle music, driving low strings and hurdy gurdy drone, deep war drums, anvil percussion, bagpipe and horn melody, mountain forges in autumn, determined and rugged |
+| `frostmere` | Battles in the Frost Mere | 120 s loop | 104 BPM, E minor | wintry medieval fantasy battle music, nyckelharpa melody, icy harp and celesta, urgent staccato strings, frame drums and low horns, haunted frozen lake, tense and resolute |
+| `run` | Run mode battles | 118 s loop | 120 BPM, A minor | restless medieval roguelike adventure music, galloping fiddle and mandolin ostinato, shawm melody, hand percussion and war drums, mysterious journey into unknown wilds, sly and driving |
+| `boss` | Dragon waves | 90 s loop | 138 BPM, C minor | ferocious medieval orchestral dragon battle, pounding war drums and timpani, blaring low brass, frantic strings, wordless choir stabs, fire and fury |
+| `legendary` | Legendary gauntlet | 120 s loop | 128 BPM, B minor | epic dark medieval orchestral last stand, relentless string ostinato, massive war drums, heroic yet desperate brass theme, tolling bells, wordless choir, blood red dusk over the final siege |
+| `victory` | Battle won, or a new best run | 10.5 s stinger | 110 BPM, D major | short triumphant medieval victory fanfare, herald trumpets and horns, snare roll, lute strum, joyful final chord |
+| `defeat` | Battle lost | 10.5 s stinger | 60 BPM, D minor | short somber medieval defeat lament, solo cello and mournful horn, slow descending phrase, single low drum |
+| `unlock` | Unlock reveal | 10.5 s stinger | 100 BPM, G major | short magical medieval reward reveal, rising harp glissando, shimmering bells, bright brass swell into a glorious chord |
 
 ### Sound effects
 

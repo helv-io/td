@@ -218,17 +218,18 @@ async function audio(req) {
   return res;
 }
 
-// Fetches the audio this browser plays, one file at a time, and drops the rest.
-async function keep(list) {
+// Fetches the audio this browser plays, one file at a time, and drops the
+// rest. `spare` leaves music to be kept as it is played.
+async function keep(list, spare) {
   const want = new Set(list.map((u) => new URL(u, self.location.origin)).filter(isAudio).map((u) => u.href));
   const cache = await caches.open(AUDIO);
   for (const req of await cache.keys()) if (!want.has(req.url)) await cache.delete(req);
-  for (const u of want) await audio(new Request(u)).catch(() => {});
+  for (const u of want) if (!spare || !u.includes("/audio/music/")) await audio(new Request(u)).catch(() => {});
 }
 
 self.addEventListener("message", (event) => {
   if (event.data === "skipWaiting") self.skipWaiting();
-  else if (Array.isArray(event.data?.keep)) event.waitUntil(keep(event.data.keep));
+  else if (Array.isArray(event.data?.keep)) event.waitUntil(keep(event.data.keep, !!event.data.spare));
 });
 
 self.addEventListener("fetch", (event) => {

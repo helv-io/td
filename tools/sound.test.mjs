@@ -9,22 +9,20 @@ import { ROSTER_FOES, ROSTER_TOWERS } from "../web/roster.js";
 import { STAGES } from "../web/campdefs.js";
 import { newWorld, readWorld, newHud, readHud, EV, SFX, ACT, GEN_MAP, questId } from "../web/wire3.js";
 
-const track = { len: 60, gain: 1, v: "x" };
-const all = { cues: Object.fromEntries(Object.keys(CUES).map((k) => [k, track])), old: {} };
-const none = { cues: {}, old: Object.fromEntries(Object.values(CUES).filter((c) => c.old).map((c) => [c.old, track])) };
-
-test("every cue has something to play", () => {
+test("every cue is installed", () => {
   assert.equal(Object.keys(CUES).length, 12);
   const shipped = JSON.parse(readFileSync(new URL("../web/assets/audio/music/music.json", import.meta.url)));
   for (const name of Object.keys(CUES)) {
-    assert.ok(resolveCue(name, all).own);
-    assert.ok(resolveCue(name, none));
-    assert.ok(resolveCue(name, shipped), name);
-    for (const k of CUES[name].kin || []) assert.ok(CUES[k] && !CUES[k].once);
+    const s = resolveCue(name, shipped);
+    assert.ok(s, name);
+    assert.equal(s.url, `/assets/audio/music/${name}`);
+    assert.ok(s.once ? s.len > 1 && s.len < 30 : s.len > 30, name);
+    assert.ok(s.from < (s.to || s.len) && s.to <= s.len, name);
+    for (const e of ["ogg", "m4a"]) assert.ok(existsSync(new URL(`../web${s.url}.${e}`, import.meta.url)), `${name}.${e}`);
   }
-  assert.equal(resolveCue("armory", { cues: { menu: track }, old: none.old }).key, "music/menu");
-  assert.equal(resolveCue("unlock", none).sfx, "unlock");
-  assert.equal(resolveCue("nope", all), null);
+  assert.deepEqual(Object.keys(CUES).filter((n) => CUES[n].once), ["victory", "defeat", "unlock"]);
+  assert.equal(resolveCue("menu", { cues: {} }), null);
+  assert.equal(resolveCue("nope", shipped), null);
 });
 
 test("each battle gets its cue", () => {

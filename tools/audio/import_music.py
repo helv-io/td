@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fill the music slots of the game.
 
-usage: import_music.py [source_dir]
+usage: import_music.py [source_dir] [--trim CUE=FROM:TO ...]
 
 source_dir holds one file per cue, named after it: menu, realm, armory,
 greenvale, ironridge, frostmere, run, boss, legendary, victory, defeat,
@@ -11,34 +11,34 @@ should already loop seamlessly. Cues left out keep what they had.
 Files are copied to web/assets/audio/music/ untouched when they are already
 Opus or AAC at a sensible size. Loudness that strays from the target is made
 up at playback. web/assets/audio/music/music.json lists what is installed,
-and v2 tracks that no cue falls back on any more are removed.
+with the exact length of each loop so that padding added by a decoder is
+never played.
+
+--trim plays only part of a stinger, in seconds: --trim unlock=1.15: skips
+its opening and --trim defeat=:8.7 ends it early. The files stay whole.
+--trim CUE=: clears it.
 
 Without source_dir the manifest is rebuilt from the files in place.
 Needs ffmpeg and ffprobe.
 """
-import hashlib, json, os, re, shutil, subprocess, sys
+import argparse, hashlib, json, os, re, shutil, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-AUDIO = os.path.join(ROOT, "web", "assets", "audio")
-MUSIC, OLD = os.path.join(AUDIO, "music"), os.path.join(AUDIO, "fallback")
+MUSIC = os.path.join(ROOT, "web", "assets", "audio", "music")
 MANIFEST = os.path.join(MUSIC, "music.json")
 CODEC = {"ogg": "opus", "m4a": "aac"}
-ENCODE = {"ogg": ["-c:a", "libopus", "-b:a", "112k", "-vbr", "on"], "m4a": ["-c:a", "aac", "-b:a", "144k", "-movflags", "+faststart"]}
-MAX_KBPS = {"ogg": 160, "m4a": 200}
+ENCODE = {"ogg": ["-c:a", "libopus", "-b:a", "128k", "-vbr", "on"], "m4a": ["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"]}
+MAX_KBPS = {"ogg": 200, "m4a": 256}
 SOURCES = ("ogg", "opus", "m4a", "aac", "flac", "wav", "mp3")
+RATE = 48000
 
 
 def cues():
-    """The cue table of web/sound3.js: {name: (once, kin, old)}."""
+    """The cue table of web/sound3.js: {name: once}."""
     src = open(os.path.join(ROOT, "web", "sound3.js"), encoding="utf-8").read()
     table = src[src.index("export const CUES"):]
     table = table[:table.index("};")]
-    out = {}
-    for name, body in re.findall(r"^\s*(\w+): \{(.*)\},?$", table, re.M):
-        kin = re.search(r"kin: \[(.*?)\]", body)
-        old = re.search(r'old: "(\w+)"', body)
-        out[name] = ("once: true" in body, re.findall(r'"(\w+)"', kin.group(1)) if kin else [], old.group(1) if old else None)
-    return out
+    return {name: "once: true" in body for name, body in re.findall(r"^\s*(\w+): \{(.*)\},?$", table, re.M)}
 
 
 def probe(path):
@@ -50,24 +50,42 @@ def probe(path):
         sys.exit(f"{path}: not an audio file")
 
 
-def loudness(path):
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", path, "-af", "ebur128", "-f", "null", "-"], capture_output=True, text=True)
+def decoded(path):
+    """Seconds of audio in a file, counted in samples. The container's own
+    figure for Opus includes its pre-skip."""
+    n = 0
+    with subprocess.Popen(["ffmpeg", "-v", "error", "-i", path, "-f", "s16le", "-ac", "1", "-ar", str(RATE), "-"], stdout=subprocess.PIPE) as p:
+        while chunk := p.stdout.read(1 << 20):
+            n += len(chunk)
+    if p.returncode or not n:
+        sys.exit(f"{path}: cannot decode")
+    return n / 2 / RATE
+
+
+def loudness(path, start=0, end=0):
+    cut = (["-ss", str(start)] if start else []) + (["-to", str(end)] if end else [])
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", *cut, "-i", path, "-af", "ebur128", "-f", "null", "-"], capture_output=True, text=True)
     found = re.findall(r"I:\s+(-?[\d.]+) LUFS", r.stderr)
     return float(found[-1]) if found else -70.0
 
 
-def entry(base, once):
-    path = base + ".ogg" if os.path.exists(base + ".ogg") else base + ".m4a"
-    _, length, _ = probe(path)
-    lufs = loudness(path)
+def entry(name, once, start=0, end=0):
+    base = os.path.join(MUSIC, name)
+    path = base + ".ogg"
+    length = decoded(path)
+    lufs = loudness(path, start, end)
     off = (-14.0 if once else -16.0) - lufs
     gain = 1.0 if abs(off) < 1.0 else round(min(1.6, max(0.3, 10 ** (off / 20))), 3)
     h = hashlib.sha1()
     for ext in CODEC:
-        if os.path.exists(f"{base}.{ext}"):
-            h.update(open(f"{base}.{ext}", "rb").read())
-    print(f"  {os.path.relpath(base, AUDIO):24} {length:6.1f} s {lufs:6.1f} LUFS" + (f"  gain {gain}" if gain != 1 else ""))
-    return {"len": round(length, 4), "gain": gain, "v": h.hexdigest()[:8]}
+        h.update(open(f"{base}.{ext}", "rb").read())
+    print(f"  {name:10} {length:9.3f} s {lufs:6.1f} LUFS" + (f"  gain {gain}" if gain != 1 else "") + (f"  plays {start or 0} to {end or round(length, 2)}" if start or end else ""))
+    out = {"len": round(length, 6), "gain": gain, "v": h.hexdigest()[:8]}
+    if start:
+        out["from"] = start
+    if end:
+        out["to"] = end
+    return out
 
 
 def install(name, src, once):
@@ -88,50 +106,44 @@ def install(name, src, once):
             if c == codec and kbps <= MAX_KBPS[ext]:
                 shutil.copyfile(given, out)
                 continue
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", given or best, "-vn", "-map_metadata", "-1", "-ar", "48000", "-ac", "2", *ENCODE[ext], out], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", given or best, "-vn", "-map_metadata", "-1", "-ar", str(RATE), "-ac", "2", *ENCODE[ext], out], check=True)
     return True
 
 
 def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("src", nargs="?")
+    ap.add_argument("--trim", action="append", default=[], metavar="CUE=FROM:TO")
+    a = ap.parse_args()
     table = cues()
+    trims = {}
+    for t in a.trim:
+        m = re.fullmatch(r"(\w+)=([\d.]*):([\d.]*)", t)
+        if not m or not table.get(m[1]):
+            sys.exit(f"--trim {t}: expected a stinger and two times, as in unlock=1.2:")
+        trims[m[1]] = (float(m[2] or 0), float(m[3] or 0))
     os.makedirs(MUSIC, exist_ok=True)
-    if len(sys.argv) > 1:
-        src = sys.argv[1]
-        if not os.path.isdir(src):
-            sys.exit(f"{src} is not a directory")
-        for f in sorted(os.listdir(src)):
+    got = []
+    if a.src:
+        if not os.path.isdir(a.src):
+            sys.exit(f"{a.src} is not a directory")
+        for f in sorted(os.listdir(a.src)):
             stem, _, ext = f.rpartition(".")
             if ext.lower() in SOURCES and stem not in table:
                 print(f"  skipped {f}: no cue of that name")
-        got = [n for n, (once, _, _) in table.items() if install(n, src, once)]
+        got = [n for n, once in table.items() if install(n, a.src, once)]
         if not got:
-            sys.exit(f"no music found in {src}")
-    known = json.load(open(MANIFEST)) if os.path.exists(MANIFEST) else {}
-    man = {"cues": {}, "old": {}}
-    for n, (once, _, _) in table.items():
-        if os.path.exists(os.path.join(MUSIC, n + ".ogg")):
-            man["cues"][n] = entry(os.path.join(MUSIC, n), once)
-    need = {}
-    for n, (once, kin, old) in table.items():
-        if n in man["cues"]:
+            sys.exit(f"no music found in {a.src}")
+    known = json.load(open(MANIFEST))["cues"] if os.path.exists(MANIFEST) else {}
+    man = {"cues": {}}
+    for n, once in table.items():
+        if not os.path.exists(os.path.join(MUSIC, n + ".ogg")):
+            print(f"  {n} has no file")
             continue
-        lent = next((k for k in kin if k in man["cues"]), None)
-        print(f"  {n} has no file: " + (f"borrows {lent}" if lent else f"falls back on v2 {old}" if old else "plays a sound effect"))
-        if old and not lent:
-            need[old] = once
-    for old, once in need.items():
-        base = os.path.join(OLD, old)
-        if os.path.exists(base + ".ogg"):
-            man["old"][old] = known.get("old", {}).get(old) or entry(base, once)
-    if os.path.isdir(OLD):
-        for f in os.listdir(OLD):
-            if f.split(".")[0] not in man["old"]:
-                os.remove(os.path.join(OLD, f))
-        if not os.listdir(OLD):
-            os.rmdir(OLD)
+        was = {} if n in got else known.get(n, {})
+        man["cues"][n] = entry(n, once, *trims.get(n, (was.get("from", 0), was.get("to", 0))))
     with open(MANIFEST, "w") as f:
-        json.dump(man, f, indent=1)
-        f.write("\n")
+        f.write('{\n "cues": {\n' + ",\n".join(f'  "{n}": {json.dumps(e)}' for n, e in man["cues"].items()) + "\n }\n}\n")
     print(f"{len(man['cues'])} of {len(table)} cues installed")
 
 

@@ -25,7 +25,7 @@
 
 | Asset | Files | Source | License |
 | --- | --- | --- | --- |
-| Fallback music from v2 | `web/assets/audio/fallback/` | Generated for this project with ACE Music | Original to this project |
+| Music: nine loops and three stingers | `web/assets/audio/music/` | Generated for this project with ACE Music V1 Flash | Original to this project |
 | Sound effects and ambience | `web/assets/audio/fx/` | Layered from the CC0 recordings below with `tools/audio/build_sfx.py` | CC0 1.0 and original synthesis |
 
 ### Sound effect sources

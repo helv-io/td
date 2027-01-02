@@ -374,7 +374,7 @@ async function startGame(map, diff, seed, setup = []) {
   const hud = parseHud();
   audio.endSting(0.8);
   audio.music(cueOf(hud), 1);
-  audio.prepareMusic("victory", "defeat", ...(hud.quest ? ["unlock"] : []), "boss");
+  audio.prepareMusic("victory", "defeat", ...(hud.quest ? ["unlock"] : []), ...(cueOf(hud) === "legendary" ? [] : ["boss"]));
   $("title").hidden = true;
   $("map-max").hidden = true;
   $("toast").hidden = true;
@@ -399,6 +399,8 @@ function endBattle(hud) {
   const won = hud.phase === 1;
   dropTools();
   audio.ambience("");
+  // the land's own theme waits softly behind the spoils
+  audio.music(cueOf({ ...hud, waveActive: 0 }), 0.5);
   if (hud.quest) {
     audio.stinger(won ? "victory" : "defeat");
     const r = camp.questEnds(hud);
@@ -1057,7 +1059,7 @@ function bindUi() {
     title: () => { $("title").hidden = false; audio.music("menu", 1); startTitle(); },
     book: openBook,
     sfx, buzz,
-    music: (cue) => audio.music(cue, 1),
+    music: (cue, ...next) => { audio.music(cue, 1); audio.prepareMusic(...next); },
     stinger: (cue) => audio.stinger(cue),
     endStinger: () => audio.endSting(1.8),
     reload: reloadGame,
@@ -1254,8 +1256,9 @@ async function registerSW() {
     });
     $("btn-update").onclick = reloadGame;
     // keep the music for offline play, in the one format this browser uses
-    const ready = await navigator.serviceWorker.ready;
-    if (!navigator.connection?.saveData) setTimeout(() => audio.audioFiles().then((keep) => ready.active?.postMessage({ keep })).catch(() => {}), 6000);
+    const ready = await navigator.serviceWorker.ready, net = navigator.connection;
+    const spare = !!net?.saveData || net?.type === "cellular";
+    setTimeout(() => audio.audioFiles().then((keep) => ready.active?.postMessage({ keep, spare })).catch(() => {}), 6000);
   } catch { /* the game runs without it */ }
 }
 

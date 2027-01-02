@@ -59,7 +59,8 @@ function layer(id, cls, before) {
 // ---------- setup ----------
 let screens = {}, dialog = null, onAct = {}, menus = null;
 const SCREENS = ["modes", "realm", "armory", "quick"];
-const SCREEN_MUSIC = { modes: "menu", quick: "menu", realm: "realm", armory: "armory" };
+// The cue of each screen, then those likely to follow.
+const SCREEN_MUSIC = { modes: ["menu", "realm"], quick: ["menu"], realm: ["realm", "armory"], armory: ["armory", "unlock"] };
 // What each control sounds like. "" leaves the sound to its handler.
 const ACT_SOUND = {
   back: "back", close: "back", "m-stay": "back", "acct-stay": "back", campaign: "map", armory: "door", shop: "door", run: "page", quick: "page",
@@ -133,7 +134,7 @@ function show(name) {
   closeDialog();
   document.body.classList.toggle("in-menu", !!name);
   if (name !== "realm") stopFx();
-  if (name) { refreshSync(); H.music(SCREEN_MUSIC[name]); }
+  if (name) { refreshSync(); H.music(...SCREEN_MUSIC[name]); }
 }
 export function hideCamp() {
   show(null);

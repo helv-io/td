@@ -89,13 +89,13 @@ After adding or removing files under `web/`, run `python3 tools/precache.py` to 
 
 ## Audio
 
-`web/sound3.js` holds the twelve music cues and maps battle events to sound effects. To install music, put one file per cue in a directory, named after the cue (`menu.ogg`, `menu.m4a`, `boss.ogg`, and so on), and run:
+`web/sound3.js` holds the twelve music cues and maps battle events to sound effects. To replace music, put one file per cue in a directory, named after the cue (`menu.ogg`, `menu.m4a`, `boss.ogg`, and so on), and run:
 
 ```sh
 python3 tools/audio/import_music.py path/to/music
 ```
 
-It needs ffmpeg. Loops should already be cut to loop. A cue without a file borrows a neighboring cue or a v2 track. The cue table is in `docs/design-v3.md`.
+It needs ffmpeg. Loops should already be cut to loop. Cues left out keep their files. `--trim unlock=1.15:` or `--trim defeat=:8.7` plays only part of a stinger. The cue table is in `docs/design-v3.md`.
 
 Sound effects and ambience ship ready made in `web/assets/audio/fx/`. To rebuild them from their CC0 sources, with numpy, scipy, and ffmpeg installed:
 

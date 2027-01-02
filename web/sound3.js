@@ -6,34 +6,31 @@ import { STAGES } from "./campdefs.js";
 import { EV, FOE, ABILITY, CARAVAN } from "./wire3.js";
 
 // ---------- music ----------
-// Every cue has a slot in assets/audio/music/, filled by
-// tools/audio/import_music.py. Until its file arrives a cue borrows from the
-// nearest cue that has one (`kin`), and failing that from the v2 score (`old`)
-// or from a sound effect (`sfx`).
+// Every cue has its files in assets/audio/music/, installed by
+// tools/audio/import_music.py. Loops play until the scene changes. Stingers
+// (`once`) play through over a lowered loop, and `sfx` is the effect that
+// stands in for one when music cannot be heard.
 export const CUES = {
-  menu: { kin: ["realm"], old: "menu" },
-  realm: { kin: ["menu"], old: "menu" },
-  armory: { kin: ["realm", "menu"], old: "menu" },
-  greenvale: { kin: ["run"], old: "meadow" },
-  ironridge: { kin: ["run", "greenvale"], old: "desert" },
-  frostmere: { kin: ["run", "greenvale"], old: "snow" },
-  run: { kin: ["greenvale"], old: "meadow" },
-  boss: { kin: ["legendary"], old: "boss" },
-  legendary: { kin: ["boss"], old: "boss" },
-  victory: { once: true, old: "victory" },
-  defeat: { once: true, old: "defeat" },
+  menu: {},
+  realm: {},
+  armory: {},
+  greenvale: {},
+  ironridge: {},
+  frostmere: {},
+  run: {},
+  boss: {},
+  legendary: {},
+  victory: { once: true },
+  defeat: { once: true },
   unlock: { once: true, sfx: "unlock" },
 };
 
 // Finds what plays for a cue. `have` is the manifest written by the importer:
-// { cues: { name: { len, gain, v } }, old: { name: { len, gain, v } } }.
+// { cues: { name: { len, gain, v, from, to } } }.
 export function resolveCue(name, have) {
-  const cue = CUES[name];
-  if (!cue || !have) return null;
-  const slot = (dir, key, t) => ({ cue: name, key: `${dir}/${key}`, url: `/assets/audio/${dir}/${key}`, once: !!cue.once, own: dir === "music" && key === name, len: t.len || 0, gain: t.gain ?? 1, v: t.v || "" });
-  for (const k of [name, ...(cue.kin || [])]) if (have.cues?.[k]) return slot("music", k, have.cues[k]);
-  if (cue.old && have.old?.[cue.old]) return slot("fallback", cue.old, have.old[cue.old]);
-  return cue.sfx ? { cue: name, sfx: cue.sfx, once: true, own: false } : null;
+  const cue = CUES[name], t = have?.cues?.[name];
+  if (!cue || !t) return null;
+  return { cue: name, key: name, url: `/assets/audio/music/${name}`, once: !!cue.once, len: t.len || 0, gain: t.gain ?? 1, v: t.v || "", from: t.from || 0, to: t.to || 0 };
 }
 
 export const REGION_CUES = ["greenvale", "ironridge", "frostmere"];
