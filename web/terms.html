@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Terms | TD</title>
+  <meta name="description" content="The terms for playing TD.">
+  <meta name="theme-color" content="#1c110a">
+  <link rel="canonical" href="https://td.helv.io/terms">
+  <link rel="icon" href="/icons/v3/favicon.ico">
+  <link rel="stylesheet" href="/legal.css">
+</head>
+<body>
+  <header><a href="/"><img src="/ui/v3/logo.webp" alt="TD" width="84" height="82"></a><a class="back" href="/">Back to the game</a></header>
+  <main>
+    <h1>Terms</h1>
+    <p class="date">Updated January 2, 2027</p>
+    <p>TD is a free tower defense game I run at td.helv.io. Playing it means you accept these terms.</p>
+
+    <h2>The game</h2>
+    <p>It's offered as is. I can change it, take it offline, or shut it down. Gold, renown, and unlocks exist only inside the game and have no real value.</p>
+
+    <h2>Your account</h2>
+    <p>Signing in with Google is optional. It keeps your progress in sync across devices. Use your own account. You can stop and delete your data at any time, as the <a href="/privacy">privacy page</a> explains.</p>
+
+    <h2>Fair use</h2>
+    <p>Don't attack or overload the server, and don't try to reach anyone else's data. I may remove accounts or block traffic that does.</p>
+
+    <h2>Saves</h2>
+    <p>I try to keep synced progress safe, but I can't promise it will never be lost. Progress kept only in your browser goes away when the browser's data is cleared.</p>
+
+    <h2>No warranty</h2>
+    <p>The game comes with no guarantees. As far as the law allows, I'm not liable for any loss that comes from using it.</p>
+
+    <h2>Changes</h2>
+    <p>If these terms change, the new version goes on this page with a new date.</p>
+  </main>
+  <footer><a href="/privacy">Privacy</a><a href="/terms" aria-current="page">Terms</a></footer>
+  <script>
+    // opened beside a running game: go back to it
+    if (window.opener) for (const a of document.querySelectorAll('a[href="/"]')) a.onclick = (e) => { e.preventDefault(); window.close(); };
+  </script>
+</body>
+</html>

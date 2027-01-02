@@ -7,25 +7,32 @@ on:
 
 jobs:
   test-and-build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld llvm python3-pil ffmpeg
-          curl -fsSL https://blood-lang.org/install.sh | sh
+          sudo apt-get install -y clang lld llvm
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.30
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Pin Blood
         run: |
           blood --version
-          blood --version | grep -q "0.0.28"
+          blood --version | grep -q "0.0.30"
       - name: Test
-        run: blood test --all-reaching
-      - name: Build WASM and assets
         run: |
-          python3 tools/gen_art.py
-          python3 tools/gen_audio.py
+          python3 tools/check_assets.py
+          blood test --all-reaching
+          node --test server/*.test.mjs
+      - name: Build WASM
+        run: |
           blood build --target wasm32-unknown-unknown --emit cdylib -o web/td.wasm
+          node --test tools/*.test.mjs
       - name: Build image
         run: docker build -t td:ci .
+      - name: Smoke test image
+        run: sh tools/smoke.sh td:ci

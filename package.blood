@@ -1,7 +1,7 @@
 Package {
     name: "td"
-    version: "2.4.0"
-    toolchain: "0.0.28"
+    version: "3.0.0"
+    toolchain: "0.0.30"
     ffi: Ffi {
         symbols: [
             "td_create",
@@ -11,8 +11,6 @@ Package {
             "td_pointer",
             "td_hud_len",
             "td_hud_copy",
-            "td_draw_len",
-            "td_draw_copy",
             "td_sfx_len",
             "td_sfx_copy",
             "td_sfx_clear",

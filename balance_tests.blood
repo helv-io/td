@@ -1,0 +1,190 @@
+namespace td
+
+// Balance guards. The commander in balance.blood plays whole campaigns and
+// endless runs. Each plan below was checked to keep winning against monsters
+// with 8% more health, and each careless plan to keep losing with 10% less.
+// sweep.blood measures win rates over many builds.
+
+// A mixed build proven on each map.
+priv fn proven_plan(map_id: u32) -> Vec<u8> {
+    match map_id {
+        0 => [T_BARRACKS, T_ARCHER, T_MAGE, T_ARCHER, T_BALLISTA, T_BANNER, T_CATAPULT, T_ALCHEMIST, T_BALLISTA, T_MAGE, T_ARCHER, T_BALLISTA],
+        1 => [T_ARCHER, T_ALCHEMIST, T_MAGE, T_ARCHER, T_BALLISTA, T_CATAPULT, T_BARRACKS, T_ARCHER, T_BALLISTA, T_MAGE, T_CATAPULT, T_ALCHEMIST],
+        _ => [T_ARCHER, T_BARRACKS, T_MAGE, T_BALLISTA, T_CATAPULT, T_ARCHER, T_ALCHEMIST, T_BANNER, T_MAGE, T_MAGE, T_BALLISTA, T_ALCHEMIST],
+    }
+}
+
+priv fn campaign(map_id: u32, diff: u32, move mix: Vec<u8>, limit: u64) -> Game {
+    let g = new_game(map_id, diff, 5)
+    let c = commander(g, move mix, limit)
+    play_out(mut g, mut c, V3_WAVES)
+    g
+}
+
+priv fn report(g: Game) -> str {
+    "${g.map_id}/${g.difficulty}: ${if g.phase == PHASE_WIN { "win" } else { "loss" }} w${g.wave} lives ${g.lives} gold ${g.gold}"
+}
+
+priv fn expect_win(map_id: u32, diff: u32) {
+    let g = campaign(map_id, diff, proven_plan(map_id), 18)
+    if g.phase != PHASE_WIN { let _ = dbg(report(g)) }
+    assert g.phase == PHASE_WIN && g.wave == V3_WAVES
+    // the purse runs out before the board is full
+    assert g.gold < 600
+}
+
+priv fn expect_loss(map_id: u32, move mix: Vec<u8>, limit: u64) {
+    let g = campaign(map_id, 1, move mix, limit)
+    if g.phase != PHASE_LOSE { let _ = dbg(report(g)) }
+    assert g.phase == PHASE_LOSE
+}
+
+test "a mixed defense wins Greenvale on easy" {
+    expect_win(0, 0)
+}
+
+test "a mixed defense wins Greenvale on normal" {
+    expect_win(0, 1)
+}
+
+test "a mixed defense wins Greenvale on hard" {
+    expect_win(0, 2)
+}
+
+test "a mixed defense wins Ironridge on easy" {
+    expect_win(1, 0)
+}
+
+test "a mixed defense wins Ironridge on normal" {
+    expect_win(1, 1)
+}
+
+test "a mixed defense wins Ironridge on hard" {
+    expect_win(1, 2)
+}
+
+test "a mixed defense wins Frostmere on easy" {
+    expect_win(2, 0)
+}
+
+test "a mixed defense wins Frostmere on normal" {
+    expect_win(2, 1)
+}
+
+test "a mixed defense wins Frostmere on hard" {
+    expect_win(2, 2)
+}
+
+test "only ballistas cannot hold Greenvale on normal" {
+    expect_loss(0, [T_BALLISTA], 18)
+}
+
+test "only mages cannot hold Greenvale on normal" {
+    expect_loss(0, [T_MAGE], 18)
+}
+
+test "five towers cannot hold Greenvale on normal" {
+    expect_loss(0, proven_plan(0), 5)
+}
+
+test "only mages cannot hold Ironridge on normal" {
+    expect_loss(1, [T_MAGE], 18)
+}
+
+test "only archers cannot hold Ironridge on normal" {
+    expect_loss(1, [T_ARCHER], 18)
+}
+
+test "five towers cannot hold Ironridge on normal" {
+    expect_loss(1, proven_plan(1), 5)
+}
+
+test "only archers cannot hold Frostmere on normal" {
+    expect_loss(2, [T_ARCHER], 18)
+}
+
+test "only ballistas cannot hold Frostmere on normal" {
+    expect_loss(2, [T_BALLISTA], 18)
+}
+
+test "five towers cannot hold Frostmere on normal" {
+    expect_loss(2, proven_plan(2), 5)
+}
+
+test "the commander upgrades as it builds and takes part of the early bonus" {
+    let g = new_game(0, 1, 5)
+    let c = commander(g, mixed_plan(), 16)
+    play_out(mut g, mut c, 1)
+    let earned = g.earned
+    command(mut g, mut c)
+    call_wave(mut g)
+    let bonus = g.earned - earned
+    assert bonus > 0 && bonus < (V3_BREAK * 2.0).to_u32() / 2
+    play_out(mut g, mut c, 10)
+    let towers: u32 = 0
+    let ups: u32 = 0
+    let specs: u32 = 0
+    for k in g.b.keeps {
+        if !k.alive { continue }
+        towers += 1
+        ups += std.num.min(k.level, 3).to_u32()
+        if k.level >= 3 { specs += 1 }
+    }
+    assert towers >= 5 && towers <= 12
+    assert ups >= towers && specs >= 1
+}
+
+// Plays an endless run through its opening, where no wave may cost much.
+priv fn open_run(mut g: Game, mut c: Commander) {
+    for w in 1..=10u32 {
+        let before = g.lives
+        play_out(mut g, mut c, w)
+        assert g.phase == PHASE_PLAY && g.wave == w
+        assert before <= g.lives + 4
+    }
+    assert g.lives + 6 >= g.b.max_lives
+}
+
+priv fn survives_opening(seed: u64, depth: u32) {
+    let g = new_game(GEN_MAP + depth, 1, seed)
+    let c = commander(g, mixed_plan(), 16)
+    open_run(mut g, mut c)
+}
+
+priv fn falls_in_time(seed: u64, depth: u32) {
+    let g = new_game(GEN_MAP + depth, 1, seed)
+    let c = commander(g, mixed_plan(), 16)
+    open_run(mut g, mut c)
+    play_out(mut g, mut c, 40)
+    if g.phase != PHASE_LOSE || g.wave < 16 || g.wave > 34 { let _ = dbg(report(g)) }
+    assert g.phase == PHASE_LOSE
+    assert g.wave >= 16 && g.wave <= 34
+}
+
+test "endless run 101 at depth 0 opens safely and ends in range" {
+    falls_in_time(101, 0)
+}
+
+test "endless run 777 at depth 1 opens safely" {
+    survives_opening(777, 1)
+}
+
+test "endless run 2024 at depth 2 opens safely" {
+    survives_opening(2024, 2)
+}
+
+test "endless run 3 at depth 3 opens safely and ends in range" {
+    falls_in_time(3, 3)
+}
+
+test "endless run 11 at depth 4 opens safely" {
+    survives_opening(11, 4)
+}
+
+test "endless run 3 at depth 5 opens safely" {
+    survives_opening(3, 5)
+}
+
+test "endless run 11 at depth 6 opens safely and ends in range" {
+    falls_in_time(11, 6)
+}

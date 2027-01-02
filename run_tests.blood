@@ -1,0 +1,324 @@
+namespace td
+
+// Campaign lanes, the seeded generator, and the endless director.
+
+priv fn seeded(seed: u64, depth: u32) -> Game { new_game(GEN_MAP + depth, 1, seed) }
+
+priv fn same_bytes(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+priv fn clear_wave(mut g: Game) {
+    v3_start_wave(mut g, true)
+    g.spawn_i = g.spawns.len()
+    for i in 0..g.b.foes.len() { g.b.foes[i].alive = false }
+    run(mut g, 0.2)
+}
+
+priv fn roads_meet(g: Game) {
+    let end = lane_at(g.b, 0, lane_len(g.b, 0))
+    for l in 0..g.b.lanes {
+        let e = lane_at(g.b, l, lane_len(g.b, l))
+        assert std.f32.hypot(e.0 - end.0, e.1 - end.1) < 6.0
+    }
+}
+
+test "every campaign map is painted and its plots serve a road" {
+    for m in 0..MAP_COUNT {
+        assert is_painted(m)
+        let g = new_game(m, 1, 3)
+        assert g.plots.len() / 2 >= 12
+        for i in 0..g.plots.len() / 2 {
+            let d = road_gap(g.b, g.plots[i * 2], g.plots[i * 2 + 1])
+            assert d > 40.0 && d < keep_def(T_ARCHER, 0).range
+        }
+        roads_meet(g)
+    }
+    assert new_game(1, 1, 3).b.lanes == 2
+}
+
+test "monsters walk their own road" {
+    let g = new_game(1, 1, 3)
+    let i = spawn_on(mut g, E_GOBLIN, 1.0, 20.0, 1, 0).to_u64()
+    let p = lane_at(g.b, 1, 20.0)
+    assert std.f32.hypot(p.0 - g.b.foes[i].x, p.1 - g.b.foes[i].y) < 1.0
+    let q = lane_at(g.b, 1, 100.0)
+    let r = nearest_lane(g.b, q.0, q.1)
+    assert r.0 == 1 && std.f32.abs(r.1 - 100.0) < 8.0
+    run(mut g, 1.0)
+    let s = lane_at(g.b, 1, g.b.foes[i].dist)
+    assert g.b.foes[i].dist > 30.0 && std.f32.hypot(s.0 - g.b.foes[i].x, s.1 - g.b.foes[i].y) < 1.0
+}
+
+test "the same seed builds the same map" {
+    let a = generate(4242, gen_opts(2))
+    let b = generate(4242, gen_opts(2))
+    let c = generate(4243, gen_opts(2))
+    assert same_bytes(gen_wire(a), gen_wire(b))
+    assert !same_bytes(gen_wire(a), gen_wire(c))
+    assert a.plots.len() == b.plots.len() && a.plots[0] == b.plots[0]
+}
+
+test "generated maps are valid across many seeds and depths" {
+    let lanes = Vec.filled<u32>(4, 0)
+    let kinds = Vec.filled<u32>(7, 0)
+    let skies: u32 = 0
+    let dry: u32 = 0
+    for s in 0..60u64 {
+        let depth = (s % 7).to_u32()
+        let o = gen_opts(depth)
+        let m = generate(s * 7919 + 13, o)
+        assert validate(m) == 0
+        // the plain fallback layout should not be needed
+        assert m.tries < 40 && m.plots.len() / 2 == o.plots.to_u64()
+        assert m.props.len() > 40
+        lanes[gen_lanes(m).to_u64()] += 1
+        for i in 0..m.road.len() { kinds[seg_kind(m.road[i], m.river[i]).to_u64()] += 1 }
+        if m.sky.len() > 0 { skies += 1 } else { dry += 1 }
+        if s % 6 == 0 {
+            let g = new_run_game(m, 1)
+            roads_meet(g)
+            for i in 0..g.plots.len() / 2 {
+                assert can_place(g, g.cells[i * 2], g.cells[i * 2 + 1])
+                let d = road_gap(g.b, g.plots[i * 2], g.plots[i * 2 + 1])
+                assert d > 40.0 && d < keep_def(T_ARCHER, 0).range
+            }
+        }
+    }
+    assert lanes[1] > 0 && lanes[2] > 0 && lanes[3] > 0
+    for k in 1..7 { assert kinds[k] > 0 }
+    assert skies > 0 && dry > 0
+}
+
+test "the validator rejects broken maps" {
+    let m = generate(77, gen_opts(0))
+    let x = m.path_a[20]
+    let y = m.path_a[21]
+    let keep = m.plots[0]
+    let keep_y = m.plots[1]
+    m.plots[0] = x
+    m.plots[1] = y
+    assert validate(m) == BAD_PLOT_SPOT
+    m.plots[0] = keep
+    m.plots[1] = keep_y
+    m.props.push(Prop { kind: P_OAK, x, y: y + 10.0, s: 1.0 })
+    assert validate(m) == BAD_PROP
+    let _ = m.props.pop()?
+    assert validate(m) == 0
+    let _ = m.plots.pop()?
+    let _ = m.plots.pop()?
+    assert validate(m) == BAD_PLOTS
+    m.route_a[3] = m.route_a[0]
+    assert validate(m) == BAD_PATH
+}
+
+test "deeper maps are more complex" {
+    let a = gen_opts(0)
+    let b = gen_opts(6)
+    assert b.entrances > a.entrances && b.third > a.third && b.plots < a.plots
+}
+
+priv fn threat(g: Game, w: u32) -> f32 {
+    let t: f32 = 0.0
+    for s in run_wave(g, w) {
+        if s.kind != E_DRAGON && s.kind != E_CARAVAN { t += foe_threat(s.kind) * s.hp_mul * affix_cost(s.affix) }
+    }
+    t
+}
+
+test "the director is deterministic and ramps without end" {
+    let g = seeded(9, 3)
+    let a = run_wave(g, 14)
+    let b = run_wave(g, 14)
+    assert a.len() == b.len()
+    for i in 0..a.len() {
+        assert a[i].kind == b[i].kind && a[i].at == b[i].at && a[i].lane == b[i].lane && a[i].affix == b[i].affix
+    }
+    for s in [1u64, 2, 3, 4] {
+        g.b.run.seed = s
+        assert threat(g, 12) > threat(g, 2) * 3.0
+        assert threat(g, 27) > threat(g, 12) * 2.0
+        assert threat(g, 47) > threat(g, 27) * 2.0
+        // no wave before the late ramp more than doubles the one before
+        for w in 2..17u32 {
+            if w % 5 == 0 || w % 5 == 1 { continue }
+            assert threat(g, w) < threat(g, w - 1) * 2.2
+        }
+    }
+    assert run_growth(200) > run_growth(100) && run_armor(30) > run_armor(10) && run_haste(30) > run_haste(10)
+}
+
+test "the director introduces monsters gradually and uses every road" {
+    let g = seeded(5, 0)
+    g.b.lanes = 3
+    g.b.skies = true
+    for s in [5u64, 77, 1234, 99999] {
+        g.b.run.seed = s
+        let seen = Vec.filled<bool>(3, false)
+        let kinds = Vec.filled<bool>(V3_FOES.to_u64(), false)
+        let elites: u32 = 0
+        for w in 1..60u32 {
+            let plan = run_wave(g, w)
+            assert plan.len() > 0 && plan.len() < V3_MAX_FOES
+            assert (plan[0].kind == E_DRAGON) == (w % 5 == 0)
+            for i in 0..plan.len() {
+                let p = plan[i]
+                if i > 0 { assert p.at >= plan[i - 1].at }
+                assert p.lane < run_open(3, w, 0) && p.hp_mul > 0.0
+                if p.kind == E_CARAVAN { continue }
+                if w < 6 { assert p.affix == 0 }
+                if p.affix > 0 { elites += 1 }
+                if p.kind != E_DRAGON { assert run_debut(s, p.kind) <= w }
+                if w < 6 && p.kind != E_DRAGON { assert !foe_def(p.kind).heavy }
+                kinds[p.kind.to_u64()] = true
+                seen[p.lane.to_u64()] = true
+            }
+        }
+        for v in seen { assert v }
+        for v in kinds { assert v }
+        assert elites > 20
+    }
+    g.b.skies = false
+    for w in 1..30u32 {
+        for p in run_wave(g, w) { if p.kind != E_CARAVAN { assert !foe_def(p.kind).fly } }
+    }
+}
+
+test "weather and lucky events come and go" {
+    let kinds = Vec.filled<u32>(WEATHERS.to_u64(), 0)
+    let events = Vec.filled<u32>(3, 0)
+    for w in 1..400u32 {
+        let sky = run_weather(31, w, 0)
+        if w <= 5 { assert sky == W_CLEAR }
+        kinds[sky.to_u64()] += 1
+        events[run_event(31, w).to_u64()] += 1
+        if w % 5 == 0 { assert run_event(31, w) == 0 }
+    }
+    for k in kinds { assert k > 0 }
+    assert events[1] > 20 && events[2] > 20 && events[0] > events[1] + events[2]
+}
+
+test "elite affixes and weather change the fight" {
+    let g = seeded(8, 0)
+    g.wave = 1
+    let orc = run_foe(g, foe_def(E_ORC), 0)
+    assert run_foe(g, foe_def(E_ORC), X_HULKING).hp > orc.hp * 1.5
+    assert run_foe(g, foe_def(E_ORC), X_IRONCLAD).armor > orc.armor
+    assert run_foe(g, foe_def(E_ORC), X_SWIFT).speed > orc.speed
+    assert run_foe(g, foe_def(E_ORC), X_WARDED).resist > orc.resist
+    assert run_foe(g, foe_def(E_ORC), X_MENDING).regen > orc.regen
+    g.gold = 1000
+    let a = raise(mut g, 0, T_ARCHER, 0)
+    let m = raise(mut g, 1, T_MAGE, 0)
+    run_debug(mut g, W_FOG.to_i32())
+    assert keep_range(g.b.keeps[a]) < keep_def(T_ARCHER, 0).range
+    assert keep_range(g.b.keeps[m]) == keep_def(T_MAGE, 0).range
+    grant(mut g, B_LANTERN)
+    assert keep_range(g.b.keeps[a]) == keep_def(T_ARCHER, 0).range
+    run_debug(mut g, W_RAIN.to_i32())
+    assert run_foe(g, foe_def(E_ORC), 0).speed < orc.speed
+}
+
+test "a run starts basic and boons hold the next wave" {
+    let g = seeded(8, 0)
+    assert v3_allowed(g, T_ARCHER) && v3_allowed(g, T_MAGE) && v3_allowed(g, T_BARRACKS)
+    assert !v3_allowed(g, T_BALLISTA) && !v3_can_spec(g)
+    assert !v3_build(mut g, T_BALLISTA, g.cells[0], g.cells[1])
+    clear_wave(mut g)
+    assert g.b.run.offer.len() == 0
+    clear_wave(mut g)
+    assert g.b.run.offer.len() == 3
+    let o = g.b.run.offer.clone()
+    assert o[0] != o[1] && o[1] != o[2] && o[0] != o[2]
+    assert o[0] >= OFFER_TOWER
+    action_game(mut g, 5, 0)
+    run(mut g, 30.0)
+    assert !g.wave_active && g.wave == 2
+    action_game(mut g, 16, 0)
+    assert g.b.run.offer.len() == 0 && v3_allowed(g, o[0] - OFFER_TOWER)
+    run(mut g, 20.0)
+    assert g.wave == 3
+}
+
+test "the charter is offered by wave eight and offers stay full" {
+    let g = seeded(21, 0)
+    for w in 1..80u32 {
+        clear_wave(mut g)
+        if g.wave % 3 == 2 {
+            assert g.b.run.offer.len() == 3
+            if w == 8 { assert g.b.run.offer.contains(B_CHARTER) }
+            assert run_choose(mut g, 0)
+        }
+    }
+    assert v3_can_spec(g)
+}
+
+test "boons change towers and the economy" {
+    let g = seeded(8, 0)
+    g.gold = 10000
+    let i = raise(mut g, 0, T_ARCHER, 2)
+    assert !v3_upgrade(mut g, i, 1)
+    grant(mut g, B_WHETSTONE)
+    grant(mut g, B_SPYGLASS)
+    grant(mut g, B_HAMMER)
+    grant(mut g, B_CHARTER)
+    assert run_might(g, g.b.keeps[i]) > 1.1
+    assert keep_range(g.b.keeps[i]) > keep_def(T_ARCHER, 2).range
+    assert v3_cost(g, T_MAGE, 0) < keep_def(T_MAGE, 0).cost
+    assert v3_upgrade(mut g, i, 1)
+    // veterans keep training past their specialization
+    let before = run_might(g, g.b.keeps[i])
+    assert v3_upgrade(mut g, i, 0) && run_might(g, g.b.keeps[i]) > before
+    let gold = g.gold
+    grant(mut g, B_PURSE)
+    assert g.gold == gold + purse_gold(0)
+    let lives = g.lives
+    grant(mut g, B_GRAIL)
+    assert g.lives == lives + 5
+    for b in 0..BOONS { grant(mut g, b) }
+    let _ = raise(mut g, 1, T_BARRACKS, 0)
+    v3_start_wave(mut g, true)
+    run(mut g, 15.0)
+    build_world(mut g)
+    build_hud(mut g)
+    assert g.hud.len() > 100 && g.draw.len() > 200
+}
+
+test "chests and caravans pay out" {
+    let g = seeded(8, 0)
+    g.wave = 3
+    g.countdown = 60.0
+    run_debug(mut g, 11)
+    assert g.b.run.chest
+    let gold = g.gold
+    let prize = g.b.run.chest_gold
+    action_game(mut g, 17, 0)
+    assert g.gold == gold + prize && !g.b.run.chest
+    action_game(mut g, 17, 0)
+    assert g.gold == gold + prize
+    let c = foe_at(mut g, E_CARAVAN, 100.0)
+    wound(mut g, c, 99999.0, D_FIRE, false)
+    assert g.gold > gold + prize + 100
+    let lives = g.lives
+    let _ = foe_at(mut g, E_CARAVAN, lane_len(g.b, 0) - 2.0)
+    run(mut g, 1.0)
+    assert g.lives == lives && v3_living(g) == 0
+}
+
+test "a run ends only in defeat and the same seed replays it" {
+    let a = seeded(12, 1)
+    let b = seeded(12, 1)
+    assert a.endless
+    autoplay(mut a, 6)
+    autoplay(mut b, 6)
+    assert a.wave == 6 && a.gold == b.gold && a.kills == b.kills && a.b.run.score == b.b.run.score
+    assert a.b.run.unlocked == b.b.run.unlocked
+    a.lives = 1
+    let _ = foe_at(mut a, E_ORC, lane_len(a.b, 0) - 2.0)
+    run(mut a, 1.0)
+    assert a.phase == PHASE_LOSE
+}

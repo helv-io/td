@@ -1,0 +1,16 @@
+{
+ "cues": {
+  "menu": {"len": 88.695646, "gain": 1.0, "v": "ec604db6"},
+  "realm": {"len": 91.578937, "gain": 1.0, "v": "75d11e2c"},
+  "armory": {"len": 62.857146, "gain": 1.0, "v": "054504d5"},
+  "greenvale": {"len": 117.857146, "gain": 1.0, "v": "5700b241"},
+  "ironridge": {"len": 122.4, "gain": 1.0, "v": "148d38f9"},
+  "frostmere": {"len": 120.0, "gain": 1.0, "v": "7ef92219"},
+  "run": {"len": 118.0, "gain": 1.0, "v": "424bf694"},
+  "boss": {"len": 90.434792, "gain": 1.0, "v": "fc5edd46"},
+  "legendary": {"len": 120.0, "gain": 1.0, "v": "a208ee79"},
+  "victory": {"len": 10.5, "gain": 1.0, "v": "fcd22c9b"},
+  "defeat": {"len": 10.5, "gain": 1.0, "v": "6dfc495b", "to": 8.7},
+  "unlock": {"len": 10.5, "gain": 1.0, "v": "7a69e4e7", "from": 1.15}
+ }
+}

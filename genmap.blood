@@ -1,0 +1,1462 @@
+namespace td
+
+// Seeded map generator and validator. Maps are laid out on a coarse lattice
+// where every occupied cell holds one modular road or river piece. Geometry
+// here is in core pixels of the 1280x720 field; `GEN_SCALE` converts it to
+// simulation units.
+
+pub const GEN_SCALE: f32 = 0.8
+pub const GEN_W: i32 = 7
+pub const GEN_H: i32 = 4
+pub const GEN_SX: f32 = 172.0
+pub const GEN_SY: f32 = 140.0
+pub const GEN_OX: f32 = 124.0
+pub const GEN_OY: f32 = 170.0
+pub const GEN_ROAD: f32 = 22.0
+pub const GEN_RIVER: f32 = 30.0
+
+// terrain lattice for autotiling, covering the surround above and below
+pub const TER_CELL: f32 = 64.0
+pub const TER_W: u64 = 21
+pub const TER_H: u64 = 25
+pub const TER_OY: f32 = -408.0
+pub const TER_GRASS: u8 = 0
+pub const TER_DIRT: u8 = 1
+pub const TER_STONE: u8 = 2
+pub const TER_WATER: u8 = 3
+pub const TER_CLIFF: u8 = 4
+pub const TER_WOODS: u8 = 5
+
+// road pieces
+pub const SEG_NONE: u8 = 0
+pub const SEG_STRAIGHT: u8 = 1
+pub const SEG_CURVE: u8 = 2
+pub const SEG_TEE: u8 = 3
+pub const SEG_CROSS: u8 = 4
+pub const SEG_END: u8 = 5
+pub const SEG_BRIDGE: u8 = 6
+
+// ---------- deterministic dice ----------
+
+@derive(Copy)
+pub struct Dice {
+    pub s: u64 = 1
+}
+
+pub fn dice(seed: u64, stream: u64, n: u64) -> Dice {
+    Dice { s: std.rand.splitmix_mix(std.rand.splitmix_mix(seed ^ 0x9E3779B97F4A7C15u64) ^ std.rand.splitmix_word(stream + 101, n + 7)) }
+}
+
+@overflow(wrap)
+pub fn roll(mut d: Dice) -> u64 {
+    d.s = d.s + 0x9E3779B97F4A7C15u64
+    std.rand.splitmix_mix(d.s)
+}
+
+pub fn unit(mut d: Dice) -> f32 { (roll(mut d) >> 40).to_f32() / 16777216.0 }
+pub fn between(mut d: Dice, a: f32, b: f32) -> f32 { a + (b - a) * unit(mut d) }
+pub fn below(mut d: Dice, n: u64) -> u64 { if n == 0 { 0 } else { (roll(mut d) >> 16) % n } }
+pub fn chance(mut d: Dice, p: f32) -> bool { unit(mut d) < p }
+pub fn pick_i(mut d: Dice, lo: i32, hi: i32) -> i32 { lo + below(mut d, (hi - lo + 1).to_u64()).to_i32() }
+
+// ---------- data ----------
+
+// Difficulty scaling hooks. `gen_opts` derives them from depth; a later mode
+// may set any of them directly.
+@derive(Copy)
+pub struct GenOpts {
+    pub depth: u32 = 0
+    pub entrances: f32 = 0.3
+    pub third: f32 = 0.0
+    pub cross: f32 = 0.25
+    pub river: f32 = 0.8
+    pub flyers: f32 = 0.7
+    pub plots: u32 = 15
+    pub steps: i32 = 13
+    // 0 lets the seed choose the biome, otherwise biome + 1
+    pub look: u8 = 0
+}
+
+pub fn gen_opts(depth: u32) -> GenOpts {
+    let d = std.num.min(depth, 6).to_f32()
+    GenOpts {
+        depth,
+        entrances: std.f32.min(0.9, 0.3 + d * 0.2),
+        third: std.f32.clamp((d - 2.0) * 0.15, 0.0, 0.5),
+        cross: std.f32.min(0.6, 0.25 + d * 0.1),
+        river: 0.8,
+        flyers: std.f32.min(1.0, 0.7 + d * 0.15),
+        plots: 15 - std.num.min(depth / 2, 2),
+        steps: 13 - (std.num.min(depth, 4) / 2).to_i32(),
+    }
+}
+
+@derive(Copy)
+pub struct Prop {
+    pub kind: u8 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub s: f32 = 1.0
+}
+
+pub struct GenMap {
+    pub seed: u64
+    pub opts: GenOpts
+    pub biome: u8
+    pub nodes: Vec<f32>
+    pub road: Vec<u8>
+    pub river: Vec<u8>
+    pub route_a: Vec<i32>
+    pub route_b: Vec<i32>
+    pub route_c: Vec<i32>
+    pub path_a: Vec<f32>
+    pub path_b: Vec<f32>
+    pub path_c: Vec<f32>
+    // every stretch of road once, for drawing: flat points and point counts
+    pub stretches: Vec<f32>
+    pub stretch_n: Vec<u32>
+    pub stream: Vec<f32>
+    pub sky: Vec<f32>
+    pub plots: Vec<f32>
+    pub terrain: Vec<u8>
+    pub props: Vec<Prop>
+    // clear ground beside the road where treasure may appear
+    pub caches: Vec<f32>
+    pub tries: u32
+}
+
+// ---------- lattice ----------
+
+priv fn cid(c: i32, r: i32) -> i32 { r * GEN_W + c }
+priv fn ccol(i: i32) -> i32 { i % GEN_W }
+priv fn crow(i: i32) -> i32 { i / GEN_W }
+priv fn dcol(d: i32) -> i32 { match d { 1 => 1, 3 => -1, _ => 0 } }
+priv fn drow(d: i32) -> i32 { match d { 0 => -1, 2 => 1, _ => 0 } }
+priv fn inside(c: i32, r: i32) -> bool { c >= 0 && r >= 0 && c < GEN_W && r < GEN_H }
+priv fn stepc(i: i32, d: i32) -> i32 {
+    let c = ccol(i) + dcol(d)
+    let r = crow(i) + drow(d)
+    if inside(c, r) { cid(c, r) } else { -1 }
+}
+priv fn dir_to(a: i32, b: i32) -> i32 {
+    if b == a + 1 { 1 } else if b == a - 1 { 3 } else if b > a { 2 } else { 0 }
+}
+priv fn bit(d: i32) -> u8 { 1u8 << d.to_u8() }
+priv fn manhattan(a: i32, b: i32) -> i32 {
+    let x = ccol(a) - ccol(b)
+    let y = crow(a) - crow(b)
+    (if x < 0 { -x } else { x }) + (if y < 0 { -y } else { y })
+}
+
+pub fn seg_kind(mask: u8, wet: u8) -> u8 {
+    let n = std.u32.popcount(mask.to_u32())
+    if n == 0 { return SEG_NONE }
+    if n == 1 { return SEG_END }
+    if n == 3 { return SEG_TEE }
+    if n == 4 { return SEG_CROSS }
+    if wet > 0 { return SEG_BRIDGE }
+    if mask == 5 || mask == 10 { SEG_STRAIGHT } else { SEG_CURVE }
+}
+
+struct Search {
+    d: Dice
+    path: Vec<i32>
+    seen: Vec<u8>
+    block: Vec<bool>
+    goal: i32
+    wet: i32
+    lo: i32
+    hi: i32
+    budget: i32
+    cross: bool
+    crossed: bool
+}
+
+// axis a visited cell was crossed along: 1 vertical, 2 horizontal, 3 neither
+priv fn axis_at(path: [i32], cell: i32) -> u8 {
+    for i in 1..path.len() {
+        if path[i] == cell && i + 1 < path.len() {
+            let a = dir_to(path[i - 1], cell)
+            let b = dir_to(cell, path[i + 1])
+            if a == b { return if a % 2 == 0 { 1 } else { 2 } }
+            return 3
+        }
+    }
+    3
+}
+
+// One bridge makes a chokepoint, and no road crosses the river more than twice.
+priv fn bridge_ok(path: [i32], n: i32) -> bool {
+    let count: i32 = 0
+    for c in path {
+        if ccol(c) == ccol(n) {
+            count += 1
+            if count > 1 { return false }
+        }
+    }
+    true
+}
+
+priv fn search(mut s: Search, dir: i32, run: i32, forced: bool) -> bool {
+    s.budget -= 1
+    if s.budget < 0 { return false }
+    let cur = s.path[s.path.len() - 1]
+    let len = s.path.len().to_i32()
+    let left = manhattan(cur, s.goal)
+    if cur == s.goal { return len >= s.lo && (!s.cross || s.crossed) }
+    if len + left > s.hi { return false }
+    let keys: Vec<f32> = [0.0, 0.0, 0.0, 0.0]
+    for k in 0..4i32 {
+        let w = unit(mut s.d)
+        if k == dir { w += if run < 2 { 0.5 } else if run < 3 { 0.0 } else { -0.6 } }
+        if k == 3 { w -= 0.3 }
+        keys[k.to_u64()] = w
+    }
+    for _ in 0..4 {
+        let k: i32 = 0
+        for j in 1..4i32 {
+            if keys[j.to_u64()] > keys[k.to_u64()] { k = j }
+        }
+        keys[k.to_u64()] = -9.0
+        if forced && k != dir { continue }
+        if dir >= 0 && k == (dir + 2) % 4 { continue }
+        let n = stepc(cur, k)
+        if n < 0 || s.block[n.to_u64()] { continue }
+        if n == s.goal && k != 0 { continue }
+        // roads cross the river straight over a bridge
+        let wet = ccol(n) == s.wet
+        if wet && k % 2 == 0 { continue }
+        if wet && !bridge_ok(s.path, n) { continue }
+        let crossing = s.seen[n.to_u64()] > 0
+        if crossing {
+            if !s.cross || s.crossed || wet || s.seen[n.to_u64()] > 1 || s.path.len() < 7 { continue }
+            let ax = axis_at(s.path, n)
+            if ax == 3 || (ax == 1) == (k % 2 == 0) { continue }
+            let out = stepc(n, k)
+            if out < 0 || s.seen[out.to_u64()] > 0 || s.block[out.to_u64()] { continue }
+            let recent = false
+            for i in s.path.len() - 6..s.path.len() { if s.path[i] == n { recent = true } }
+            if recent { continue }
+            s.crossed = true
+        }
+        s.path.push(n)
+        s.seen[n.to_u64()] += 1
+        if search(mut s, k, if k == dir { run + 1 } else { 1 }, crossing || wet) { return true }
+        s.path.truncate(s.path.len() - 1)
+        s.seen[n.to_u64()] -= 1
+        if crossing { s.crossed = false }
+        if s.budget < 0 { return false }
+    }
+    false
+}
+
+priv fn turns(path: [i32]) -> i32 {
+    let t: i32 = 0
+    for i in 2..path.len() {
+        if dir_to(path[i - 2], path[i - 1]) != dir_to(path[i - 1], path[i]) { t += 1 }
+    }
+    t
+}
+
+// Prefers routes that sweep across the field in a few broad bends.
+priv fn route_score(path: [i32], wet: i32) -> f32 {
+    let score = -std.f32.abs(turns(path).to_f32() - 5.5) * 1.2
+    let rows: Vec<i32> = [0, 0, 0, 0]
+    let bridges: i32 = 0
+    for i in 0..path.len() {
+        rows[crow(path[i]).to_u64()] += 1
+        if ccol(path[i]) == wet { bridges += 1 }
+        for j in 0..i {
+            // rows sit closer than columns, so stacked runs leave little room
+            if i - j > 2 && manhattan(path[i], path[j]) == 1 {
+                score -= if ccol(path[i]) == ccol(path[j]) { 1.5 } else { 0.3 }
+            }
+        }
+    }
+    for r in rows { if r == 0 { score -= 2.5 } }
+    if bridges > 1 { score -= 5.0 }
+    // hairpins one row deep leave no room inside
+    for i in 3..path.len() {
+        if dir_to(path[i - 3], path[i - 2]) == (dir_to(path[i - 1], path[i]) + 2) % 4 { score -= 1.2 }
+    }
+    let run: i32 = 0
+    for i in 2..path.len() {
+        if dir_to(path[i - 2], path[i - 1]) == dir_to(path[i - 1], path[i]) { run += 1 } else { run = 0 }
+        if run >= 3 { score -= 1.5 }
+    }
+    score
+}
+
+// `wide` marks maps that will be mirrored, where the broad side of the keep
+// faces back across the field.
+priv fn castle_block(goal: i32, wide: bool) -> Vec<bool> {
+    let b = Vec.filled<bool>((GEN_W * GEN_H).to_u64(), false)
+    for r in 0..crow(goal) { b[cid(ccol(goal), r).to_u64()] = true }
+    if wide { for r in 0..=crow(goal) { b[cid(ccol(goal) - 1, r).to_u64()] = true } }
+    b
+}
+
+priv fn find_route(mut d: Dice, goal: i32, wide: bool, start: i32, first: i32, wet: i32, o: GenOpts, cross: bool) -> Vec<i32> {
+    let best: Vec<i32> = []
+    let top: f32 = -1.0e9
+    let found: u32 = 0
+    let n = (GEN_W * GEN_H).to_u64()
+    for _ in 0..24 {
+        let s = Search {
+            d: Dice { s: roll(mut d) }, path: [start], seen: Vec.filled<u8>(n, 0), block: castle_block(goal, wide),
+            goal, wet, lo: o.steps - 1 + (if cross { 3 } else { 0 }), hi: o.steps + 1 + (if cross { 5 } else { 0 }),
+            budget: 1200, cross, crossed: false,
+        }
+        s.seen[start.to_u64()] = 1
+        if search(mut s, first, 1, first >= 0) {
+            let sc = route_score(s.path, wet) + unit(mut d)
+            if sc > top {
+                top = sc
+                best = s.path.clone()
+            }
+            found += 1
+            if found >= 8 { break }
+        }
+    }
+    best
+}
+
+// Another road from a different edge that joins the main one early on.
+priv fn find_branch(mut d: Dice, main: [i32], other: [i32], goal: i32, wide: bool, wet: i32) -> Vec<i32> {
+    let n = (GEN_W * GEN_H).to_u64()
+    let used = Vec.filled<u8>(n, 0)
+    for c in main { used[c.to_u64()] += 1 }
+    for c in other { used[c.to_u64()] += 2 }
+    let block = castle_block(goal, wide)
+    let best: Vec<i32> = []
+    let top: f32 = -1.0e9
+    let third = other.len() > 0
+    let last = if third { main.len() * 2 / 3 } else { main.len() / 2 }
+    for _ in 0..40 {
+        let edge = below(mut d, 3)
+        let start = if third { cid(pick_i(mut d, 0, 3), pick_i(mut d, 0, GEN_H - 1)) } else if edge == 0 { cid(0, pick_i(mut d, 0, GEN_H - 1)) } else if edge == 1 { cid(pick_i(mut d, 0, 3), 0) } else { cid(pick_i(mut d, 0, 2), pick_i(mut d, 1, 2)) }
+        if used[start.to_u64()] > 0 || block[start.to_u64()] || ccol(start) == wet || manhattan(start, main[0]) < 2 { continue }
+        if other.len() > 0 && manhattan(start, other[0]) < 2 { continue }
+        let prev = Vec.filled<i32>(n, -2)
+        let queue: Vec<i32> = [start]
+        prev[start.to_u64()] = -1
+        let head: u64 = 0
+        let hit: i32 = -1
+        let spin = below(mut d, 4).to_i32()
+        while head < queue.len() && hit < 0 {
+            let cur = queue[head]
+            head += 1
+            for k in 0..4i32 {
+                let dir = (k + spin) % 4
+                let nx = stepc(cur, dir)
+                if nx < 0 || prev[nx.to_u64()] != -2 || block[nx.to_u64()] || ccol(nx) == wet { continue }
+                if used[nx.to_u64()] > 0 {
+                    if used[nx.to_u64()] == 1 || (third && used[nx.to_u64()] == 3) {
+                        for i in 2..last {
+                            // join from the side, never head on
+                            if main[i] == nx && dir != (dir_to(nx, main[i + 1]) + 2) % 4 { hit = nx }
+                        }
+                    }
+                    if hit >= 0 {
+                        prev[nx.to_u64()] = cur
+                        break
+                    }
+                    continue
+                }
+                prev[nx.to_u64()] = cur
+                queue.push(nx)
+            }
+        }
+        if hit < 0 { continue }
+        let br: Vec<i32> = []
+        let c = hit
+        while c >= 0 {
+            br.push(c)
+            c = prev[c.to_u64()]
+        }
+        br.reverse()
+        // lairs open toward the viewer or sideways, never behind themselves
+        if br.len() < 3 || br.len() > 7 || dir_to(br[0], br[1]) == 0 { continue }
+        let at: u64 = 0
+        for i in 0..main.len() { if main[i] == hit { at = i } }
+        let sc = -std.f32.abs(br.len().to_f32() - (at + 1).to_f32()) + unit(mut d)
+        if sc > top {
+            top = sc
+            for i in at + 1..main.len() { br.push(main[i]) }
+            best = br
+        }
+    }
+    best
+}
+
+priv fn link(mut mask: Vec<u8>, path: [i32]) {
+    for i in 1..path.len() {
+        let a = path[i - 1]
+        let b = path[i]
+        let k = dir_to(a, b)
+        mask[a.to_u64()] = mask[a.to_u64()] | bit(k)
+        mask[b.to_u64()] = mask[b.to_u64()] | bit((k + 2) % 4)
+    }
+}
+
+// ---------- geometry ----------
+
+pub fn node_at(m: GenMap, c: i32) -> (f32, f32) { (m.nodes[c.to_u64() * 2], m.nodes[c.to_u64() * 2 + 1]) }
+
+priv fn push_pt(mut out: Vec<f32>, x: f32, y: f32) {
+    let n = out.len()
+    if n >= 2 && std.f32.abs(out[n - 2] - x) < 0.01 && std.f32.abs(out[n - 1] - y) < 0.01 { return }
+    out.push(x)
+    out.push(y)
+}
+
+priv fn bend(mut out: Vec<f32>, a: (f32, f32), b: (f32, f32), c: (f32, f32)) {
+    for i in 0..=8 {
+        let t = i.to_f32() / 8.0
+        let u = 1.0 - t
+        push_pt(mut out, u * u * a.0 + 2.0 * u * t * b.0 + t * t * c.0, u * u * a.1 + 2.0 * u * t * b.1 + t * t * c.1)
+    }
+}
+
+priv fn mixp(a: (f32, f32), b: (f32, f32), t: f32) -> (f32, f32) { (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t) }
+
+// Pieces that pin the road in place. Between two of them the straight and
+// curved pieces flow into one sweeping stretch.
+priv fn pinned(kind: u8) -> bool { kind != SEG_STRAIGHT && kind != SEG_CURVE }
+
+// How far the road holds its heading on leaving a pinned piece.
+priv fn hold_len(kind: u8) -> f32 {
+    match kind {
+        3 => 26.0,
+        4 => 34.0,
+        6 => 78.0,
+        _ => 24.0,
+    }
+}
+
+priv fn toward(a: (f32, f32), b: (f32, f32), d: f32) -> (f32, f32) {
+    let n = std.f32.max(0.001, std.f32.hypot(b.0 - a.0, b.1 - a.1))
+    mixp(a, b, std.f32.min(0.45, d / n))
+}
+
+// Lays one stretch through the pieces of `route[i..=j]`.
+priv fn stretch(m: GenMap, route: [i32], i: u64, j: u64, wet: [u8]) -> Vec<f32> {
+    let a = node_at(m, route[i])
+    let z = node_at(m, route[j])
+    let ha = hold_len(seg_kind(m.road[route[i].to_u64()], wet[route[i].to_u64()]))
+    let hz = hold_len(seg_kind(m.road[route[j].to_u64()], wet[route[j].to_u64()]))
+    let raw: Vec<f32> = [a.0, a.1]
+    let s0 = toward(a, node_at(m, route[i + 1]), ha)
+    push_pt(mut raw, s0.0, s0.1)
+    for k in i + 1..j {
+        let p = node_at(m, route[k - 1])
+        let c = node_at(m, route[k])
+        let q = node_at(m, route[k + 1])
+        if dir_to(route[k - 1], route[k]) == dir_to(route[k], route[k + 1]) {
+            push_pt(mut raw, c.0, c.1)
+        } else {
+            // swing wide of the corner so the bend keeps its breadth
+            let mid = mixp(p, q, 0.5)
+            bend(mut raw, mixp(c, p, 0.5), mixp(c, mid, -0.7), mixp(c, q, 0.5))
+        }
+    }
+    let s1 = toward(z, node_at(m, route[j - 1]), hz)
+    push_pt(mut raw, s1.0, s1.1)
+    push_pt(mut raw, z.0, z.1)
+    let gap: f32 = 20.0
+    let pts = flat_even(raw, gap)
+    let n = pts.len() / 2
+    if n < 5 { return pts }
+    // drop a crowded last sample
+    if std.f32.hypot(pts[n * 2 - 2] - pts[n * 2 - 4], pts[n * 2 - 1] - pts[n * 2 - 3]) < gap * 0.5 {
+        pts[n * 2 - 4] = pts[n * 2 - 2]
+        pts[n * 2 - 3] = pts[n * 2 - 1]
+        pts.truncate(n * 2 - 2)
+        n -= 1
+    }
+    let home = pts.clone()
+    let free = Vec.filled<f32>(n, 0.0)
+    for k in 1..n - 1 {
+        let from_a = k.to_f32() * gap - ha
+        let from_z = (n - 1 - k).to_f32() * gap - hz
+        free[k] = std.f32.clamp(std.f32.min(from_a, from_z) / 50.0 + 0.3, 0.0, 1.0)
+    }
+    for _ in 0..90 {
+        for k in 1..n - 1 {
+            let w = free[k]
+            if w <= 0.0 { continue }
+            for o in 0..2u64 {
+                let at = k * 2 + o
+                let avg = (pts[at - 2] + pts[at + 2]) * 0.5
+                pts[at] += ((avg - pts[at]) * 0.6 + (home[at] - pts[at]) * 0.012) * w
+            }
+        }
+    }
+    pts
+}
+
+// Walks a route stretch by stretch. Stretches shared with an earlier route
+// are laid once and reused.
+priv fn trace(mut m: GenMap, route: [i32], wet: [u8], mut keys: Vec<i32>) -> Vec<f32> {
+    let out: Vec<f32> = []
+    if route.len() < 2 { return out }
+    let i: u64 = 0
+    while i + 1 < route.len() {
+        let j = i + 1
+        while j + 1 < route.len() && !pinned(seg_kind(m.road[route[j].to_u64()], wet[route[j].to_u64()])) { j += 1 }
+        let key = route[i] * 64 + route[i + 1]
+        let at: u64 = 0
+        let found = false
+        for s in 0..keys.len() {
+            if keys[s] == key {
+                for k in 0..m.stretch_n[s].to_u64() { push_pt(mut out, m.stretches[at + k * 2], m.stretches[at + k * 2 + 1]) }
+                found = true
+                break
+            }
+            at += m.stretch_n[s].to_u64() * 2
+        }
+        if !found {
+            let pts = stretch(m, route, i, j, wet)
+            for k in 0..pts.len() / 2 { push_pt(mut out, pts[k * 2], pts[k * 2 + 1]) }
+            for v in pts { m.stretches.push(v) }
+            m.stretch_n.push((pts.len() / 2).to_u32())
+            keys.push(key)
+        }
+        i = j
+    }
+    out
+}
+
+// A slow bend over the whole field, so no road runs ruler straight. It is a
+// function of position alone, which keeps shared stretches and junctions joined.
+@derive(Copy)
+struct Swell {
+    p1: f32
+    p2: f32
+    p3: f32
+}
+
+priv fn swell(m: GenMap, s: Swell, wet: [u8], pts: [f32]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..pts.len() / 2 {
+        let x = pts[i * 2]
+        let y = pts[i * 2 + 1]
+        let k: f32 = 1.0
+        for c in 0..m.road.len() {
+            if m.road[c] == 0 { continue }
+            let kind = seg_kind(m.road[c], wet[c])
+            if kind != SEG_BRIDGE && kind != SEG_END { continue }
+            let n = node_at(m, c.to_i32())
+            let gap = std.f32.hypot(x - n.0, y - n.1)
+            k = std.f32.min(k, std.f32.clamp((gap - (if kind == SEG_BRIDGE { 80.0 } else { 10.0 })) / 120.0, 0.0, 1.0))
+        }
+        k = k * k * (3.0 - 2.0 * k)
+        out.push(x + (std.f32.sin(y * 0.012 + s.p1 + x * 0.004) * 16.0 + std.f32.sin(y * 0.021 + s.p3) * 6.0) * k)
+        out.push(y + (std.f32.sin(x * 0.011 + s.p2 + y * 0.005) * 14.0 + std.f32.sin(x * 0.019 + s.p3) * 5.0) * k)
+    }
+    out
+}
+
+pub fn flat_len(p: [f32]) -> f32 {
+    let acc: f32 = 0.0
+    for i in 1..std.num.max(p.len() / 2, 1) { acc += std.f32.hypot(p[i * 2] - p[i * 2 - 2], p[i * 2 + 1] - p[i * 2 - 1]) }
+    acc
+}
+
+// Evenly spaced points along a flat polyline.
+pub fn flat_even(p: [f32], gap: f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    if p.len() < 4 { return out }
+    out.push(p[0])
+    out.push(p[1])
+    let carry: f32 = 0.0
+    for i in 1..p.len() / 2 {
+        let ax = p[i * 2 - 2]
+        let ay = p[i * 2 - 1]
+        let bx = p[i * 2]
+        let by = p[i * 2 + 1]
+        let seg = std.f32.hypot(bx - ax, by - ay)
+        let at = gap - carry
+        while at <= seg {
+            out.push(ax + (bx - ax) * at / seg)
+            out.push(ay + (by - ay) * at / seg)
+            at += gap
+        }
+        carry = seg - (at - gap)
+    }
+    out.push(p[p.len() - 2])
+    out.push(p[p.len() - 1])
+    out
+}
+
+pub fn flat_gap(p: [f32], x: f32, y: f32) -> f32 {
+    let best: f32 = 1.0e12
+    for i in 0..p.len() / 2 {
+        let dx = p[i * 2] - x
+        let dy = p[i * 2 + 1] - y
+        let d = dx * dx + dy * dy
+        if d < best { best = d }
+    }
+    std.f32.sqrt(best)
+}
+
+priv fn catmull(p: [f32]) -> Vec<f32> {
+    let n = (p.len() / 2).to_i32()
+    let out: Vec<f32> = []
+    for i in 0..n - 1 {
+        for j in 0..8 {
+            let t = j.to_f32() / 8.0
+            for a in 0..2u64 {
+                let g0 = p[std.num.max(i - 1, 0).to_u64() * 2 + a]
+                let g1 = p[i.to_u64() * 2 + a]
+                let g2 = p[(i + 1).to_u64() * 2 + a]
+                let g3 = p[std.num.min(i + 2, n - 1).to_u64() * 2 + a]
+                out.push(0.5 * (2.0 * g1 + (g2 - g0) * t + (2.0 * g0 - 5.0 * g1 + 4.0 * g2 - g3) * t * t + (3.0 * g1 - g0 - 3.0 * g2 + g3) * t * t * t))
+            }
+        }
+    }
+    out.push(p[p.len() - 2])
+    out.push(p[p.len() - 1])
+    out
+}
+
+pub fn gen_lanes(m: GenMap) -> u8 {
+    if m.path_c.len() > 0 { 3 } else if m.path_b.len() > 0 { 2 } else { 1 }
+}
+
+pub fn gen_path(m: GenMap, lane: u8) -> Vec<f32> {
+    match lane {
+        0 => m.path_a.clone(),
+        1 => m.path_b.clone(),
+        _ => m.path_c.clone(),
+    }
+}
+
+// Samples of every road, without repeating shared stretches.
+priv fn all_roads(m: GenMap, gap: f32) -> Vec<f32> {
+    let out = flat_even(m.path_a, gap)
+    for l in 1..gen_lanes(m) {
+        let base = out.len()
+        let e = flat_even(gen_path(m, l), gap)
+        for i in 0..e.len() / 2 {
+            if flat_gap(out.view_of()[0..base], e[i * 2], e[i * 2 + 1]) < gap * 0.75 { break }
+            out.push(e[i * 2])
+            out.push(e[i * 2 + 1])
+        }
+    }
+    out
+}
+
+pub fn gen_gate(m: GenMap) -> (f32, f32) { (m.path_a[m.path_a.len() - 2], m.path_a[m.path_a.len() - 1]) }
+
+// ---------- terrain ----------
+
+pub fn terrain_at(m: GenMap, x: f32, y: f32) -> u8 {
+    let c = std.f32.clamp(std.f32.round(x / TER_CELL), 0.0, (TER_W - 1).to_f32()).to_u64()
+    let r = std.f32.clamp(std.f32.round((y - TER_OY) / TER_CELL), 0.0, (TER_H - 1).to_f32()).to_u64()
+    m.terrain[r * TER_W + c]
+}
+
+priv fn in_castle(m: GenMap, x: f32, y: f32, pad: f32) -> bool {
+    let g = gen_gate(m)
+    let dx = x - g.0
+    dx > -84.0 - pad && dx < 144.0 + pad && y < g.1 + 10.0 + pad && y > g.1 - 240.0 - pad
+}
+
+priv fn near_lair(m: GenMap, x: f32, y: f32, pad: f32) -> bool {
+    for l in 0..gen_lanes(m) {
+        let p = if l == 0 { (m.path_a[0], m.path_a[1]) } else if l == 1 { (m.path_b[0], m.path_b[1]) } else { (m.path_c[0], m.path_c[1]) }
+        if std.f32.abs(x - p.0) < 70.0 + pad && y < p.1 + 10.0 + pad && y > p.1 - 100.0 - pad { return true }
+    }
+    false
+}
+
+// Distance outside the playfield; positive in the framing woods.
+priv fn outside(x: f32, y: f32) -> f32 {
+    let dx = std.f32.abs(x - 640.0) - 490.0
+    let dy = std.f32.abs(y - 385.0) - 190.0
+    std.f32.hypot(std.f32.max(dx, 0.0), std.f32.max(dy, 0.0)) - 120.0 + std.f32.min(std.f32.max(dx, dy), 0.0)
+}
+
+priv fn lay_terrain(mut m: GenMap, mut d: Dice, roads: [f32], water: [f32]) {
+    let ph = between(mut d, 0.0, 6.28)
+    let ph2 = between(mut d, 0.0, 6.28)
+    let cliffy = between(mut d, 0.15, 0.6)
+    for r in 0..TER_H {
+        for c in 0..TER_W {
+            let x = c.to_f32() * TER_CELL
+            let y = TER_OY + r.to_f32() * TER_CELL
+            let wob = std.f32.sin(x * 0.011 + ph) * 26.0 + std.f32.sin(y * 0.017 + ph2) * 20.0
+            let o = outside(x, y) + wob
+            let t = TER_GRASS
+            if o > 10.0 && flat_gap(roads, x, y) > 110.0 {
+                let band = std.f32.sin(x * 0.007 + ph2 * 2.0) * 0.5 + 0.5
+                t = if o < 120.0 && y < 200.0 && band < cliffy && flat_gap(water, x, y) > 100.0 { TER_CLIFF } else { TER_WOODS }
+            }
+            m.terrain[r * TER_W + c] = t
+        }
+    }
+    // a paved forecourt before the castle
+    let g = gen_gate(m)
+    blob(mut m, g.0, g.1 + 20.0, 70.0, TER_STONE)
+    // bare earth at each lair
+    for l in 0..gen_lanes(m) {
+        let p = gen_path(m, l)
+        blob(mut m, p[0], p[1] + 10.0, 70.0, TER_DIRT)
+    }
+    // open ground away from the roads takes a pond or a patch of bare earth
+    let placed: u32 = 0
+    let want = 1 + below(mut d, 2).to_u32()
+    for _ in 0..80 {
+        if placed >= want { break }
+        let x = between(mut d, 140.0, 1140.0)
+        let y = between(mut d, 170.0, 580.0)
+        let gap = flat_gap(roads, x, y)
+        if gap < 130.0 || flat_gap(water, x, y) < 170.0 || in_castle(m, x, y, 90.0) || near_lair(m, x, y, 70.0) { continue }
+        if terrain_at(m, x, y) != TER_GRASS { continue }
+        let pond = gap > 175.0 && (placed == 0 || chance(mut d, 0.4))
+        if pond {
+            // snap to a tile centre so every pond is a full, rounded pool
+            blob(mut m, std.f32.floor(x / TER_CELL) * TER_CELL + 32.0, std.f32.floor((y - TER_OY) / TER_CELL) * TER_CELL + TER_OY + 32.0, 60.0, TER_WATER)
+        } else { blob(mut m, x, y, between(mut d, 45.0, 65.0), TER_DIRT) }
+        placed += 1
+    }
+}
+
+priv fn blob(mut m: GenMap, x: f32, y: f32, rad: f32, t: u8) {
+    for r in 0..TER_H {
+        for c in 0..TER_W {
+            let px = c.to_f32() * TER_CELL
+            let py = TER_OY + r.to_f32() * TER_CELL
+            if std.f32.hypot(px - x, (py - y) * 1.2) <= rad { m.terrain[r * TER_W + c] = t }
+        }
+    }
+}
+
+priv fn firm(t: u8) -> bool { t == TER_GRASS || t == TER_DIRT || t == TER_STONE }
+
+// ---------- plots ----------
+
+pub const PLOT_GAP: f32 = 60.0
+pub const PLOT_REACH: f32 = 150.0
+pub const PLOT_SPACE: f32 = 98.0
+
+priv fn plot_ok(m: GenMap, roads: [f32], water: [f32], x: f32, y: f32) -> bool {
+    if x < 75.0 || x > 1205.0 || y < 150.0 || y > 610.0 { return false }
+    // keep clear of the controls in the lower corners
+    if y > 560.0 && (x < 190.0 || x > 1040.0) { return false }
+    if in_castle(m, x, y, 30.0) || near_lair(m, x, y, 28.0) { return false }
+    if !firm(terrain_at(m, x, y)) { return false }
+    if terrain_at(m, x, y - 30.0) == TER_WATER || terrain_at(m, x - 30.0, y) == TER_WATER || terrain_at(m, x + 30.0, y) == TER_WATER || terrain_at(m, x, y + 24.0) == TER_WATER { return false }
+    if water.len() > 0 && flat_gap(water, x, y) < GEN_RIVER + 44.0 { return false }
+    let gap = flat_gap(roads, x, y)
+    gap >= PLOT_GAP + 3.0 && gap <= PLOT_REACH - 10.0
+}
+
+priv fn cover(p: [f32], x: f32, y: f32, r: f32) -> f32 {
+    let n: f32 = 0.0
+    for i in 0..p.len() / 2 {
+        let dx = p[i * 2] - x
+        let dy = p[i * 2 + 1] - y
+        if dx * dx + dy * dy < r * r { n += 1.0 }
+    }
+    n
+}
+
+priv fn lay_plots(mut m: GenMap, mut d: Dice, roads: [f32], water: [f32]) {
+    let coarse = all_roads(m, 24.0)
+    let sky = flat_even(m.sky, 24.0)
+    let cand: Vec<f32> = []
+    let y: f32 = 155.0
+    while y <= 606.0 {
+        let x: f32 = 75.0
+        while x <= 1205.0 {
+            let px = x + between(mut d, -8.0, 8.0)
+            let py = y + between(mut d, -8.0, 8.0)
+            if plot_ok(m, roads, water, px, py) {
+                let sc = cover(coarse, px, py, 170.0) + cover(sky, px, py, 160.0) * 0.5 + between(mut d, 0.0, 3.0)
+                // towers standing just below a road hide it
+                if flat_gap(roads, px, py - 50.0) < 34.0 { sc -= 6.0 }
+                if flat_gap(roads, px, py - 80.0) < 30.0 { sc -= 3.0 }
+                cand.push(px)
+                cand.push(py)
+                cand.push(sc)
+            }
+            x += 22.0
+        }
+        y += 22.0
+    }
+    // seed one plot per stretch of the main road so the whole route is served
+    let main = flat_even(m.path_a, 24.0)
+    let stretches: u64 = 6
+    for s in 0..stretches {
+        let i = ((s * 2 + 1) * (main.len() / 2)) / (stretches * 2)
+        take_plot(mut m, cand, main[i * 2], main[i * 2 + 1], 190.0)
+    }
+    for l in 1..gen_lanes(m) {
+        let e = flat_even(gen_path(m, l), 24.0)
+        take_plot(mut m, cand, e[16], e[17], 190.0)
+    }
+    if sky.len() > 0 {
+        for s in 1..4u64 {
+            let i = (s * (sky.len() / 2)) / 4
+            if cover(m.plots, sky[i * 2], sky[i * 2 + 1], 150.0) < 1.0 { take_plot(mut m, cand, sky[i * 2], sky[i * 2 + 1], 150.0) }
+        }
+    }
+    while m.plots.len() / 2 < m.opts.plots.to_u64() {
+        if !take_plot(mut m, cand, 640.0, 360.0, 5000.0) { break }
+    }
+}
+
+priv fn take_plot(mut m: GenMap, cand: [f32], x: f32, y: f32, r: f32) -> bool {
+    let best: i32 = -1
+    let top: f32 = -1.0e9
+    for i in 0..cand.len() / 3 {
+        let cx = cand[i * 3]
+        let cy = cand[i * 3 + 1]
+        if std.f32.hypot(cx - x, cy - y) > r { continue }
+        let gap = flat_gap(m.plots, cx, cy)
+        if gap < PLOT_SPACE + 2.0 { continue }
+        // spread out a little
+        let sc = cand[i * 3 + 2] + std.f32.min(gap, 260.0) * 0.04
+        if sc > top {
+            top = sc
+            best = i.to_i32()
+        }
+    }
+    if best < 0 { return false }
+    m.plots.push(cand[best.to_u64() * 3])
+    m.plots.push(cand[best.to_u64() * 3 + 1])
+    true
+}
+
+// ---------- props ----------
+
+// True when the body of a prop would cover a road sample or stand on it.
+pub fn prop_hides(p: Prop, roads: [f32]) -> bool {
+    let def = prop_def(p.kind)
+    let hw = def.w * p.s * 0.5
+    let h = if def.flat { 0.0 } else { def.h * p.s }
+    for i in 0..roads.len() / 2 {
+        let dx = std.f32.abs(roads[i * 2] - p.x)
+        let up = p.y - roads[i * 2 + 1]
+        if dx < hw + GEN_ROAD && up > -(GEN_ROAD + 8.0) && up < h + GEN_ROAD { return true }
+    }
+    false
+}
+
+priv fn near_bridge(m: GenMap, x: f32, y: f32, hw: f32, h: f32) -> bool {
+    for i in 0..m.road.len() {
+        if m.road[i] == 0 || m.river[i] == 0 { continue }
+        let b = node_at(m, i.to_i32())
+        if std.f32.abs(x - b.0) < 80.0 + hw && y > b.1 - 40.0 && y - h < b.1 + 60.0 { return true }
+    }
+    false
+}
+
+priv fn prop_clear(m: GenMap, roads: [f32], water: [f32], p: Prop, wet_ok: bool) -> bool {
+    let def = prop_def(p.kind)
+    let hw = def.w * p.s * 0.5
+    let h = def.h * p.s
+    if prop_hides(p, roads) { return false }
+    if !wet_ok && water.len() > 0 && flat_gap(water, p.x, p.y) < GEN_RIVER + hw * 0.7 + 6.0 { return false }
+    if near_bridge(m, p.x, p.y, hw, h) { return false }
+    if in_castle(m, p.x, p.y, hw * 0.6) || in_castle(m, p.x, p.y - h, 0.0) || near_lair(m, p.x, p.y, hw * 0.6 + (if h > 70.0 { 50.0 } else { 0.0 })) { return false }
+    for i in 0..m.plots.len() / 2 {
+        let dx = std.f32.abs(m.plots[i * 2] - p.x)
+        let up = p.y - m.plots[i * 2 + 1]
+        if def.flat {
+            if dx < 50.0 && std.f32.abs(up) < 40.0 { return false }
+        } else if dx < hw + 44.0 && up > -70.0 && up < h + 30.0 { return false }
+    }
+    for q in m.props {
+        let o = prop_def(q.kind)
+        let ow = o.w * q.s * 0.5
+        if std.f32.abs(q.x - p.x) < (hw + ow) * 0.85 && std.f32.abs(q.y - p.y) < (hw + ow) * 0.5 + 10.0 { return false }
+        // tall props should not stand in front of one another
+        if h > 70.0 && o.h * q.s > 70.0 && std.f32.abs(q.x - p.x) < (hw + ow) * 0.9 && std.f32.abs(q.y - p.y) < 95.0 { return false }
+    }
+    true
+}
+
+priv fn tree_for(mut d: Dice, biome: u8) -> u8 {
+    let r = below(mut d, 10)
+    if biome == 3 { return match r { 0 | 1 | 2 | 3 => P_PINE, 4 | 5 | 6 | 7 => P_PINE2, 8 => P_BIRCH, _ => P_OAK } }
+    if biome == 4 { return match r { 0 | 1 | 2 | 3 | 4 => P_MAPLE, 5 | 6 => P_BIRCH, 7 => P_PINE, 8 => P_PINE2, _ => P_GROVE } }
+    if biome == 1 {
+        return match r { 0 | 1 | 2 => P_MAPLE, 3 | 4 => P_BIRCH, 5 | 6 => P_PINE, 7 => P_PINE2, 8 => P_OAK, _ => P_GROVE }
+    }
+    match r { 0 | 1 | 2 => P_OAK, 3 => P_BIRCH, 4 | 5 => P_PINE, 6 => P_PINE2, 7 | 8 => P_GROVE, _ => if biome == 2 { P_PINE } else { P_OAK } }
+}
+
+priv fn try_prop(mut m: GenMap, mut d: Dice, roads: [f32], water: [f32], kind: u8, x0: f32, y0: f32, x1: f32, y1: f32, tries: u32) -> bool {
+    for _ in 0..tries {
+        let p = Prop { kind, x: between(mut d, x0, x1), y: between(mut d, y0, y1), s: between(mut d, 0.92, 1.08) }
+        if !firm(terrain_at(m, p.x, p.y)) && terrain_at(m, p.x, p.y) != TER_WOODS { continue }
+        if terrain_at(m, p.x, p.y - 60.0) == TER_WATER || terrain_at(m, p.x, p.y - 100.0) == TER_WATER && prop_def(kind).h > 70.0 || terrain_at(m, p.x - 50.0, p.y) == TER_WATER || terrain_at(m, p.x + 50.0, p.y) == TER_WATER || terrain_at(m, p.x, p.y + 40.0) == TER_WATER { continue }
+        if prop_clear(m, roads, water, p, false) {
+            m.props.push(p)
+            return true
+        }
+    }
+    false
+}
+
+priv fn put(mut m: GenMap, roads: [f32], water: [f32], kind: u8, x: f32, y: f32) -> bool {
+    let p = Prop { kind, x, y }
+    if !prop_clear(m, roads, water, p, false) { return false }
+    m.props.push(p)
+    true
+}
+
+priv fn dress(mut m: GenMap, mut d: Dice, roads: [f32], water: [f32]) {
+    let g = gen_gate(m)
+    // landmarks: castle and lairs sit on the road ends by design
+    m.props.push(Prop { kind: P_CASTLE, x: g.0, y: g.1 })
+    for l in 0..gen_lanes(m) {
+        let p = gen_path(m, l)
+        m.props.push(Prop { kind: if l == 0 { P_CAVE } else { P_CAMP }, x: p[0], y: p[1] })
+    }
+    for side in 0..2 {
+        let sx = if side == 0 { -1.0 } else { 1.0 }
+        let _ = put(mut m, roads, water, P_BANNER, g.0 + sx * 58.0, g.1 + 36.0)
+        let _ = put(mut m, roads, water, P_TORCH, g.0 + sx * 44.0, g.1 + 84.0)
+    }
+    // a watchtower guards the approach to the keep
+    let _ = try_prop(mut m, mut d, roads, water, P_TURRET, g.0 - 260.0, g.1 - 60.0, g.0 + 300.0, g.1 + 40.0, 20)
+
+    // a hamlet gathered in whatever open ground is left
+    let village: Vec<u8> = [P_COTTAGE, P_MILL, P_HOUSE, P_FARM, P_WELL, P_BARRELS, P_FENCE]
+    let homes: u32 = 0
+    let hx: f32 = -1.0
+    let hy: f32 = -1.0
+    for k in village {
+        if homes >= 5 { break }
+        if (k == P_MILL || k == P_FARM) && chance(mut d, 0.25) { continue }
+        if k == P_FENCE && homes == 0 { continue }
+        let ok = hx >= 0.0 && try_prop(mut m, mut d, roads, water, k, hx - 230.0, std.f32.max(170.0, hy - 160.0), hx + 230.0, std.f32.min(640.0, hy + 160.0), 50)
+        if !ok && homes < 3 { ok = try_prop(mut m, mut d, roads, water, k, 110.0, 180.0, 1170.0, 630.0, 60) }
+        if ok {
+            homes += 1
+            if hx < 0.0 {
+                hx = m.props[m.props.len() - 1].x
+                hy = m.props[m.props.len() - 1].y
+            }
+        }
+    }
+    // fences and torches along the way, a signpost at each junction
+    for c in 0..(GEN_W * GEN_H) {
+        let kind = seg_kind(m.road[c.to_u64()], m.river[c.to_u64()])
+        let n = node_at(m, c)
+        if kind == SEG_TEE || kind == SEG_CROSS {
+            for q in 0..4 {
+                let sx = if q % 2 == 0 { -56.0 } else { 56.0 }
+                let sy = if q < 2 { -42.0 } else { 66.0 }
+                if put(mut m, roads, water, if kind == SEG_TEE { P_SIGN } else { P_TORCH }, n.0 + sx, n.1 + sy) { break }
+            }
+        }
+        if kind == SEG_BRIDGE {
+            let _ = put(mut m, roads, water, P_TORCH, n.0 - 96.0, n.1 - 40.0)
+            let _ = put(mut m, roads, water, P_TORCH, n.0 + 96.0, n.1 - 40.0)
+        }
+        if kind == SEG_STRAIGHT && m.road[c.to_u64()] == 10 && chance(mut d, 0.5) {
+            // the smoothed road may have drifted from its node
+            let gap = flat_gap(roads, n.0, n.1 - 56.0)
+            if gap < 66.0 { let _ = put(mut m, roads, water, P_FENCE, n.0, n.1 - 56.0) }
+        }
+    }
+    // river banks
+    let wn = water.len() / 2
+    let wi: u64 = 2
+    while wi + 2 < wn {
+        let x = water[wi * 2]
+        let y = water[wi * 2 + 1]
+        let tx = water[wi * 2 + 2] - water[wi * 2 - 2]
+        let ty = water[wi * 2 + 3] - water[wi * 2 - 1]
+        let tl = std.f32.max(0.001, std.f32.hypot(tx, ty))
+        if y > -300.0 && y < 1000.0 && flat_gap(roads, x, y) > 100.0 {
+            let side = if chance(mut d, 0.5) { -1.0 } else { 1.0 }
+            let nx = -ty / tl * side
+            let ny = tx / tl * side
+            let r = below(mut d, 7)
+            let off = if r == 2 { 12.0 } else { GEN_RIVER + (if r < 2 { 8.0 } else { 18.0 }) }
+            let kind = if r < 2 { P_REEDS } else if r == 2 { P_LILIES } else if r < 5 { P_ROCKS } else if r == 5 { P_MOSSROCKS } else { P_BOULDER }
+            let s = if r < 2 { between(mut d, 0.8, 1.2) } else if r == 2 { between(mut d, 0.7, 1.0) } else { between(mut d, 0.5, 0.7) }
+            let p = Prop { kind, x: x + nx * off, y: y + ny * off, s }
+            if !prop_hides(p, roads) && flat_gap(m.plots, p.x, p.y) > 58.0 && !near_bridge(m, p.x, p.y, 10.0, 20.0) { m.props.push(p) }
+        }
+        wi += 4 + below(mut d, 5)
+    }
+    // ponds: each is a block of four corners
+    for r in 0..TER_H - 1 {
+        for c in 1..TER_W - 1 {
+            let i = r * TER_W + c
+            if m.terrain[i] != TER_WATER || m.terrain[i - 1] == TER_WATER || (r > 0 && m.terrain[i - TER_W] == TER_WATER) { continue }
+            let x = c.to_f32() * TER_CELL + 32.0
+            let y = TER_OY + r.to_f32() * TER_CELL + 32.0
+            m.props.push(Prop { kind: P_LILIES, x: x - 22.0, y: y + 12.0, s: 0.8 })
+            if chance(mut d, 0.5) { m.props.push(Prop { kind: P_BOAT, x: x + 14.0, y: y - 4.0, s: 0.85 }) } else { m.props.push(Prop { kind: P_LILIES, x: x + 20.0, y: y - 10.0, s: 0.7 }) }
+            for q in [Prop { kind: P_REEDS, x: x - 52.0, y: y - 26.0 }, Prop { kind: P_REEDS, x: x + 46.0, y: y - 34.0, s: 0.9 }, Prop { kind: P_ROCKS, x: x + 62.0, y: y + 26.0, s: 0.6 }, Prop { kind: P_REEDS, x: x - 36.0, y: y + 52.0, s: 0.8 }] {
+                if !prop_hides(q, roads) && flat_gap(m.plots, q.x, q.y) > 55.0 { m.props.push(q) }
+            }
+        }
+    }
+    // copses and outcrops in the larger clearings, then small scatter
+    let big: Vec<u8> = [if m.biome >= 2 { P_PINES } else { P_COPSE }, P_MOSSROCKS, P_OAK, P_CRAG, P_OAK]
+    for k in big {
+        let kind = if k == P_OAK { tree_for(mut d, m.biome) } else { k }
+        if k == P_CRAG && chance(mut d, 0.5) { continue }
+        let _ = try_prop(mut m, mut d, roads, water, kind, 90.0, 170.0, 1190.0, 640.0, 30)
+    }
+    let small: Vec<u8> = [P_BUSH, P_BLOOM, P_BOULDER, P_ROCKS, P_STUMP, P_FLOWERS, P_FLOWERS, P_FLOWERS, P_BUSH, P_BLOOM, P_FLOWERS, P_FLOWERS, P_ROCKS, P_FLOWERS]
+    for k in small { let _ = try_prop(mut m, mut d, roads, water, k, 90.0, 150.0, 1190.0, 650.0, 25) }
+
+    // the boundary: one or two runs of palisade or wall, then dense woods
+    let edge = if chance(mut d, 0.6) { P_PALISADE } else { P_WALL }
+    let span = prop_def(edge).w - 6.0
+    for run in 0..3 {
+        let len = 2 + below(mut d, 3)
+        let x0 = between(mut d, 120.0, 1100.0 - len.to_f32() * span)
+        let y0 = if run == 2 { 705.0 } else { 118.0 }
+        let row: Vec<Prop> = []
+        for i in 0..len {
+            let p = Prop { kind: if edge == P_WALL && len == 3 && i == 1 { P_GATE } else { edge }, x: x0 + i.to_f32() * span, y: y0 }
+            if !prop_clear(m, roads, water, p, false) || terrain_at(m, p.x, p.y) == TER_CLIFF { break }
+            row.push(p)
+        }
+        if row.len() >= 2 {
+            if edge == P_WALL {
+                let last = row[row.len() - 1]
+                row.push(Prop { kind: P_TURRET, x: last.x + span * 0.5, y: y0 + 6.0 })
+            }
+            for p in row { if !prop_hides(p, roads) { m.props.push(p) } }
+            // back the far wall with trees so it sits in the treeline
+            if run < 2 {
+                let tx = x0 - 50.0
+                while tx < x0 + len.to_f32() * span {
+                    let p = Prop { kind: tree_for(mut d, m.biome), x: tx + between(mut d, -10.0, 10.0), y: y0 - between(mut d, 14.0, 30.0), s: between(mut d, 1.0, 1.3) }
+                    if !prop_hides(p, roads) && !in_castle(m, p.x, p.y, 30.0) && (water.len() == 0 || flat_gap(water, p.x, p.y) > GEN_RIVER + 36.0) { m.props.push(p) }
+                    tx += 58.0
+                }
+            }
+        }
+    }
+    // rocky ledges along the far rim
+    let lx = between(mut d, 0.0, 80.0)
+    while lx < 1320.0 {
+        let ly = between(mut d, 78.0, 104.0)
+        if terrain_at(m, lx, ly - 30.0) == TER_CLIFF {
+            let p = Prop { kind: if chance(mut d, 0.75) { P_LEDGE } else { P_CRAG }, x: lx, y: ly, s: between(mut d, 1.0, 1.3) }
+            let clear = !prop_hides(p, roads) && !in_castle(m, lx, ly, 90.0) && !near_lair(m, lx, ly, 80.0) && (water.len() == 0 || flat_gap(water, lx, ly) > 130.0)
+            let busy = false
+            for q in m.props { if q.kind >= P_COTTAGE && q.kind <= P_FENCE && std.f32.abs(q.x - lx) < 130.0 && q.y < 220.0 { busy = true } }
+            if clear && !busy { m.props.push(p) }
+        }
+        lx += between(mut d, 120.0, 160.0)
+    }
+    let y: f32 = -380.0
+    let row: u32 = 0
+    while y < 1180.0 {
+        let x: f32 = -20.0 + (row % 2).to_f32() * 34.0
+        while x < 1310.0 {
+            let px = x + between(mut d, -22.0, 22.0)
+            let py = y + between(mut d, -14.0, 14.0)
+            x += 66.0
+            let t = terrain_at(m, px, py)
+            if t != TER_WOODS && t != TER_CLIFF { continue }
+            if outside(px, py) < 20.0 && chance(mut d, 0.3) { continue }
+            if t == TER_CLIFF && py > 20.0 && chance(mut d, 0.7) { continue }
+            let kind = tree_for(mut d, m.biome)
+            if (py < -60.0 || py > 800.0) && chance(mut d, 0.18) { kind = if m.biome >= 2 || chance(mut d, 0.3) { P_PINES } else { P_COPSE } }
+            let p = Prop { kind, x: px, y: py, s: between(mut d, 0.9, 1.35) }
+            if py > 0.0 && py < 900.0 {
+                if prop_hides(p, roads) || in_castle(m, px, py, 30.0) || near_lair(m, px, py, 30.0) { continue }
+                if flat_gap(m.plots, px, py - 30.0) < 95.0 { continue }
+                let hit = false
+                for q in m.props {
+                    if ((q.kind >= P_COTTAGE && q.kind <= P_FENCE) || q.kind == P_LEDGE || q.kind == P_CRAG) && std.f32.abs(q.x - px) < 85.0 && py - q.y > (if q.kind == P_LEDGE { -10.0 } else { -40.0 }) && py - q.y < 80.0 { hit = true }
+                }
+                if hit { continue }
+            }
+            if water.len() > 0 && flat_gap(water, px, py) < GEN_RIVER + 36.0 { continue }
+            m.props.push(p)
+        }
+        y += 46.0
+        row += 1
+    }
+}
+
+// ---------- assembly ----------
+
+priv fn blank(seed: u64, o: GenOpts) -> GenMap {
+    let n = (GEN_W * GEN_H).to_u64()
+    GenMap {
+        seed, opts: o, biome: 0, nodes: Vec.filled<f32>(n * 2, 0.0), road: Vec.filled<u8>(n, 0), river: Vec.filled<u8>(n, 0),
+        route_a: [], route_b: [], route_c: [], path_a: [], path_b: [], path_c: [], stretches: [], stretch_n: [], stream: [], sky: [], plots: [],
+        terrain: Vec.filled<u8>(TER_W * TER_H, 0), props: [], caches: [], tries: 0,
+    }
+}
+
+priv fn mirror(route: [i32]) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for c in route { out.push(cid(GEN_W - 1 - ccol(c), crow(c))) }
+    out
+}
+
+priv fn attempt(seed: u64, o: GenOpts, k: u32) -> GenMap {
+    let m = blank(seed, o)
+    m.tries = k
+    let d = dice(seed, 11, k.to_u64() + o.depth.to_u64() * 1000)
+    let look = dice(seed, 12, 0)
+    m.biome = below(mut look, 3).to_u8()
+    if o.look > 0 { m.biome = o.look - 1 }
+    // features are rolled once per seed so retries keep the same character
+    let two = chance(mut look, o.entrances)
+    let three = two && chance(mut look, o.third)
+    let cross = chance(mut look, o.cross) && k < 12
+    let wet_on = chance(mut look, o.river) && k < 20
+    let fly = chance(mut look, o.flyers)
+    let flip = chance(mut look, 0.4)
+
+    let goal = cid(pick_i(mut d, if wet_on { 5 } else { 4 }, 6), if chance(mut d, 0.6) { 0 } else { 1 })
+    let wet = if wet_on { pick_i(mut d, 2, ccol(goal) - 2) } else { -1 }
+    let edge = below(mut d, 4)
+    let start = if edge < 3 { cid(0, pick_i(mut d, 0, 3)) } else { cid(pick_i(mut d, 0, 1), 0) }
+    let first: i32 = if edge < 3 { 1 } else { 2 }
+    let a = find_route(mut d, goal, flip, start, first, wet, o, cross)
+    if a.len() == 0 { return m }
+    let none: Vec<i32> = []
+    let b: Vec<i32> = if two { find_branch(mut d, a, none, goal, flip, wet) } else { [] }
+    if two && b.len() == 0 && k < 16 { return m }
+    let c: Vec<i32> = if three && b.len() > 0 { find_branch(mut d, a, b, goal, flip, wet) } else { [] }
+    if three && c.len() == 0 && k < 8 { return m }
+    if flip {
+        a = mirror(a)
+        b = mirror(b)
+        c = mirror(c)
+        goal = cid(GEN_W - 1 - ccol(goal), crow(goal))
+        if wet >= 0 { wet = GEN_W - 1 - wet }
+    }
+    link(mut m.road, a)
+    link(mut m.road, b)
+    link(mut m.road, c)
+
+    // nodes drift on a slow swell so the lattice does not show
+    let p1 = between(mut d, 0.0, 6.28)
+    let p2 = between(mut d, 0.0, 6.28)
+    for i in 0..(GEN_W * GEN_H) {
+        let col = ccol(i)
+        let row = crow(i)
+        let x = GEN_OX + col.to_f32() * GEN_SX
+        let y = GEN_OY + row.to_f32() * GEN_SY
+        let jx = std.f32.sin(row.to_f32() * 1.3 + p1 + col.to_f32() * 0.7) * 28.0 + between(mut d, -10.0, 10.0)
+        let jy = std.f32.sin(col.to_f32() * 1.1 + p2 + row.to_f32() * 0.8) * 20.0 + between(mut d, -8.0, 8.0)
+        if col == wet { jx *= 0.8 }
+        if col == 0 || col == GEN_W - 1 { jx *= 0.6 }
+        if row == GEN_H - 1 { jy = std.f32.min(jy, 8.0) }
+        m.nodes[i.to_u64() * 2] = x + jx
+        m.nodes[i.to_u64() * 2 + 1] = y + jy
+    }
+    // bridges lie level
+    if wet >= 0 {
+        for r in 0..GEN_H {
+            let i = cid(wet, r)
+            if m.road[i.to_u64()] == 10 {
+                let y = m.nodes[i.to_u64() * 2 + 1]
+                m.nodes[(i - 1).to_u64() * 2 + 1] = y
+                m.nodes[(i + 1).to_u64() * 2 + 1] = y
+            }
+        }
+    }
+    // the gate stands a little below its node so the keep fits in view
+    let gi = goal.to_u64() * 2
+    m.nodes[gi] = std.f32.clamp(m.nodes[gi], 130.0, 1115.0)
+    m.nodes[gi + 1] = if crow(goal) == 0 { 240.0 } else { 290.0 }
+    m.nodes[gi + (GEN_W * 2).to_u64()] = m.nodes[gi]
+    if crow(goal) == 0 { m.nodes[gi + (GEN_W * 2).to_u64() + 1] = std.f32.max(m.nodes[gi + (GEN_W * 2).to_u64() + 1], 330.0) }
+
+    let keys: Vec<i32> = []
+    let mask = river_mask(wet)
+    let pa = trace(mut m, a, mask, mut keys)
+    let pb = trace(mut m, b, mask, mut keys)
+    let pc = trace(mut m, c, mask, mut keys)
+    let sw = Swell { p1: between(mut d, 0.0, 6.28), p2: between(mut d, 0.0, 6.28), p3: between(mut d, 0.0, 6.28) }
+    m.path_a = swell(m, sw, mask, pa)
+    m.path_b = swell(m, sw, mask, pb)
+    m.path_c = swell(m, sw, mask, pc)
+    m.stretches = swell(m, sw, mask, m.stretches)
+    let moved = swell(m, sw, mask, m.nodes)
+    m.nodes = moved
+    m.route_a = a
+    m.route_b = b
+    m.route_c = c
+    if wet >= 0 {
+        let course = river_course(mut d, m.road, wet, goal)
+        link(mut m.river, course)
+        let head = course[0]
+        let tail = course[course.len() - 1]
+        m.river[head.to_u64()] = m.river[head.to_u64()] | 1
+        m.river[tail.to_u64()] = m.river[tail.to_u64()] | 4
+        let top = node_at(m, head)
+        let bot = node_at(m, tail)
+        let sway = between(mut d, 40.0, 80.0) * (if chance(mut d, 0.5) { 1.0 } else { -1.0 })
+        let ctrl: Vec<f32> = [top.0 + sway, -480.0, top.0 - sway * 0.7, -260.0, top.0 + sway * 0.4, -60.0]
+        for k in 0..course.len() {
+            let c = course[k]
+            let p = node_at(m, c)
+            // cut across sidesteps on a slant
+            if k + 1 < course.len() && crow(course[k + 1]) == crow(c) {
+                let q = node_at(m, course[k + 1])
+                let up = ccol(course[k + 1]) == wet
+                push_pt(mut ctrl, (p.0 + q.0) * 0.5, p.1 + (if up { 60.0 } else { -60.0 }))
+                continue
+            }
+            if k > 0 && crow(course[k - 1]) == crow(c) { continue }
+            if m.road[c.to_u64()] != 0 {
+                // run square under the bridge
+                push_pt(mut ctrl, p.0, p.1 - 62.0)
+                push_pt(mut ctrl, p.0, p.1)
+                push_pt(mut ctrl, p.0, p.1 + 62.0)
+            } else {
+                push_pt(mut ctrl, p.0 + between(mut d, -14.0, 14.0), p.1)
+            }
+        }
+        for v in [bot.0 - sway * 0.4, 790.0, bot.0 + sway * 0.8, 990.0, bot.0, 1200.0] { ctrl.push(v) }
+        m.stream = ease(catmull(ctrl), m, wet)
+    }
+    let roads = all_roads(m, 10.0)
+    let water = flat_even(m.stream, 12.0)
+
+    if fly {
+        // flyers cut across the field, bowing toward its middle
+        let g = gen_gate(m)
+        let s0 = (m.path_a[0], m.path_a[1])
+        if chance(mut d, 0.5) || std.f32.hypot(g.0 - s0.0, g.1 - s0.1) < 600.0 {
+            s0 = (if flip { 1250.0 } else { 30.0 }, between(mut d, 380.0, 640.0))
+        }
+        let bow = between(mut d, 60.0, 150.0)
+        let pts: Vec<f32> = [s0.0, s0.1]
+        for i in 1..4 {
+            let t = i.to_f32() / 4.0
+            let q = mixp(s0, g, t)
+            let lift = std.f32.sin(t * std.f32.PI) * bow
+            push_pt(mut pts, q.0, std.f32.clamp(q.1 + (if q.1 < 380.0 { lift } else { -lift * 0.5 }) + (380.0 - q.1) * 0.3, 180.0, 580.0))
+        }
+        push_pt(mut pts, g.0, g.1)
+        m.sky = catmull(pts)
+    }
+    lay_terrain(mut m, mut d, roads, water)
+    lay_plots(mut m, mut d, roads, water)
+    if m.plots.len() / 2 < o.plots.to_u64() { return m }
+    dress(mut m, mut d, roads, water)
+    lay_caches(mut m, roads, water)
+    m
+}
+
+priv fn lay_caches(mut m: GenMap, roads: [f32], water: [f32]) {
+    for l in 0..gen_lanes(m) {
+        let e = flat_even(gen_path(m, l), 24.0)
+        let n = e.len() / 2
+        for i in n / 6..n * 5 / 6 {
+            let tx = e[i * 2 + 2] - e[i * 2 - 2]
+            let ty = e[i * 2 + 3] - e[i * 2 - 1]
+            let tl = std.f32.max(0.001, std.f32.hypot(tx, ty))
+            for side in [-46.0f32, 46.0, -70.0, 70.0] {
+                let x = e[i * 2] - ty / tl * side
+                let y = e[i * 2 + 1] + tx / tl * side
+                if x < 80.0 || x > 1200.0 || y < 160.0 || y > 570.0 { continue }
+                if flat_gap(m.plots, x, y) < 62.0 || flat_gap(roads, x, y) < 40.0 || flat_gap(water, x, y) < GEN_RIVER + 30.0 { continue }
+                if !firm(terrain_at(m, x, y)) || in_castle(m, x, y, 20.0) || near_lair(m, x, y, 20.0) { continue }
+                let hit = false
+                for q in m.props {
+                    let o = prop_def(q.kind)
+                    let up = q.y - y
+                    if std.f32.abs(q.x - x) < o.w * q.s * 0.5 + 22.0 && up > -40.0 && up < o.h * q.s + 15.0 { hit = true }
+                }
+                if hit || flat_gap(m.caches, x, y) < 30.0 { continue }
+                m.caches.push(x)
+                m.caches.push(y)
+            }
+        }
+    }
+}
+
+// The river keeps to its column under bridges and may sidestep through open
+// ground above the first bridge or below the last.
+priv fn river_course(mut d: Dice, road: [u8], wet: i32, goal: i32) -> Vec<i32> {
+    let first: i32 = GEN_H
+    let last: i32 = -1
+    for r in 0..GEN_H {
+        if road[cid(wet, r).to_u64()] != 0 {
+            if r < first { first = r }
+            last = r
+        }
+    }
+    let free = Vec.filled<bool>((GEN_W * GEN_H).to_u64(), false)
+    for i in 0..(GEN_W * GEN_H) { free[i.to_u64()] = road[i.to_u64()] == 0 && (ccol(i) - ccol(goal) > 1 || ccol(goal) - ccol(i) > 1) }
+    let side: i32 = if chance(mut d, 0.5) { 1 } else { -1 }
+    let out: Vec<i32> = []
+    let from: i32 = 0
+    // a sidestep needs two open rows to sweep through
+    if first >= 2 && chance(mut d, 0.8) {
+        for t in 0..2i32 {
+            let c = wet + (if t == 0 { side } else { -side })
+            let r = first - 2
+            let ok = inside(c, 0) && free[cid(c, r + 1).to_u64()]
+            for q in 0..=r { if ok && !free[cid(c, q).to_u64()] { ok = false } }
+            if ok {
+                for q in 0..=r { out.push(cid(c, q)) }
+                from = r
+                break
+            }
+        }
+    }
+    let stop = GEN_H - 1
+    let shift: i32 = 0
+    if last <= GEN_H - 3 && chance(mut d, 0.8) {
+        for t in 0..2i32 {
+            let c = wet + (if t == 0 { -side } else { side })
+            let ok = inside(c, 0) && free[cid(c, last + 1).to_u64()]
+            for q in last + 2..GEN_H { if ok && !free[cid(c, q).to_u64()] { ok = false } }
+            if ok {
+                shift = c - wet
+                stop = last + 2
+                break
+            }
+        }
+    }
+    for r in from..=stop { out.push(cid(wet, r)) }
+    if shift != 0 { for r in stop..GEN_H { out.push(cid(wet + shift, r)) } }
+    out
+}
+
+// Rounds off the river's bends while holding it under each bridge.
+priv fn ease(raw: [f32], m: GenMap, wet: i32) -> Vec<f32> {
+    let pts = flat_even(raw, 20.0)
+    let n = pts.len() / 2
+    let free = Vec.filled<f32>(n, 1.0)
+    for r in 0..GEN_H {
+        let c = cid(wet, r)
+        if m.road[c.to_u64()] == 0 { continue }
+        let b = node_at(m, c)
+        for k in 0..n {
+            let gap = std.f32.hypot(pts[k * 2] - b.0, pts[k * 2 + 1] - b.1)
+            free[k] = std.f32.min(free[k], std.f32.clamp((gap - 60.0) / 60.0, 0.0, 1.0))
+        }
+    }
+    for _ in 0..60 {
+        for k in 1..n - 1 {
+            for o in 0..2u64 {
+                let at = k * 2 + o
+                pts[at] += ((pts[at - 2] + pts[at + 2]) * 0.5 - pts[at]) * 0.6 * free[k]
+            }
+        }
+    }
+    pts
+}
+
+priv fn river_mask(wet: i32) -> Vec<u8> {
+    let out = Vec.filled<u8>((GEN_W * GEN_H).to_u64(), 0)
+    if wet >= 0 { for r in 0..GEN_H { out[cid(wet, r).to_u64()] = 5 } }
+    out
+}
+
+pub fn generate(seed: u64, o: GenOpts) -> GenMap {
+    let k: u32 = 0
+    while true {
+        let m = attempt(seed, o, k)
+        if m.path_a.len() > 0 && validate(m) == 0 { return m }
+        k += 1
+        if k == 40 { return attempt(seed, GenOpts { plots: 12, entrances: 0.0, third: 0.0, cross: 0.0, river: 0.0, ..o }, 1000) }
+    }
+    blank(seed, o)
+}
+
+// ---------- validation ----------
+
+pub const BAD_PATH: u32 = 1
+pub const BAD_LENGTH: u32 = 2
+pub const BAD_JOIN: u32 = 3
+pub const BAD_PIECE: u32 = 4
+pub const BAD_PLOTS: u32 = 5
+pub const BAD_PLOT_SPOT: u32 = 6
+pub const BAD_SKY: u32 = 7
+pub const BAD_PROP: u32 = 8
+pub const BAD_COVER: u32 = 9
+
+priv fn route_ok(m: GenMap, r: [i32]) -> bool {
+    if r.len() < 3 { return false }
+    for i in 1..r.len() {
+        if manhattan(r[i - 1], r[i]) != 1 { return false }
+        let k = dir_to(r[i - 1], r[i])
+        if (m.road[r[i - 1].to_u64()] & bit(k)) == 0 || (m.road[r[i].to_u64()] & bit((k + 2) % 4)) == 0 { return false }
+    }
+    true
+}
+
+// Returns 0 for a sound map, otherwise the first fault found.
+pub fn validate(m: GenMap) -> u32 {
+    if !route_ok(m, m.route_a) || m.path_a.len() < 8 { return BAD_PATH }
+    if m.route_b.len() > 0 && !route_ok(m, m.route_b) { return BAD_PATH }
+    if m.route_c.len() > 0 && !route_ok(m, m.route_c) { return BAD_PATH }
+    let len = flat_len(m.path_a)
+    if len < 1200.0 || len > 2900.0 { return BAD_LENGTH }
+    let g = gen_gate(m)
+    for l in 0..gen_lanes(m) {
+        let p = gen_path(m, l)
+        if std.f32.hypot(p[p.len() - 2] - g.0, p[p.len() - 1] - g.1) > 1.0 { return BAD_JOIN }
+        let pl = flat_len(p)
+        if pl < len * 0.6 || pl > len * 1.5 { return BAD_LENGTH }
+        for i in 0..p.len() / 2 {
+            if p[i * 2] < 40.0 || p[i * 2] > 1240.0 || p[i * 2 + 1] < 100.0 || p[i * 2 + 1] > 680.0 { return BAD_PATH }
+        }
+        for o in 0..l {
+            let q = gen_path(m, o)
+            if std.f32.hypot(p[0] - q[0], p[1] - q[1]) < 150.0 { return BAD_JOIN }
+        }
+    }
+    let ends: u32 = 0
+    for i in 0..m.road.len() {
+        let kind = seg_kind(m.road[i], m.river[i])
+        if kind == SEG_END { ends += 1 }
+        // water and road only share a cell at a bridge
+        if m.river[i] != 0 && m.road[i] != 0 && m.road[i] != 10 { return BAD_PIECE }
+    }
+    if ends != gen_lanes(m).to_u32() + 1 { return BAD_PIECE }
+    let n = m.plots.len() / 2
+    if n != m.opts.plots.to_u64() { return BAD_PLOTS }
+    let roads = all_roads(m, 10.0)
+    let water = flat_even(m.stream, 12.0)
+    for i in 0..n {
+        let x = m.plots[i * 2]
+        let y = m.plots[i * 2 + 1]
+        let gap = flat_gap(roads, x, y)
+        if gap < PLOT_GAP || gap > PLOT_REACH { return BAD_PLOT_SPOT }
+        if water.len() > 0 && flat_gap(water, x, y) < GEN_RIVER + 40.0 { return BAD_PLOT_SPOT }
+        if !firm(terrain_at(m, x, y)) { return BAD_PLOT_SPOT }
+        for j in 0..i {
+            if std.f32.hypot(m.plots[j * 2] - x, m.plots[j * 2 + 1] - y) < PLOT_SPACE { return BAD_PLOT_SPOT }
+        }
+    }
+    // most of every road lies within reach of some plot
+    for l in 0..gen_lanes(m) {
+        let e = flat_even(gen_path(m, l), 30.0)
+        let hit: f32 = 0.0
+        for i in 0..e.len() / 2 { if flat_gap(m.plots, e[i * 2], e[i * 2 + 1]) < 170.0 { hit += 1.0 } }
+        if hit < (e.len() / 2).to_f32() * 0.75 { return BAD_COVER }
+    }
+    if m.sky.len() > 0 {
+        let sl = flat_len(m.sky)
+        if sl < 550.0 || sl > len { return BAD_SKY }
+        if std.f32.hypot(m.sky[m.sky.len() - 2] - g.0, m.sky[m.sky.len() - 1] - g.1) > 1.0 { return BAD_SKY }
+        let e = flat_even(m.sky, 20.0)
+        let guards: u32 = 0
+        for i in 0..n { if flat_gap(e, m.plots[i * 2], m.plots[i * 2 + 1]) < 150.0 { guards += 1 } }
+        if guards < 3 { return BAD_SKY }
+    }
+    for p in m.props {
+        if p.kind <= P_CAMP { continue }
+        if prop_hides(p, roads) { return BAD_PROP }
+    }
+    0
+}

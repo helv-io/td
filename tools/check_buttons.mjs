@@ -7,7 +7,10 @@ await page.addInitScript(() => localStorage.setItem("td.hint.v1", "1"));
 await page.goto(url, { waitUntil: "networkidle" });
 await page.waitForTimeout(1600);
 await page.locator('.dock .tower-card[data-kind="0"]').click();
-const spot = await page.evaluate(() => window.__tdBoard.screenOf(6, 6));
+const spot = await page.evaluate(() => {
+  const plot = window.__tdBoard.impl?.plots?.[4];
+  return window.__tdBoard.screenOf(plot.col, plot.row);
+});
 await page.mouse.click(spot.x, spot.y);
 await page.waitForTimeout(200);
 if (!(await page.locator("#place-confirm").isHidden())) await page.locator("#btn-place-ok").click();
@@ -20,7 +23,7 @@ const pause = await page.evaluate(() => ({
   label: document.getElementById("btn-pause").querySelector(".btn-label").textContent,
   icon: document.getElementById("btn-pause").querySelector(".btn-icon").getAttribute("src"),
 }));
-if (pause.label !== "Play" || !pause.icon.endsWith("/ui/icon-play.png")) {
+if (pause.label !== "Play" || !/icon-play\.webp$/.test(pause.icon)) {
   console.error("pause button did not switch to Play", pause);
   process.exit(1);
 }

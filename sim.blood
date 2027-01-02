@@ -1,102 +1,13 @@
 namespace td
 
-priv fn empty_tower() -> Tower {
-    Tower { alive: false, kind: 0, tier: 0, col: 0, row: 0, x: 0.0, y: 0.0, cd: 0.0, invested: 0, target_mode: 0, angle: 0.0 }
-}
-
-priv fn empty_enemy() -> Enemy {
-    Enemy { alive: false, kind: 0, hp: 0.0, max_hp: 1.0, dist: 0.0, x: 0.0, y: 0.0, slow: 0.0, slow_t: 0.0, heal_cd: 0.0, child: false, flash: 0.0 }
-}
-
-priv fn empty_shot() -> Shot {
-    Shot { alive: false, kind: 0, x: 0.0, y: 0.0, tx: 0.0, ty: 0.0, speed: 0.0, damage: 0.0, splash: 0.0, slow: 0.0, target: -1, sx: 0.0, sy: 0.0, age: 0.0, dur: 0.2 }
-}
-
-priv fn empty_float() -> FloatNum {
-    FloatNum { alive: false, x: 0.0, y: 0.0, value: 0, life: 0.0, kind: 0 }
-}
-
-priv fn empty_particle() -> Particle {
-    Particle { alive: false, kind: 0, x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, life: 0.0, max_life: 0.1, size: 4.0 }
-}
+// The life of a game: creation, the clock, and the player's commands.
 
 priv fn push_sfx(mut g: Game, id: u8) {
     if g.sfx.len() < 48 { g.sfx.push(id) }
 }
 
-priv fn spawn_particle(mut g: Game, kind: u8, x: f32, y: f32, n: u64) {
-    for _ in 0..n {
-        let slot = find_particle(g.particles.clone())
-        if slot >= g.particles.len() { return }
-        let ang = g.rng.range_f32(0.0, std.f32.TAU)
-        let spd = g.rng.range_f32(30.0, 140.0)
-        let life = g.rng.range_f32(0.18, 0.55)
-        g.particles[slot] = Particle {
-            alive: true,
-            kind,
-            x,
-            y,
-            vx: std.f32.cos(ang) * spd,
-            vy: std.f32.sin(ang) * spd,
-            life,
-            max_life: life,
-            size: g.rng.range_f32(3.0, 8.0),
-        }
-    }
-}
-
-priv fn find_particle(ps: Vec<Particle>) -> u64 {
-    for i in 0..ps.len() {
-        if !ps[i].alive { return i }
-    }
-    ps.len()
-}
-
-priv fn find_enemy_slot(es: Vec<Enemy>) -> u64 {
-    for i in 0..es.len() {
-        if !es[i].alive { return i }
-    }
-    es.len()
-}
-
-priv fn find_shot_slot(ss: Vec<Shot>) -> u64 {
-    for i in 0..ss.len() {
-        if !ss[i].alive { return i }
-    }
-    ss.len()
-}
-
-priv fn occupied(g: Game, col: i32, row: i32) -> bool {
-    for t in g.towers {
-        if t.alive && t.col.to_i32() == col && t.row.to_i32() == row { return true }
-    }
-    false
-}
-
 pub fn can_place(g: Game, col: i32, row: i32) -> bool {
-    tile_buildable(g.tiles.clone(), col, row) && !occupied(g, col, row)
-}
-
-priv fn place_enemy(mut g: Game, kind: u8, hp_mul: f32, child: bool, dist: f32) {
-    let slot = find_enemy_slot(g.enemies.clone())
-    if slot >= g.enemies.len() { return }
-    let def = enemy_base(kind)
-    let hp = def.hp * hp_mul * diff_hp(g.difficulty) * (if child { 0.45 } else { 1.0 })
-    let pos = enemy_pos(g, def.flying, dist)
-    g.enemies[slot] = Enemy {
-        alive: true,
-        kind,
-        hp,
-        max_hp: hp,
-        dist,
-        x: pos.0,
-        y: pos.1,
-        slow: 0.0,
-        slow_t: 0.0,
-        heal_cd: 0.6,
-        child,
-        flash: 0.0,
-    }
+    plot_at(g.cells, col, row) >= 0 && !v3_occupied(g, col, row)
 }
 
 priv fn push_float(mut g: Game, x: f32, y: f32, value: i32, kind: u8) {
@@ -107,77 +18,35 @@ priv fn push_float(mut g: Game, x: f32, y: f32, value: i32, kind: u8) {
     }
 }
 
-priv fn enemy_pos(g: Game, flying: bool, dist: f32) -> (f32, f32) {
-    if flying {
-        let span = std.f32.hypot(g.fly_x1 - g.fly_x0, g.fly_y1 - g.fly_y0)
-        let t = if span <= 0.001 { 0.0 } else { std.f32.clamp(dist / span, 0.0, 1.0) }
-        let x = std.f32.lerp(g.fly_x0, g.fly_x1, t)
-        let y = std.f32.lerp(g.fly_y0, g.fly_y1, t) + std.f32.sin(t * 9.0) * 18.0
-        (x, y)
-    } else {
-        point_on_path(g.path_x.clone(), g.path_y.clone(), dist)
-    }
-}
-
-priv fn enemy_span(g: Game, flying: bool) -> f32 {
-    if flying { std.f32.hypot(g.fly_x1 - g.fly_x0, g.fly_y1 - g.fly_y0) } else { g.path_len }
-}
-
-pub fn make_wave(wave: u32, difficulty: u32) -> Vec<Spawn> {
-    let out: Vec<Spawn> = []
-    let w = if wave == 0 { 1 } else { wave }
-    let hp_mul = 1.0 + (w.to_f32() - 1.0) * 0.11 + difficulty.to_f32() * 0.08
-    let raw = 6 + w * 2
-    let count = if raw > 36 { 36 } else { raw }
-    let t: f32 = 0.15
-    if w % 5 == 0 {
-        out.push(Spawn { at: 0.2, kind: 5, hp_mul: hp_mul * 1.15 })
-        loop (i: u32 = 0, t: f32 = 1.1) {
-            if i >= 4 + w / 5 { break }
-            out.push(Spawn { at: t, kind: 1, hp_mul })
-            continue(i + 1, t + 0.55)
-        }
-        return out
-    }
-    loop (i: u32 = 0, t: f32 = t) {
-        if i >= count { break }
-        let kind: u8 = match w {
-            1 => 0,
-            2 => if i % 3 == 0 { 1 } else { 0 },
-            3 => if i % 4 == 0 { 2 } else { 0 },
-            4 => if i % 3 == 0 { 3 } else { 0 },
-            _ => {
-                let r = (i + w) % 7
-                if r == 0 { 1 } else if r == 1 { 2 } else if r == 2 { 3 } else if r == 3 { 4 } else { 0 }
-            },
-        }
-        out.push(Spawn { at: t, kind, hp_mul })
-        let gap = if kind == 0 { 0.38 } else { 0.52 }
-        continue(i + 1, t + gap)
-    }
-    out
-}
-
+// `difficulty` holds the difficulty in its low two bits, 4 for endless and
+// 8 for the sandbox.
 pub fn new_game(map_id: u32, difficulty: u32, seed: u64) -> Game {
-    let rng = std.rand.seeded(if seed == 0 { 1 } else { seed })
-    let tiles = build_map(map_id, mut rng)
-    let path = path_points(map_id)
-    let fly0 = point_on_path(path.0.clone(), path.1.clone(), 0.0)
-    let fly1 = point_on_path(path.0.clone(), path.1.clone(), path.2)
-    let endless = (difficulty & 4) != 0
-    let diff = difficulty & 3
-    Game {
-        map_id: map_name_id(map_id),
-        difficulty: if diff > 2 { 2 } else { diff },
-        gold: diff_gold(difficulty),
-        lives: diff_lives(difficulty),
+    if is_quest(map_id) { return new_quest(map_id, difficulty, seed) }
+    if map_id >= GEN_MAP && map_id < QUEST_MAP {
+        return new_run_game(generate(seed, gen_opts(map_id - GEN_MAP)), difficulty)
+    }
+    let id = map_name_id(map_id)
+    let path = painted_path(id)
+    let air = painted_flight(id)
+    let path_x = split_axis(path, 0)
+    let path_y = split_axis(path, 1)
+    let diff = std.num.min(difficulty & 3, 2)
+    let b = new_battle((difficulty & 8) != 0, path_x, path_y, split_axis(air, 0), split_axis(air, 1))
+    b.camp = id
+    for l in 1..painted_lanes(id) { add_lane(mut b, painted_lane(id, l)) }
+    b.max_lives = v3_lives(diff)
+    let g = Game {
+        map_id: id,
+        difficulty: diff,
+        gold: v3_gold(diff) + campaign_def(id).gold,
+        lives: v3_lives(diff),
         wave: 0,
         phase: PHASE_PLAY,
         speed: 1,
         paused: false,
         time: 0.0,
         wave_active: false,
-        countdown: 8.0,
+        countdown: 0.0,
         spawn_t: 0.0,
         selected_kind: -1,
         selected_tower: -1,
@@ -185,287 +54,59 @@ pub fn new_game(map_id: u32, difficulty: u32, seed: u64) -> Game {
         hover_row: -1,
         pointer_x: 0.0,
         pointer_y: 0.0,
-        tiles,
-        path_x: path.0,
-        path_y: path.1,
-        path_len: path.2,
-        fly_x0: fly0.0,
-        fly_y0: fly0.1,
-        fly_x1: fly1.0,
-        fly_y1: fly1.1,
-        towers: Vec.filled<Tower>(48, empty_tower()),
-        enemies: Vec.filled<Enemy>(96, empty_enemy()),
-        shots: Vec.filled<Shot>(80, empty_shot()),
-        particles: Vec.filled<Particle>(160, empty_particle()),
-        floats: Vec.filled<FloatNum>(48, empty_float()),
+        path_x,
+        path_y,
+        plots: painted_plots(id),
+        cells: painted_cells(id),
+        floats: Vec.filled<FloatNum>(48, FloatNum { alive: false, x: 0.0, y: 0.0, value: 0, life: 0.0, kind: 0 }),
         shake: 0.0,
         spawns: [],
         spawn_i: 0,
-        rng: std.rand.seeded(if seed == 0 { 7 } else { seed + 3 }),
         sfx: [],
         draw: [],
         hud: [],
         kills: 0,
         leaked: 0,
         earned: 0,
-        endless,
+        endless: (difficulty & 4) != 0,
+        b,
     }
+    v3_refresh_preview(mut g)
+    g
 }
 
-priv fn start_wave(mut g: Game, early: bool) {
-    if g.phase != PHASE_PLAY || g.wave_active { return }
-    if g.wave >= MAX_WAVES && !g.endless { return }
-    if early && g.countdown > 0.2 {
-        let bonus = 8 + (g.countdown.to_u32() * 2)
-        g.gold += bonus
-        g.earned += bonus
-    }
-    g.wave += 1
-    g.spawns = make_wave(g.wave, g.difficulty)
-    g.spawn_i = 0
-    g.spawn_t = 0.0
-    g.wave_active = true
-    g.countdown = 0.0
-    push_sfx(mut g, SFX_WAVE)
+// An endless run on a generated map.
+pub fn new_run_game(move m: GenMap, difficulty: u32) -> Game {
+    let g = new_game(0, (difficulty & 11) | 4, m.seed)
+    let road = to_sim(m.path_a)
+    let skies = m.sky.len() > 0
+    let air = if skies { to_sim(m.sky) } else { road.clone() }
+    g.map_id = GEN_MAP + m.opts.depth
+    g.path_x = split_axis(road, 0)
+    g.path_y = split_axis(road, 1)
+    g.plots = to_sim(m.plots)
+    g.cells = bind_cells(g.plots)
+    let b = new_battle((difficulty & 8) != 0, g.path_x, g.path_y, split_axis(air, 0), split_axis(air, 1))
+    for l in 1..gen_lanes(m) { add_lane(mut b, to_sim(gen_path(m, l))) }
+    b.skies = skies
+    b.run = new_run(true, m.seed, m.opts.depth)
+    b.run.caches = to_sim(m.caches)
+    b.layout = gen_wire(m)
+    g.b = b
+    g.gold = v3_gold(g.difficulty) + 30
+    g.lives = v3_lives(g.difficulty)
+    g.b.max_lives = g.lives
+    run_start(mut g)
+    v3_refresh_preview(mut g)
+    g
 }
 
-priv fn living_enemies(g: Game) -> u32 {
-    let n: u32 = 0
-    for e in g.enemies {
-        if e.alive { n += 1 }
-    }
-    n
-}
-
-priv fn buff_at(g: Game, x: f32, y: f32) -> f32 {
-    let b: f32 = 0.0
-    for t in g.towers {
-        if t.alive && t.kind == 4 {
-            let def = tower_tier(t.kind, t.tier)
-            if dist2(t.x, t.y, x, y) <= def.range * def.range {
-                b += def.buff
-            }
-        }
-    }
-    std.f32.min(0.6, b)
-}
-
-pub fn pick_target(g: Game, tower: Tower) -> i32 {
-    let def = tower_tier(tower.kind, tower.tier)
-    let range2 = def.range * def.range
-    let best: i32 = -1
-    let score: f32 = -1.0e9
-    for i in 0..g.enemies.len() {
-        let e = g.enemies[i]
-        if !e.alive { continue }
-        if dist2(tower.x, tower.y, e.x, e.y) > range2 { continue }
-        let s = match tower.target_mode {
-            1 => -e.dist,
-            2 => e.hp,
-            3 => -dist2(tower.x, tower.y, e.x, e.y),
-            4 => -e.hp,
-            _ => e.dist,
-        }
-        if best < 0 || s > score {
-            best = i.to_i32()
-            score = s
-        }
-    }
-    best
-}
-
-priv fn apply_damage(mut g: Game, ei: u64, raw: f32, slow: f32) {
-    if ei >= g.enemies.len() || !g.enemies[ei].alive { return }
-    let def = enemy_base(g.enemies[ei].kind)
-    let dmg = raw * armor_mul(def.armor)
-    g.enemies[ei].hp -= dmg
-    g.enemies[ei].flash = 0.12
-    if slow > 0.0 {
-        g.enemies[ei].slow = std.f32.max(g.enemies[ei].slow, slow)
-        g.enemies[ei].slow_t = 1.6
-        spawn_particle(mut g, 5, g.enemies[ei].x, g.enemies[ei].y, 2)
-    }
-    push_float(mut g, g.enemies[ei].x, g.enemies[ei].y - 10.0, dmg.to_i32(), 0)
-    spawn_particle(mut g, 0, g.enemies[ei].x, g.enemies[ei].y, 3)
-    push_sfx(mut g, SFX_HIT)
-    if g.enemies[ei].hp <= 0.0 {
-        kill_enemy(mut g, ei)
-    }
-}
-
-priv fn kill_enemy(mut g: Game, ei: u64) {
-    if ei >= g.enemies.len() || !g.enemies[ei].alive { return }
-    let e = g.enemies[ei]
-    let def = enemy_base(e.kind)
-    let gold = if e.child { def.gold / 2 } else { def.gold }
-    g.gold += gold
-    g.earned += gold
-    g.kills += 1
-    g.enemies[ei].alive = false
-    spawn_particle(mut g, 1, e.x, e.y, 10)
-    spawn_particle(mut g, 6, e.x, e.y, 6)
-    push_float(mut g, e.x, e.y - 18.0, gold.to_i32(), 1)
-    push_sfx(mut g, SFX_DEATH)
-    if def.split && !e.child {
-        place_enemy(mut g, 0, 1.0 + g.wave.to_f32() * 0.08, true, e.dist)
-        place_enemy(mut g, 0, 1.0 + g.wave.to_f32() * 0.08, true, std.f32.max(0.0, e.dist - 8.0))
-    }
-}
-
-priv fn explode(mut g: Game, x: f32, y: f32, radius: f32, damage: f32, slow: f32) {
-    if slow > 0.0 {
-        spawn_particle(mut g, 5, x, y, 3)
-    } else {
-        spawn_particle(mut g, 2, x, y, 14)
-        spawn_particle(mut g, 6, x, y, 8)
-        push_sfx(mut g, SFX_BOOM)
-    }
-    for i in 0..g.enemies.len() {
-        if !g.enemies[i].alive { continue }
-        if dist2(x, y, g.enemies[i].x, g.enemies[i].y) <= radius * radius {
-            apply_damage(mut g, i, damage, slow)
-        }
-    }
-}
-
-priv fn fire_tower(mut g: Game, ti: u64) {
-    let t = g.towers[ti]
-    if t.kind == 4 { return }
-    let target = pick_target(g, t)
-    if target < 0 { return }
-    let ei = target.to_u64()
-    let def = tower_tier(t.kind, t.tier)
-    let buff = buff_at(g, t.x, t.y)
-    let dmg = def.damage * (1.0 + buff)
-    g.towers[ti].angle = std.f32.atan2(g.enemies[ei].y - t.y, g.enemies[ei].x - t.x)
-    g.towers[ti].cd = def.cooldown / (1.0 + buff * 0.5)
-    let slot = find_shot_slot(g.shots.clone())
-    if slot >= g.shots.len() { return }
-    let dist = std.f32.hypot(g.enemies[ei].x - t.x, g.enemies[ei].y - t.y)
-    let dur = std.f32.max(0.08, dist / std.f32.max(80.0, def.proj_speed))
-    g.shots[slot] = Shot {
-        alive: true,
-        kind: t.kind,
-        x: t.x,
-        y: t.y,
-        tx: g.enemies[ei].x,
-        ty: g.enemies[ei].y,
-        speed: def.proj_speed,
-        damage: dmg,
-        splash: def.splash,
-        slow: def.slow,
-        target: target,
-        sx: t.x,
-        sy: t.y,
-        age: 0.0,
-        dur,
-    }
-    spawn_particle(mut g, 4, t.x + std.f32.cos(g.towers[ti].angle) * 18.0, t.y + std.f32.sin(g.towers[ti].angle) * 18.0, 2)
-    let sfx = match t.kind {
-        0 => SFX_BOLT,
-        1 => SFX_MORTAR,
-        2 => SFX_FROST,
-        _ => SFX_LANCE,
-    }
-    push_sfx(mut g, sfx)
-}
-
-priv fn tick_shots(mut g: Game, dt: f32) {
-    for i in 0..g.shots.len() {
-        if !g.shots[i].alive { continue }
-        if g.shots[i].target >= 0 {
-            let ei = g.shots[i].target.to_u64()
-            if ei < g.enemies.len() && g.enemies[ei].alive {
-                g.shots[i].tx = g.enemies[ei].x
-                g.shots[i].ty = g.enemies[ei].y
-            }
-        }
-        g.shots[i].age += dt
-        if g.shots[i].kind == 1 {
-            let t = std.f32.clamp(g.shots[i].age / g.shots[i].dur, 0.0, 1.0)
-            g.shots[i].x = std.f32.lerp(g.shots[i].sx, g.shots[i].tx, t)
-            let ground = std.f32.lerp(g.shots[i].sy, g.shots[i].ty, t)
-            g.shots[i].y = ground - std.f32.sin(t * std.f32.PI) * 46.0
-            if t >= 1.0 {
-                let s = g.shots[i]
-                g.shots[i].alive = false
-                explode(mut g, s.tx, s.ty, s.splash, s.damage, s.slow)
-            }
-        } else {
-            let dx = g.shots[i].tx - g.shots[i].x
-            let dy = g.shots[i].ty - g.shots[i].y
-            let dist = std.f32.hypot(dx, dy)
-            let step = g.shots[i].speed * dt
-            if dist <= step + 6.0 {
-                let s = g.shots[i]
-                g.shots[i].alive = false
-                if s.splash > 1.0 {
-                    explode(mut g, s.tx, s.ty, s.splash, s.damage, s.slow)
-                } else if s.target >= 0 {
-                    apply_damage(mut g, s.target.to_u64(), s.damage, s.slow)
-                }
-            } else {
-                g.shots[i].x += dx / dist * step
-                g.shots[i].y += dy / dist * step
-            }
-        }
-    }
-}
-
-priv fn tick_enemies(mut g: Game, dt: f32) {
-    for i in 0..g.enemies.len() {
-        if !g.enemies[i].alive { continue }
-        if g.enemies[i].slow_t > 0.0 {
-            g.enemies[i].slow_t -= dt
-            if g.enemies[i].slow_t <= 0.0 { g.enemies[i].slow = 0.0 }
-        }
-        if g.enemies[i].flash > 0.0 { g.enemies[i].flash -= dt }
-        let def = enemy_base(g.enemies[i].kind)
-        let spd = def.speed * diff_speed(g.difficulty) * (1.0 - g.enemies[i].slow)
-        g.enemies[i].dist += spd * dt
-        let pos = enemy_pos(g, def.flying, g.enemies[i].dist)
-        g.enemies[i].x = pos.0
-        g.enemies[i].y = pos.1
-        if def.heal > 0.0 {
-            g.enemies[i].heal_cd -= dt
-            if g.enemies[i].heal_cd <= 0.0 {
-                g.enemies[i].heal_cd = 0.9
-                heal_around(mut g, i, def.heal)
-            }
-        }
-        if g.enemies[i].dist >= enemy_span(g, def.flying) {
-            g.enemies[i].alive = false
-            if g.lives > def.leak { g.lives -= def.leak } else { g.lives = 0 }
-            g.leaked += 1
-            push_sfx(mut g, SFX_LEAK)
-            if g.lives == 0 {
-                g.phase = PHASE_LOSE
-                push_sfx(mut g, SFX_LOSE)
-            }
-        }
-    }
-}
-
-priv fn heal_around(mut g: Game, src: u64, amount: f32) {
-    let x = g.enemies[src].x
-    let y = g.enemies[src].y
-    spawn_particle(mut g, 3, x, y, 4)
-    for i in 0..g.enemies.len() {
-        if i == src || !g.enemies[i].alive { continue }
-        if dist2(x, y, g.enemies[i].x, g.enemies[i].y) <= 70.0 * 70.0 {
-            g.enemies[i].hp = std.f32.min(g.enemies[i].max_hp, g.enemies[i].hp + amount)
-        }
-    }
-}
-
-priv fn tick_particles(mut g: Game, dt: f32) {
-    for i in 0..g.particles.len() {
-        if !g.particles[i].alive { continue }
-        g.particles[i].life -= dt
-        g.particles[i].x += g.particles[i].vx * dt
-        g.particles[i].y += g.particles[i].vy * dt
-        if g.particles[i].life <= 0.0 { g.particles[i].alive = false }
-    }
+pub fn tick_game(mut g: Game, dt_ms: f32) {
+    if g.phase != PHASE_PLAY || g.paused { return }
+    let speed = if g.speed < 1 { 1 } else { g.speed }
+    let dt = std.f32.clamp(dt_ms / 1000.0, 0.0, 0.05) * speed.to_f32()
+    g.time += dt
+    v3_tick(mut g, dt)
     for i in 0..g.floats.len() {
         if !g.floats[i].alive { continue }
         g.floats[i].life -= dt
@@ -475,51 +116,6 @@ priv fn tick_particles(mut g: Game, dt: f32) {
     if g.shake > 0.0 { g.shake = std.f32.max(0.0, g.shake - dt * 0.28) }
 }
 
-priv fn tick_spawn(mut g: Game, dt: f32) {
-    if !g.wave_active { return }
-    g.spawn_t += dt
-    loop (guard: u64 = 0) {
-        if guard > 32 { break }
-        if g.spawn_i >= g.spawns.len() { break }
-        if g.spawns[g.spawn_i].at > g.spawn_t { break }
-        let sp = g.spawns[g.spawn_i]
-        place_enemy(mut g, sp.kind, sp.hp_mul, false, 0.0)
-        g.spawn_i += 1
-        continue(guard + 1)
-    }
-    if g.spawn_i >= g.spawns.len() && living_enemies(g) == 0 {
-        g.wave_active = false
-        if g.wave >= MAX_WAVES && !g.endless {
-            g.phase = PHASE_WIN
-            push_sfx(mut g, SFX_WIN)
-        } else {
-            g.countdown = 10.0
-            g.gold += 12 + g.wave
-            g.earned += 12 + g.wave
-        }
-    }
-}
-
-pub fn tick_game(mut g: Game, dt_ms: f32) {
-    if g.phase != PHASE_PLAY || g.paused { return }
-    let speed = if g.speed < 1 { 1 } else { g.speed }
-    let dt = std.f32.clamp(dt_ms / 1000.0, 0.0, 0.05) * speed.to_f32()
-    g.time += dt
-    if !g.wave_active {
-        g.countdown -= dt
-        if g.countdown <= 0.0 { start_wave(mut g, false) }
-    }
-    tick_spawn(mut g, dt)
-    tick_enemies(mut g, dt)
-    for i in 0..g.towers.len() {
-        if !g.towers[i].alive { continue }
-        if g.towers[i].cd > 0.0 { g.towers[i].cd -= dt }
-        if g.towers[i].cd <= 0.0 { fire_tower(mut g, i) }
-    }
-    tick_shots(mut g, dt)
-    tick_particles(mut g, dt)
-}
-
 pub fn pointer_game(mut g: Game, x: f32, y: f32, kind: u32) {
     g.pointer_x = x
     g.pointer_y = y
@@ -527,136 +123,28 @@ pub fn pointer_game(mut g: Game, x: f32, y: f32, kind: u32) {
     let row = (y / TILE).to_i32()
     g.hover_col = col
     g.hover_row = row
-    if kind == 1 && g.selected_kind < 0 {
-        select_at(mut g, col, row)
-    }
-}
-
-priv fn select_at(mut g: Game, col: i32, row: i32) {
-    g.selected_tower = -1
-    for i in 0..g.towers.len() {
-        let t = g.towers[i]
-        if t.alive && t.col.to_i32() == col && t.row.to_i32() == row {
-            g.selected_tower = i.to_i32()
-            return
-        }
-    }
-}
-
-priv fn try_place(mut g: Game, col: i32, row: i32) {
-    if g.selected_kind < 0 { return }
-    let kind = g.selected_kind.to_u8()
-    let cost = tower_base(kind).cost
-    if !can_place(g, col, row) || g.gold < cost {
-        push_sfx(mut g, SFX_INVALID)
-        return
-    }
-    for i in 0..g.towers.len() {
-        if g.towers[i].alive { continue }
-        g.gold -= cost
-        g.towers[i] = Tower {
-            alive: true,
-            kind,
-            tier: 0,
-            col: col.to_u8(),
-            row: row.to_u8(),
-            x: col.to_f32() * TILE + TILE * 0.5,
-            y: row.to_f32() * TILE + TILE * 0.5,
-            cd: 0.2,
-            invested: cost,
-            target_mode: 0,
-            angle: 0.0,
-        }
-        g.selected_tower = i.to_i32()
-        push_sfx(mut g, SFX_PLACE)
-        spawn_particle(mut g, 4, g.towers[i].x, g.towers[i].y, 6)
-        return
-    }
-}
-
-priv fn try_upgrade(mut g: Game) {
-    if g.selected_tower < 0 { return }
-    let i = g.selected_tower.to_u64()
-    if i >= g.towers.len() || !g.towers[i].alive { return }
-    if g.towers[i].tier >= 2 {
-        push_sfx(mut g, SFX_INVALID)
-        return
-    }
-    let cost = upgrade_cost(g.towers[i].kind, g.towers[i].tier)
-    if g.gold < cost {
-        push_sfx(mut g, SFX_INVALID)
-        return
-    }
-    g.gold -= cost
-    g.towers[i].invested += cost
-    g.towers[i].tier += 1
-    push_sfx(mut g, SFX_UPGRADE)
-}
-
-priv fn try_sell(mut g: Game) {
-    if g.selected_tower < 0 { return }
-    let i = g.selected_tower.to_u64()
-    if i >= g.towers.len() || !g.towers[i].alive { return }
-    let refund = g.towers[i].invested * 70 / 100
-    g.gold += refund
-    g.towers[i].alive = false
-    g.selected_tower = -1
-    push_sfx(mut g, SFX_SELL)
-}
-
-priv fn cast_meteor(mut g: Game) {
-    if g.phase != PHASE_PLAY || g.gold < 45 {
-        push_sfx(mut g, SFX_INVALID)
-        return
-    }
-    g.gold -= 45
-    let radius = 96.0
-    for i in 0..g.enemies.len() {
-        if !g.enemies[i].alive { continue }
-        if dist2(g.pointer_x, g.pointer_y, g.enemies[i].x, g.enemies[i].y) <= radius * radius {
-            apply_damage(mut g, i, 90.0, 0.0)
-        }
-    }
-    g.shake = std.f32.max(g.shake, 0.035)
-    spawn_particle(mut g, 2, g.pointer_x, g.pointer_y, 16)
-    spawn_particle(mut g, 6, g.pointer_x, g.pointer_y, 10)
-    push_sfx(mut g, SFX_BOOM)
-}
-
-priv fn call_guard(mut g: Game) {
-    if g.phase != PHASE_PLAY || g.gold < 35 {
-        push_sfx(mut g, SFX_INVALID)
-        return
-    }
-    g.gold -= 35
-    g.lives += 3
-    spawn_particle(mut g, 3, g.pointer_x, g.pointer_y, 8)
-    push_sfx(mut g, SFX_UPGRADE)
+    if kind == 1 && g.selected_kind < 0 { v3_select(mut g, col, row) }
 }
 
 pub fn action_game(mut g: Game, act: u32, arg: i32) {
+    if v3_action(mut g, act, arg) { return }
     match act {
-        1 => {
-            g.selected_kind = arg
-            g.selected_tower = -1
-            push_sfx(mut g, SFX_CLICK)
-        },
-        2 => try_place(mut g, g.hover_col, g.hover_row),
-        3 => try_upgrade(mut g),
-        4 => try_sell(mut g),
-        5 => start_wave(mut g, true),
         6 => {
             g.speed = if arg >= 1 && arg <= 3 { arg.to_u8() } else { 1 }
-            push_sfx(mut g, SFX_CLICK)
         },
         7 => {
             g.paused = !g.paused
-            push_sfx(mut g, SFX_CLICK)
         },
         8 => {
+            if g.b.q.on {
+                let q = g.b.q
+                g = new_quest(quest_id(q.stage, q.variant), if g.b.sandbox { 8 } else { 0 }, q.seed)
+                quest_load(mut g, q.owned, q.cleared)
+                return
+            }
             let map_id = g.map_id
-            let difficulty = if g.endless { g.difficulty | 4 } else { g.difficulty }
-            g = new_game(map_id, difficulty, 11)
+            let difficulty = (if g.endless { g.difficulty | 4 } else { g.difficulty }) | (if g.b.sandbox { 8 } else { 0 })
+            g = new_game(map_id, difficulty, if g.b.run.on { g.b.run.seed } else { 11 })
         },
         9 => {
             g.selected_kind = -1
@@ -665,33 +153,7 @@ pub fn action_game(mut g: Game, act: u32, arg: i32) {
         10 => {
             g.selected_kind = -1
             g.selected_tower = -1
-            push_sfx(mut g, SFX_CLICK)
         },
-        11 => {
-            if g.selected_tower >= 0 {
-                let i = g.selected_tower.to_u64()
-                if i < g.towers.len() && g.towers[i].alive {
-                    g.towers[i].target_mode = ((g.towers[i].target_mode + 1) % 5)
-                }
-            }
-        },
-        12 => cast_meteor(mut g),
-        13 => call_guard(mut g),
         _ => {},
     }
-}
-
-pub fn next_wave_preview(g: Game) -> Vec<u8> {
-    let wave = if g.wave_active { g.wave } else { g.wave + 1 }
-    let counts = Vec.filled<u8>(6, 0)
-    if wave == 0 { return counts }
-    if wave > MAX_WAVES && !g.endless { return counts }
-    let sp = make_wave(wave, g.difficulty)
-    for s in sp {
-        if s.kind < 6 {
-            let k = s.kind.to_u64()
-            if counts[k] < 250 { counts[k] += 1 }
-        }
-    }
-    counts
 }

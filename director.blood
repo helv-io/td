@@ -1,0 +1,626 @@
+namespace td
+
+// The endless run: a seeded wave director, in-run unlocks, boons, weather and
+// strokes of luck. Every roll comes from its own stream of the run seed, so
+// the same seed and the same choices replay the same run.
+
+pub const E_CARAVAN: u8 = 13
+// offer ids at or above this unlock a tower
+pub const OFFER_TOWER: u8 = 100
+pub const RUN_ACT: u32 = 5
+
+pub struct Run {
+    pub on: bool
+    pub seed: u64
+    pub depth: u32
+    pub luck: Dice
+    pub unlocked: u32
+    pub specs: bool
+    pub taken: Vec<u8>
+    pub offer: Vec<u8>
+    pub offers: u32
+    pub weather: u8
+    pub forced: u8
+    pub elites: u8
+    pub open: u8
+    pub fit: f32
+    pub dmg: f32
+    pub reach: f32
+    pub pace: f32
+    pub crit: f32
+    pub thrift: f32
+    pub bounty: f32
+    pub slayer: f32
+    pub grip: f32
+    pub mends: u32
+    pub chest: bool
+    pub chest_x: f32
+    pub chest_y: f32
+    pub chest_t: f32
+    pub chest_at: f32
+    pub chest_gold: u32
+    pub caches: Vec<f32>
+    pub score: u32
+}
+
+pub fn new_run(on: bool, seed: u64, depth: u32) -> Run {
+    Run {
+        on, seed, depth,
+        luck: dice(seed, 21, 0),
+        // every run opens with archers, soldiers and mages
+        unlocked: (1u32 << T_ARCHER.to_u32()) | (1u32 << T_BARRACKS.to_u32()) | (1u32 << T_MAGE.to_u32()),
+        specs: false,
+        taken: Vec.filled<u8>(if on { BOONS.to_u64() } else { 0 }, 0),
+        offer: [],
+        offers: 0,
+        weather: W_CLEAR,
+        forced: 255,
+        elites: 0,
+        open: 1,
+        fit: 1.0,
+        dmg: 1.0, reach: 0.0, pace: 1.0, crit: 0.04, thrift: 1.0, bounty: 1.0, slayer: 0.0, grip: 1.0,
+        mends: 0,
+        chest: false, chest_x: 0.0, chest_y: 0.0, chest_t: 0.0, chest_at: -1.0, chest_gold: 0,
+        caches: [],
+        score: 0,
+    }
+}
+
+pub fn caravan_def() -> FoeDef {
+    FoeDef { hp: 260.0, speed: 46.0, armor: 0.2, gold: 0, leak: 0, heavy: true, venom: 0.0 }
+}
+
+priv fn has(g: Game, b: u8) -> f32 {
+    if g.b.run.taken.len() == 0 { 0.0 } else { g.b.run.taken[b.to_u64()].to_f32() }
+}
+
+// ---------- curves ----------
+
+// Follows the campaign curve, then compounds without limit.
+pub fn run_growth(wave: u32) -> f32 {
+    if wave <= RUN_KNEE { return v3_growth(wave) * RUN_EASE }
+    v3_growth(RUN_KNEE) * RUN_EASE * std.f32.pow(RUN_RAMP, (wave - RUN_KNEE).to_f32())
+}
+pub const RUN_KNEE: u32 = 16
+pub const RUN_EASE: f32 = 0.9
+pub const RUN_RAMP: f32 = 1.13
+
+// Threat a wave may spend, in unscaled monster threat.
+pub fn run_budget(wave: u32) -> f32 {
+    let w = (std.num.min(wave, 22) - 1).to_f32()
+    let late = if wave > 22 { std.f32.min(1.5, 1.0 + (wave - 22).to_f32() * 0.03) } else { 1.0 }
+    (400.0 + 140.0 * w + 15.0 * w * w) * late
+}
+
+// Sawtooth over each act of five waves: breather, build, build, spike, boss.
+pub fn run_stress(seed: u64, wave: u32) -> f32 {
+    let d = dice(seed, 22, wave.to_u64())
+    let base = match wave % RUN_ACT {
+        1 => 0.92,
+        2 => 1.0,
+        3 => 1.02,
+        4 => 1.1,
+        _ => 1.0,
+    }
+    if wave <= 3 { return base }
+    base * between(mut d, 0.96, 1.04)
+}
+
+pub fn run_gold(wave: u32) -> f32 {
+    85.0 + 21.0 * (std.num.min(wave, 30) - 1).to_f32()
+}
+
+pub fn run_armor(wave: u32) -> f32 { std.f32.clamp((wave.to_f32() - 8.0) * 0.008, 0.0, 0.2) }
+pub fn run_haste(wave: u32) -> f32 { 1.0 + std.f32.clamp((wave.to_f32() - 6.0) * 0.008, 0.0, 0.25) }
+
+// ---------- the director ----------
+
+// Earliest wave each monster can march.
+priv fn debut(kind: u8) -> u32 {
+    match kind {
+        0 => 1,
+        6 => 2,
+        1 => 3,
+        2 => 4,
+        11 => 4,
+        7 => 6,
+        3 => 6,
+        4 => 8,
+        10 => 9,
+        8 => 9,
+        12 => 11,
+        9 => 12,
+        _ => 99,
+    }
+}
+
+// Each seed shuffles the order in which monsters arrive.
+pub fn run_debut(seed: u64, kind: u8) -> u32 {
+    if kind == E_GOBLIN { return 1 }
+    let d = dice(seed, 23, kind.to_u64())
+    debut(kind) + below(mut d, 3).to_u32()
+}
+
+// Themed warbands. The first member leads.
+priv fn theme(t: u64) -> Vec<u8> {
+    match t {
+        0 => [E_GOBLIN, E_ORC, E_WARG, E_SHAMAN],
+        1 => [E_WARG, E_GOBLIN, E_BAT, E_ORC],
+        2 => [E_KNIGHT, E_SHIELD, E_SHAMAN, E_RAM],
+        3 => [E_SKELETON, E_NECRO, E_SKELETON, E_KNIGHT],
+        4 => [E_BAT, E_WYVERN, E_ORC, E_WARG],
+        5 => [E_ORC, E_TROLL, E_SHAMAN, E_GOBLIN],
+        6 => [E_SHIELD, E_RAM, E_KNIGHT, E_GOBLIN],
+        _ => [E_TROLL, E_WARG, E_WYVERN, E_SHAMAN],
+    }
+}
+
+priv fn ready(g: Game, kind: u8, wave: u32) -> bool {
+    if foe_def(kind).fly && !g.b.skies { return false }
+    run_debut(g.b.run.seed, kind) <= wave
+}
+
+// Entrances in use. Later entrances open as the run deepens.
+pub fn run_open(lanes: u8, wave: u32, depth: u32) -> u8 {
+    let n: u8 = 1
+    if wave > (if depth >= 2 { 2u32 } else { 5u32 }) { n = 2 }
+    if wave > 10 { n = 3 }
+    std.num.min(n, lanes)
+}
+
+priv fn spacing(kind: u8) -> f32 {
+    let def = foe_def(kind)
+    std.f32.clamp(std.f32.sqrt(foe_threat(kind)) * 0.13, 0.7, 5.0) * (if def.speed > 80.0 { 0.8 } else { 1.0 })
+}
+
+priv fn group_cap(kind: u8, wave: u32) -> u32 {
+    match kind {
+        4 => 1 + wave / 8,
+        10 => 1 + wave / 10,
+        9 => 1 + wave / 14,
+        12 => 1 + wave / 10,
+        8 => 2 + wave / 6,
+        _ => 30,
+    }
+}
+
+pub fn affix_cost(x: u8) -> f32 {
+    match x {
+        0 => 1.0,
+        3 => 2.2,
+        _ => 1.7,
+    }
+}
+
+pub fn run_wave(g: Game, wave: u32) -> Vec<Spawn> {
+    let seed = g.b.run.seed
+    let d = dice(seed, 24, wave.to_u64())
+    let out: Vec<Spawn> = []
+    let mul = run_growth(wave) * g.b.run.fit
+    let lanes = run_open(g.b.lanes, wave, g.b.run.depth)
+    let boss = wave % RUN_ACT == 0
+    let budget = run_budget(wave) * run_stress(seed, wave)
+    let t: f32 = 0.3
+    let lead = below(mut d, lanes.to_u64()).to_u8()
+    if boss {
+        let act = wave / RUN_ACT
+        let share = std.f32.min(1.0, 0.2 + act.to_f32() * 0.2)
+        // from the third act on, each dragon brings a trait of its own
+        let traits: Vec<u8> = [X_IRONCLAD, X_SWIFT, X_WARDED, X_MENDING]
+        let x: u8 = if act >= 3 { traits[below(mut d, 4)] } else { 0 }
+        out.push(Spawn { at: t, kind: E_DRAGON, hp_mul: mul * share, lane: lead, affix: x })
+        budget *= 0.4
+        t = 5.0
+    }
+    // choose a warband whose leader has arrived
+    let band = theme(0)
+    for _ in 0..12 {
+        let pick = theme(below(mut d, 8))
+        if ready(g, pick[0], wave) {
+            band = pick
+            break
+        }
+    }
+    let kinds: Vec<u8> = []
+    // a monster debuting this wave always takes a place
+    for k in 0..V3_FOES {
+        if k != E_DRAGON && run_debut(seed, k) == wave && ready(g, k, wave) && kinds.len() < 1 { kinds.push(k) }
+    }
+    let groups: u64 = if wave == 1 { 1 } else if wave < 5 || boss { 2 } else if wave < 12 { 3 } else { 4 }
+    for k in band {
+        if kinds.len() < groups && ready(g, k, wave) && !kinds.contains(k) && (!boss || !foe_def(k).heavy || wave >= 15) { kinds.push(k) }
+    }
+    if kinds.len() < groups && !kinds.contains(E_GOBLIN) { kinds.push(E_GOBLIN) }
+    if kinds.len() < groups && !kinds.contains(E_ORC) && ready(g, E_ORC, wave) { kinds.push(E_ORC) }
+
+    let spent: f32 = 0.0
+    let elite_p = if wave < 6 { 0.0 } else { std.f32.min(0.3, 0.04 + (wave - 6).to_f32() * 0.012) }
+    let squeeze = std.f32.max(0.55, 1.0 - wave.to_f32() * 0.02)
+    let count: u32 = 0
+    for i in 0..kinds.len() {
+        let k = kinds[i]
+        let share = (budget - spent) / (kinds.len() - i).to_f32()
+        let cost = foe_threat(k)
+        let fresh = run_debut(seed, k) == wave
+        let n = std.num.max(1, (share / cost + 0.5).to_u32())
+        n = std.num.min(n, group_cap(k, wave))
+        if fresh { n = std.num.max(1, n * 2 / 3) }
+        if foe_def(k).fly { n = std.num.min(n, 4 + wave) }
+        let lane = if boss { lead } else { ((lead.to_u64() + i) % lanes.to_u64()).to_u8() }
+        let gap = spacing(k) * squeeze
+        let start = t
+        let champ = below(mut d, AFFIXES.to_u64()).to_u8() + 1
+        for j in 0..n {
+            if count >= 70 { break }
+            let x: u8 = 0
+            if !fresh && chance(mut d, elite_p * (if j == 0 { 2.5 } else { 0.8 })) { x = champ }
+            out.push(Spawn { at: start + j.to_f32() * gap, kind: k, hp_mul: mul, lane, affix: x })
+            spent += cost * affix_cost(x)
+            count += 1
+        }
+        let span = (n - 1).to_f32() * gap
+        // groups on another entrance march alongside; others follow on
+        t = if lanes > 1 && !boss && i % 2 == 0 { start + 1.5 } else { start + span * between(mut d, 0.4, 0.9) + 1.0 }
+    }
+    // whatever the roster could not fill, or overfilled, evens out in health
+    let even = std.f32.clamp(budget / std.f32.max(1.0, spent), 0.7, 1.6)
+    for i in 0..out.len() {
+        if out[i].kind != E_DRAGON { out[i].hp_mul *= even }
+    }
+    if !boss && wave >= 4 && run_event(seed, wave) == 1 {
+        out.push(Spawn { at: 6.0, kind: E_CARAVAN, hp_mul: mul * 1.2, lane: lead })
+    }
+    // insertion sort keeps the dragon first and ties stable
+    for i in 1..out.len() {
+        let j = i
+        while j > 0 && out[j - 1].at > out[j].at {
+            out.swap(j - 1, j)
+            j -= 1
+        }
+    }
+    out
+}
+
+// 0 nothing, 1 treasure caravan, 2 gold chest
+pub fn run_event(seed: u64, wave: u32) -> u8 {
+    if wave < 3 || wave % RUN_ACT == 0 { return 0 }
+    let d = dice(seed, 25, wave.to_u64())
+    let r = unit(mut d)
+    if r < 0.16 && wave >= 4 { 1 } else if r < 0.36 { 2 } else { 0 }
+}
+
+// Weather holds for one act of five waves. The first act is always fair
+// unless the run starts deep.
+pub fn run_weather(seed: u64, wave: u32, depth: u32) -> u8 {
+    let act = (std.num.max(wave, 1) - 1) / RUN_ACT
+    if act == 0 && depth < 2 { return W_CLEAR }
+    let prev: u8 = W_CLEAR
+    for a in 0..=act {
+        let d = dice(seed, 26, a.to_u64())
+        let w = W_CLEAR
+        if (a > 0 || depth >= 2) && chance(mut d, 0.75) {
+            w = 1 + below(mut d, (WEATHERS - 1).to_u64()).to_u8()
+            if w == prev { w = 1 + w % (WEATHERS - 1) }
+        }
+        prev = w
+    }
+    prev
+}
+
+priv fn hinders(g: Game, w: u8) -> bool { g.b.run.weather == w && has(g, B_LANTERN) == 0.0 }
+
+// ---------- effects on combat ----------
+
+pub fn run_pace(g: Game) -> f32 {
+    let p = if g.b.q.on { 1.0 } else { run_haste(g.wave) * g.b.run.pace }
+    if hinders(g, W_MOON) { p *= 1.15 }
+    if g.b.run.weather == W_RAIN { p *= 0.85 }
+    p
+}
+
+pub fn run_foe(g: Game, base: FoeDef, x: u8) -> FoeDef {
+    if g.b.q.on { return quest_foe(g, base, x) }
+    let f = base
+    f.speed *= run_pace(g)
+    if !f.boss { f.armor = std.f32.min(0.8, f.armor + run_armor(g.wave)) }
+    if hinders(g, W_MOON) { f.hp *= 1.1 }
+    if f.fly && hinders(g, W_GALE) { f.speed *= 1.2 }
+    if x == 0 { return f }
+    affix_foe(f, x)
+}
+
+priv fn affix_foe(base: FoeDef, x: u8) -> FoeDef {
+    let f = base
+    let k = if f.boss { 0.5 } else { 1.0 }
+    if !f.boss {
+        f.hp *= 1.3
+        f.gold *= 2
+    }
+    match x {
+        1 => { f.armor = std.f32.min(0.85, f.armor + 0.35 * k) },
+        2 => { f.speed *= 1.0 + 0.3 * k },
+        3 => { f.hp *= 1.6 },
+        4 => { f.resist = std.f32.min(0.85, f.resist + 0.45 * k) },
+        5 => { f.regen = std.f32.max(f.regen, 0.025 * k) },
+        _ => { f.hp *= 1.15 },
+    }
+    f
+}
+
+pub fn run_might(g: Game, k: Keep) -> f32 {
+    let m = g.b.run.dmg * (1.0 + k.rank.to_f32() * 0.12)
+    m *= match k.kind {
+        1 | 3 => 1.0 + 0.25 * has(g, B_ANVIL),
+        2 => 1.0 + 0.3 * has(g, B_PRISM),
+        5 => 1.0 + 0.4 * has(g, B_OATH),
+        6 => 1.0 + 0.35 * has(g, B_VIAL),
+        _ => 1.0,
+    }
+    m
+}
+
+pub fn run_aura(mut g: Game, i: u64, bannered: bool) {
+    let kind = g.b.keeps[i].kind
+    if kind == T_BANNER || kind == T_BARRACKS { return }
+    let r = g.b.run.reach
+    if hinders(g, W_FOG) && kind != T_MAGE && !bannered { r -= 0.15 }
+    if g.b.run.weather == W_GALE && (kind == T_ARCHER || kind == T_BALLISTA) { r += 0.15 }
+    g.b.keeps[i].reach += r
+    if kind == T_ARCHER { g.b.keeps[i].haste += 0.25 * has(g, B_QUIVER) }
+}
+
+pub fn run_hit(g: Game, f: Foe, dtype: u8) -> f32 {
+    let m: f32 = 1.0
+    if f.def.boss || f.affix > 0 { m += g.b.run.slayer }
+    if dtype == D_FIRE && hinders(g, W_RAIN) { m *= 0.7 }
+    if dtype == D_MAGIC && g.b.run.weather == W_RAIN { m *= 1.2 }
+    m
+}
+
+pub fn run_crit(mut g: Game) -> bool {
+    if g.b.q.on { return false }
+    let p = g.b.run.crit
+    chance(mut g.b.run.luck, p)
+}
+
+pub fn run_bounty(mut g: Game, f: Foe, gold: u32) -> u32 {
+    if g.b.q.on {
+        if g.b.run.weather != W_MOON { return gold }
+        return (gold.to_f32() * 1.3 + 0.5).to_u32()
+    }
+    g.b.run.score += if f.def.boss { 500 } else if f.affix > 0 { 25 } else { 10 }
+    if f.kind == E_CARAVAN {
+        let prize = 120 + g.wave * 12
+        emit(mut g, EV_LOOT, 1, f.x, f.y, 0.0, 0.0, prize.to_f32())
+        return prize
+    }
+    let m = g.b.run.bounty * (if g.b.run.weather == W_MOON { 1.3 } else { 1.0 })
+    let out = (gold.to_f32() * m + 0.5).to_u32()
+    // a rare lucky drop
+    if !f.def.boss && !f.summoned && chance(mut g.b.run.luck, 0.025) {
+        let extra = 15 + g.wave * 2
+        out += extra
+        emit(mut g, EV_LOOT, 0, f.x, f.y, 0.0, 0.0, extra.to_f32())
+    }
+    out
+}
+
+pub fn rank_cost(g: Game, k: Keep) -> u32 {
+    let base = keep_def(k.kind, k.level).cost.to_f32()
+    ((base * (0.8 + 0.35 * k.rank.to_f32()) * g.b.run.thrift) / 5.0).to_u32() * 5
+}
+
+// Guard mends lives once in every five waves, so gold alone cannot hold the
+// gate: three in a campaign and two in a run.
+pub fn mend_lives(mut g: Game) -> u32 {
+    let act = g.wave / RUN_ACT + 1
+    if g.b.run.mends >= act || g.lives >= g.b.max_lives { return 0 }
+    g.b.run.mends = act
+    if g.b.q.on { return if g.b.q.variant == Q_STORY { 3 } else { 2 } }
+    if g.b.run.on { 2 } else { 3 }
+}
+
+// ---------- flow ----------
+
+priv fn set_weather(mut g: Game, wave: u32) {
+    let w = if g.b.run.forced < WEATHERS { g.b.run.forced } else if g.b.q.on { quest_weather(g, wave) } else { run_weather(g.b.run.seed, wave, g.b.run.depth) }
+    g.b.run.weather = w
+    g.b.run.grip = if w == W_MOON { 2.0 } else { 1.0 }
+    refresh_auras(mut g)
+}
+
+pub fn run_start(mut g: Game) {
+    // shorter roads and extra entrances get a gentler curve
+    let len = track_len(g.b.road)
+    let fit = std.f32.clamp(std.f32.pow(len / 1450.0, 0.6), 0.8, 1.2)
+    g.b.run.fit = fit * (1.0 - 0.05 * (g.b.lanes - 1).to_f32()) * (1.0 + 0.04 * std.num.min(g.b.run.depth, 10).to_f32())
+    set_weather(mut g, 1)
+}
+
+pub fn run_begin_wave(mut g: Game) {
+    if g.b.q.on {
+        quest_begin_wave(mut g)
+        return
+    }
+    set_weather(mut g, g.wave)
+    let raw: f32 = 0.0
+    let boss = false
+    for s in g.spawns {
+        if s.kind == E_DRAGON { boss = true } else if s.kind != E_CARAVAN {
+            raw += foe_def(s.kind).gold.to_f32() * (if s.affix > 0 { 2.0 } else { 1.0 })
+        }
+    }
+    let want = run_gold(g.wave) * (if boss { 0.45 } else { 1.0 })
+    g.b.pay = std.f32.clamp(want / std.f32.max(1.0, raw), 0.4, 2.5)
+    g.b.run.chest_at = if run_event(g.b.run.seed, g.wave) == 2 { 5.0 } else { -1.0 }
+}
+
+pub fn run_end_wave(mut g: Game) {
+    if g.b.q.on {
+        quest_end_wave(mut g)
+        return
+    }
+    g.b.run.chest = false
+    g.b.run.chest_at = -1.0
+    g.b.run.score += 100
+    let next = g.wave + 1
+    set_weather(mut g, next)
+    let open = run_open(g.b.lanes, next, g.b.run.depth)
+    if open > g.b.run.open {
+        g.b.run.open = open
+        let p = lane_at(g.b, open - 1, 0.0)
+        emit(mut g, EV_GATE, open - 1, p.0, p.1, 0.0, 0.0, 0.0)
+    }
+    // a choice after waves 2, 5, 8 and so on
+    if g.wave % 3 == 2 { run_offer(mut g) }
+}
+
+pub fn run_tick(mut g: Game, dt: f32) {
+    if g.b.run.chest_at >= 0.0 && g.wave_active && g.spawn_t >= g.b.run.chest_at {
+        g.b.run.chest_at = -1.0
+        drop_chest(mut g)
+    }
+    if g.b.run.chest {
+        g.b.run.chest_t -= dt
+        if g.b.run.chest_t <= 0.0 { g.b.run.chest = false }
+    }
+}
+
+priv fn drop_chest(mut g: Game) {
+    let d = dice(g.b.run.seed, 27, g.wave.to_u64())
+    let n = g.b.run.caches.len() / 2
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    if n > 0 {
+        let i = below(mut d, n)
+        // prefer a spot no tower stands in front of
+        for k in 0..n {
+            let j = (i + k) % n
+            x = g.b.run.caches[j * 2]
+            y = g.b.run.caches[j * 2 + 1]
+            let hidden = false
+            for t in g.b.keeps {
+                if t.alive && std.f32.abs(t.x - x) < 54.0 && t.y - y > -32.0 && t.y - y < 96.0 { hidden = true }
+            }
+            if !hidden { break }
+        }
+    } else {
+        let p = track_at(g.b.road, track_len(g.b.road) * between(mut d, 0.3, 0.7))
+        x = p.0
+        y = p.1
+    }
+    g.b.run.chest = true
+    g.b.run.chest_x = x
+    g.b.run.chest_y = y
+    g.b.run.chest_t = 20.0
+    g.b.run.chest_gold = 50 + g.wave * 6
+    emit(mut g, EV_CHEST, 0, x, y, 0.0, 0.0, 0.0)
+}
+
+pub fn run_open_chest(mut g: Game) -> bool {
+    if !g.b.run.on || !g.b.run.chest { return false }
+    g.b.run.chest = false
+    let gold = g.b.run.chest_gold
+    earn(mut g, gold)
+    push_float(mut g, g.b.run.chest_x, g.b.run.chest_y - 18.0, gold.to_i32(), 1)
+    emit(mut g, EV_CHEST, 1, g.b.run.chest_x, g.b.run.chest_y, 0.0, 0.0, gold.to_f32())
+    true
+}
+
+// ---------- boons ----------
+
+priv fn owns(g: Game, kind: u8) -> bool { (g.b.run.unlocked & (1u32 << kind.to_u32())) != 0 }
+
+priv fn boon_fits(g: Game, b: u8) -> bool {
+    if g.b.run.taken[b.to_u64()] >= boon_cap(b) { return false }
+    match b {
+        2 => owns(g, T_MAGE),
+        3 => owns(g, T_CATAPULT) || owns(g, T_BALLISTA),
+        10 => g.wave >= 5,
+        11 => owns(g, T_ALCHEMIST),
+        12 => g.wave >= 5,
+        13 => g.wave >= 5,
+        _ => true,
+    }
+}
+
+pub fn purse_gold(wave: u32) -> u32 { 120 + wave * 15 }
+
+// Draws three distinct offers. Early offers always include a new tower, and
+// the charter is on the table by the third offer.
+pub fn run_offer(mut g: Game) {
+    let d = dice(g.b.run.seed, 28, g.b.run.offers.to_u64())
+    g.b.run.offers += 1
+    g.b.run.offer.clear()
+    let locked: Vec<u8> = []
+    for k in 0..V3_TOWERS { if !owns(g, k) { locked.push(OFFER_TOWER + k) } }
+    let pool: Vec<u8> = []
+    for b in 0..BOONS { if boon_fits(g, b) { pool.push(b) } }
+    let n = g.b.run.offers
+    if !g.b.run.specs && g.wave >= 8 { g.b.run.offer.push(B_CHARTER) }
+    let towers: u64 = if n <= 2 { 2 } else if n <= 5 { 1 } else if chance(mut d, 0.5) { 1 } else { 0 }
+    for _ in 0..towers {
+        if locked.len() == 0 || g.b.run.offer.len() >= 3 { break }
+        let i = below(mut d, locked.len())
+        g.b.run.offer.push(locked[i])
+        let _ = locked.swap_remove(i) ?? 0
+    }
+    while g.b.run.offer.len() < 3 && pool.len() > 0 {
+        let i = below(mut d, pool.len())
+        let b = pool[i]
+        let _ = pool.swap_remove(i) ?? 0
+        if !g.b.run.offer.contains(b) { g.b.run.offer.push(b) }
+    }
+}
+
+pub fn run_choose(mut g: Game, i: u64) -> bool {
+    if !g.b.run.on || i >= g.b.run.offer.len() { return false }
+    let b = g.b.run.offer[i]
+    g.b.run.offer.clear()
+    grant(mut g, b)
+    true
+}
+
+pub fn grant(mut g: Game, b: u8) {
+    if b >= OFFER_TOWER {
+        g.b.run.unlocked = g.b.run.unlocked | (1u32 << (b - OFFER_TOWER).to_u32())
+        return
+    }
+    g.b.run.taken[b.to_u64()] += 1
+    match b {
+        0 => { g.b.run.dmg += 0.15 },
+        4 => earn(mut g, purse_gold(g.wave)),
+        5 => {
+            g.b.max_lives += 5
+            g.lives += 5
+        },
+        6 => { g.b.run.reach += 0.1 },
+        7 => { g.b.run.pace *= 0.92 },
+        8 => { g.b.run.crit += 0.08 },
+        9 => { g.b.run.thrift -= 0.1 },
+        10 => { g.b.run.specs = true },
+        12 => { g.b.run.slayer += 0.3 },
+        14 => { g.b.run.bounty += 0.2 },
+        _ => {},
+    }
+    refresh_auras(mut g)
+    for i in 0..g.b.keeps.len() {
+        if g.b.keeps[i].alive && g.b.keeps[i].kind == T_BARRACKS { muster(mut g, i) }
+    }
+}
+
+// sandbox hooks: 0..9 force weather, 10 open an offer, 11 drop a chest,
+// 12 unlock everything
+pub fn run_debug(mut g: Game, arg: i32) {
+    if arg >= 0 && arg < 10 {
+        g.b.run.forced = arg.to_u8()
+        set_weather(mut g, g.wave)
+    } else if arg == 10 {
+        run_offer(mut g)
+    } else if arg == 11 {
+        drop_chest(mut g)
+    } else if arg == 12 {
+        g.b.run.unlocked = 127
+        g.b.run.specs = true
+    }
+}

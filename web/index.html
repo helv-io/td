@@ -4,205 +4,126 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
   <title>TD</title>
-  <meta name="description" content="Tower defense on a floating island.">
+  <meta name="description" content="Hold the realm in a hand-painted medieval tower defense. March through the campaign or survive an endless run.">
   <meta property="og:title" content="TD">
-  <meta property="og:description" content="Tower defense on a floating island.">
-  <meta property="og:image" content="/assets/og.jpg">
+  <meta property="og:description" content="Hold the realm in a hand-painted medieval tower defense. March through the campaign or survive an endless run.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://td.helv.io/assets/share.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:image" content="/assets/og.jpg">
-  <meta name="theme-color" content="#8ebfe0">
+  <meta name="twitter:image" content="https://td.helv.io/assets/share.jpg">
+  <meta name="theme-color" content="#1c110a">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/favicon.ico">
-  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="icon" href="/icons/v3/favicon.ico">
+  <link rel="apple-touch-icon" href="/icons/v3/apple-touch-icon.png">
+  <link rel="preload" href="/fonts/grenze.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
-  <script type="importmap">
-  { "imports": { "three": "/vendor/three.module.js" } }
-  </script>
 </head>
-<body>
-  <canvas id="view"></canvas>
-  <canvas id="diorama"></canvas>
+<body class="v3">
+  <canvas id="view" hidden></canvas>
 
   <div id="hud" hidden>
     <div class="topbar">
-      <div class="chip"><img src="/ui/icon-coin.png" alt=""><strong id="gold">0</strong></div>
-      <div class="chip"><img src="/ui/icon-heart.png" alt=""><strong id="lives">0</strong></div>
-      <div class="chip"><img src="/ui/icon-wave.png" alt=""><strong id="wave">0/20</strong></div>
+      <div class="chip" title="Gold"><img src="/ui/v3/icon-coin.webp" alt="Gold"><strong id="gold">0</strong></div>
+      <div class="chip" title="Lives"><img src="/ui/v3/icon-heart.webp" alt="Lives"><strong id="lives">0</strong></div>
+      <div class="chip" title="Wave"><img src="/ui/v3/icon-wave.webp" alt="Wave"><strong id="wave">0/20</strong></div>
       <div class="chip fps" id="fps" hidden>60 fps</div>
-      <button class="btn btn-round iconbtn" id="btn-pause" type="button" aria-label="Pause"><span class="btn-frame"><img class="btn-icon" src="/ui/icon-pause.png" alt=""></span><span class="btn-label">Pause</span></button>
-      <button class="btn btn-round iconbtn" id="btn-speed" type="button" aria-label="Speed"><span class="btn-frame"><img class="btn-icon" src="/ui/icon-fast.png" alt=""></span><span class="btn-label">1x</span></button>
-      <button class="btn btn-round iconbtn" id="btn-mute" type="button" aria-label="Sound"><span class="btn-frame"><img class="btn-icon" src="/ui/icon-speaker.png" alt=""></span><span class="btn-label">Sound</span></button>
-      <button class="btn btn-round iconbtn" id="btn-book" type="button" aria-label="Compendium"><span class="btn-frame"><img class="btn-icon" src="/ui/icon-book.png" alt=""></span><span class="btn-label">Book</span></button>
     </div>
-    <div id="preview" class="preview">Next wave</div>
-    <button class="btn btn-round iconbtn build-toggle" id="btn-build" type="button"><span class="btn-frame"><img class="btn-icon" src="/ui/icon-build.png" alt=""></span><span class="btn-label">Build</span></button>
-    <div class="dock open" id="dock">
-      <button class="btn btn-tower tower-card" data-kind="0" type="button"><span class="btn-frame"><img class="btn-icon" src="/ui/btn-wood.png" alt=""></span><span class="btn-label">Bolt</span><span class="btn-cost"><img src="/ui/icon-coin.png" alt="">70</span></button>
-      <button class="btn btn-tower tower-card" data-kind="1" type="button"><span class="btn-frame"><img class="btn-icon" src="/ui/btn-wood.png" alt=""></span><span class="btn-label">Mortar</span><span class="btn-cost"><img src="/ui/icon-coin.png" alt="">120</span></button>
-      <button class="btn btn-tower tower-card" data-kind="2" type="button"><span class="btn-frame"><img class="btn-icon" src="/ui/btn-wood.png" alt=""></span><span class="btn-label">Frost</span><span class="btn-cost"><img src="/ui/icon-coin.png" alt="">95</span></button>
-      <button class="btn btn-tower tower-card" data-kind="3" type="button"><span class="btn-frame"><img class="btn-icon" src="/ui/btn-wood.png" alt=""></span><span class="btn-label">Lance</span><span class="btn-cost"><img src="/ui/icon-coin.png" alt="">150</span></button>
-      <button class="btn btn-tower tower-card" data-kind="4" type="button"><span class="btn-frame"><img class="btn-icon" src="/ui/btn-wood.png" alt=""></span><span class="btn-label">Banner</span><span class="btn-cost"><img src="/ui/icon-coin.png" alt="">130</span></button>
+    <div class="sysbar" id="sysbar">
+      <button class="btn btn-round iconbtn" id="btn-pause" type="button" aria-label="Pause" title="Pause"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-pause.webp" alt=""></span><span class="btn-label">Pause</span></button>
+      <button class="btn btn-round iconbtn" id="btn-speed" type="button" aria-label="Speed" title="Speed"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-fast.webp" alt=""></span><span class="btn-label">1x</span></button>
+      <button class="btn btn-round iconbtn" id="btn-mute" type="button" aria-label="Sound" title="Sound"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-speaker.webp" alt=""></span><span class="btn-label">Sound</span></button>
+      <button class="btn btn-round iconbtn" id="btn-book" type="button" aria-label="Compendium" title="Compendium"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-book.webp" alt=""></span><span class="btn-label">Book</span></button>
+      <button class="btn btn-round iconbtn" id="btn-menu" type="button" aria-label="Menu" title="Menu"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/camp/gear.webp" alt=""></span><span class="btn-label">Menu</span></button>
     </div>
+    <div id="paused" hidden>Paused</div>
+    <div id="preview" class="preview" hidden></div>
+    <div class="dock" id="dock"></div>
     <div class="actions" id="actions">
-      <button class="btn btn-round iconbtn" id="btn-wave" type="button"><span class="btn-frame"><img class="btn-icon" src="/ui/icon-wave.png" alt=""></span><span class="btn-label">Wave</span></button>
-      <button class="btn btn-round iconbtn" id="btn-meteor" type="button" aria-label="Meteor"><span class="btn-frame"><img class="btn-icon" src="/ui/icon-meteor.png" alt=""></span><span class="btn-label">Meteor</span><span class="btn-cost"><img src="/ui/icon-coin.png" alt="">45</span></button>
-      <button class="btn btn-round iconbtn" id="btn-guard" type="button" aria-label="Guard"><span class="btn-frame"><img class="btn-icon" src="/ui/icon-heart.png" alt=""></span><span class="btn-label">Guard</span><span class="btn-cost"><img src="/ui/icon-coin.png" alt="">35</span></button>
-      <button class="btn btn-round iconbtn" id="btn-menu" type="button" aria-label="Maps"><span class="btn-frame"><img class="btn-icon" src="/ui/icon-maps.png" alt=""></span><span class="btn-label">Maps</span></button>
-      <button class="btn btn-round iconbtn" id="btn-quality" type="button" aria-label="Quality"><span class="btn-frame"><img class="btn-icon" src="/ui/icon-quality.png" alt=""></span><span class="btn-label">Quality</span></button>
+      <button class="btn btn-round iconbtn" id="btn-wave" type="button" aria-label="Call the next wave" title="Call the next wave"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-wave.webp" alt=""></span><span class="btn-label">Wave</span><span class="btn-cost"><img src="/ui/v3/icon-coin.webp" alt=""><b>0</b></span></button>
+      <button class="btn btn-round iconbtn" id="btn-meteor" type="button" aria-label="Meteor" title="Meteor"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-meteor.webp" alt=""></span><span class="btn-label">Meteor</span><span class="btn-cost"><img src="/ui/v3/icon-coin.webp" alt=""><b>45</b></span></button>
+      <button class="btn btn-round iconbtn" id="btn-guard" type="button" aria-label="Guard" title="Guard"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-guard.webp" alt=""></span><span class="btn-label">Guard</span><span class="btn-cost"><img src="/ui/v3/icon-coin.webp" alt=""><b>35</b></span></button>
     </div>
     <div id="inspect" class="sheet" hidden>
       <div class="inspect-copy">
         <div id="inspect-title"><span id="inspect-name">Tower</span><span id="inspect-tier" class="tier-pips" aria-label="Tier 1"></span></div>
         <div id="inspect-stats"></div>
       </div>
-      <button class="btn btn-round iconbtn" id="btn-aim" type="button" aria-label="Target: First"><span class="btn-frame"><img class="btn-icon" src="/ui/icon-target.png" alt=""></span><span class="btn-label">First</span><span class="btn-cost btn-cost-spacer" aria-hidden="true">&nbsp;</span></button>
-      <button class="btn btn-round iconbtn" id="btn-upgrade" type="button"><span class="btn-frame"><img class="btn-icon" src="/ui/icon-upgrade.png" alt=""><img class="btn-lock" src="/ui/icon-lock.png" alt=""></span><span class="btn-label">Upgrade</span><span class="btn-cost"><img src="/ui/icon-coin.png" alt="">0</span></button>
-      <button class="btn btn-round iconbtn" id="btn-sell" type="button"><span class="btn-frame"><img class="btn-icon" src="/ui/icon-sell.png" alt=""></span><span class="btn-label">Sell</span><span class="btn-cost"><img src="/ui/icon-coin.png" alt="">0</span></button>
+      <button class="btn btn-round iconbtn" id="btn-aim" type="button" aria-label="Target: First" title="Target: First"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-target.webp" alt=""></span><span class="btn-label">First</span></button>
+      <button class="btn btn-round iconbtn" id="btn-upgrade" type="button" aria-label="Upgrade" title="Upgrade"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-upgrade.webp" alt=""><img class="btn-lock" src="/ui/v3/camp/lock.webp" alt=""></span><span class="btn-label">Upgrade</span><span class="btn-cost"><img src="/ui/v3/icon-coin.webp" alt=""><b>0</b></span></button>
+      <button class="btn btn-round iconbtn" id="btn-sell" type="button" aria-label="Sell" title="Sell"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-sell.webp" alt=""></span><span class="btn-label">Sell</span><span class="btn-cost"><img src="/ui/v3/icon-coin.webp" alt=""><b>0</b></span></button>
     </div>
   </div>
 
-  <div id="banner" class="ribbon" hidden>
-    <h2 id="banner-title">The island holds.</h2>
-    <button class="btn btn-pill play" id="btn-share" type="button">Share</button>
-    <button class="btn btn-pill play" id="btn-banner-maps" type="button">Maps</button>
-  </div>
   <div id="hurt"></div>
-  <div id="coins"></div>
-  <div id="info" class="glass tip" hidden></div>
-  <div id="hint" class="glass tip" hidden>
-    <p id="hint-text">Drag the ground. Pinch to zoom.</p>
-    <div class="hint-actions">
-      <button class="btn btn-pill play" id="btn-hint" type="button">Next</button>
-      <button class="btn btn-pill play" id="btn-hint-skip" type="button">Skip</button>
+  <div id="hint" class="tip" hidden>
+    <p id="hint-text"></p>
+    <div class="hint-actions camp-bits">
+      <button class="c-btn c-wood" id="btn-hint-skip" type="button"><span>Skip</span></button>
+      <button class="c-btn c-blue" id="btn-hint" type="button"><span>Next</span></button>
     </div>
   </div>
-  <div id="toast" class="toast achieve" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <div id="deed" role="status" hidden><img alt=""><span><small>Achievement</small><b></b></span></div>
 
-  <div id="title" class="overlay">
-    <img class="keyart landscape-art" src="/assets/keyart.jpg" alt="">
-    <img class="keyart portrait-art" src="/assets/menu-sky-portrait.jpg" alt="">
+  <div id="place-confirm" hidden>
+    <button class="btn btn-round confirm-btn ok" id="btn-place-ok" type="button" aria-label="Confirm placement" title="Confirm placement"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-check.webp" alt=""></span><span class="btn-label">Place</span></button>
+    <button class="btn btn-round confirm-btn no" id="btn-place-no" type="button" aria-label="Cancel placement" title="Cancel placement"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-cancel.webp" alt=""></span><span class="btn-label">Cancel</span></button>
+  </div>
+
+  <div id="loading" class="camp" role="status" hidden>
+    <img src="/ui/v3/logo.webp" alt="">
+    <p>Scouting the land</p>
+    <i></i>
+  </div>
+
+  <div id="title" class="camp c-screen">
+    <picture><source media="(max-aspect-ratio: 4/5)" srcset="/assets/v3/title-tall.webp"><img class="title-art" src="/assets/v3/title.webp" alt=""></picture>
+    <canvas class="title-fx"></canvas>
     <div class="title-stack">
-      <img class="logo" src="/ui/logo.png" alt="TD">
-      <div class="glass title-card rise">
-        <label class="diff">Difficulty
-          <select id="diff">
-            <option value="0">Easy</option>
-            <option value="1" selected>Normal</option>
-            <option value="2">Hard</option>
-          </select>
-        </label>
-        <button class="btn btn-pill play" id="btn-play" type="button">Play</button>
-        <button class="btn btn-pill play" id="btn-share-title" type="button">Share</button>
+      <h1 class="crest"><img src="/ui/v3/logo.webp" alt="TD"></h1>
+      <div class="title-acts">
+        <button class="c-btn c-blue" id="btn-play" type="button"><span>Play</span></button>
+        <nav class="title-nav">
+          <button type="button" class="c-round" id="btn-title-book" aria-label="Compendium" title="Compendium"><span class="c-round-frame"><img src="/ui/v3/icon-book.webp" alt=""></span></button>
+          <button type="button" class="c-round" id="btn-title-settings" aria-label="Settings" title="Settings"><span class="c-round-frame"><img src="/ui/v3/camp/gear.webp" alt=""></span></button>
+          <button type="button" class="c-round" id="btn-title-sound" aria-label="Sound" title="Sound"><span class="c-round-frame"><img src="/ui/v3/icon-speaker.webp" alt=""></span></button>
+          <button type="button" class="c-round" id="btn-share-title" aria-label="Share" title="Share"><span class="c-round-frame"><img src="/ui/v3/camp/letter.webp" alt=""></span></button>
+        </nav>
       </div>
     </div>
+    <footer class="title-foot"><span id="title-version"></span><a href="/privacy">Privacy</a><a href="/terms">Terms</a></footer>
   </div>
 
-  <div id="maps" class="overlay map-overlay" hidden>
-    <div class="map-sky" id="map-sky"></div>
-    <div class="map-vignette"></div>
-    <header class="map-ribbon">
-      <span class="map-ribbon-slot" aria-hidden="true"></span>
-      <img class="map-ribbon-logo" src="/ui/logo.png" alt="TD">
-      <button class="btn btn-round iconbtn" id="btn-settings" type="button" aria-label="Settings"><span class="btn-frame"><img class="btn-icon" src="/ui/icon-settings.png" alt=""></span><span class="btn-label">Settings</span></button>
-    </header>
-    <div class="map-carousel" id="map-carousel">
-      <article class="map-slide" data-map="0">
-        <div class="map-frame">
-          <canvas class="map-live" data-map="0" width="640" height="400"></canvas>
-          <img class="map-frame-art" src="/ui/mapcard-frame.png" alt="">
-          <button class="map-max" data-max="0" type="button" aria-label="Maximize"><img class="btn-icon" src="/ui/icon-expand.png" alt=""></button>
-          <div class="map-nameplate"><strong>Greenvale</strong><span class="map-stars" data-stars="0"><span class="star-off">★</span><span class="star-off">★</span><span class="star-off">★</span></span></div>
-        </div>
-      </article>
-      <article class="map-slide" data-map="1">
-        <div class="map-frame">
-          <canvas class="map-live" data-map="1" width="640" height="400"></canvas>
-          <img class="map-frame-art" src="/ui/mapcard-frame.png" alt="">
-          <button class="map-max" data-max="1" type="button" aria-label="Maximize"><img class="btn-icon" src="/ui/icon-expand.png" alt=""></button>
-          <div class="map-nameplate"><strong>Ironridge</strong><span class="map-stars" data-stars="1"><span class="star-off">★</span><span class="star-off">★</span><span class="star-off">★</span></span></div>
-        </div>
-      </article>
-      <article class="map-slide" data-map="2">
-        <div class="map-frame">
-          <canvas class="map-live" data-map="2" width="640" height="400"></canvas>
-          <img class="map-frame-art" src="/ui/mapcard-frame.png" alt="">
-          <button class="map-max" data-max="2" type="button" aria-label="Maximize"><img class="btn-icon" src="/ui/icon-expand.png" alt=""></button>
-          <div class="map-nameplate"><strong>Frostmere</strong><span class="map-stars" data-stars="2"><span class="star-off">★</span><span class="star-off">★</span><span class="star-off">★</span></span></div>
-        </div>
-      </article>
-    </div>
-    <div class="map-side" id="map-side">
-      <div class="map-focus-meta">
-        <strong id="map-focus-name">Greenvale</strong>
-        <span class="map-stars" id="map-focus-stars" data-stars="0">☆☆☆</span>
-      </div>
-      <div class="map-dots" id="map-dots">
-        <button type="button" data-dot="0" aria-label="Greenvale"></button>
-        <button type="button" data-dot="1" aria-label="Ironridge"></button>
-        <button type="button" data-dot="2" aria-label="Frostmere"></button>
-      </div>
-      <div class="diff-toggles toggle-group" id="diff-toggles">
-        <button type="button" data-diff="0" aria-pressed="false">Easy<img class="toggle-mark" src="/ui/icon-check.png" alt=""></button>
-        <button type="button" data-diff="1" class="on" aria-pressed="true">Normal<img class="toggle-mark" src="/ui/icon-check.png" alt=""></button>
-        <button type="button" data-diff="2" aria-pressed="false">Hard<img class="toggle-mark" src="/ui/icon-check.png" alt=""></button>
-      </div>
-      <button class="btn btn-pill play map-play" id="btn-map-play" type="button">Play</button>
-    </div>
-  </div>
-
-  <div id="settings" class="overlay" hidden>
-    <div class="settings-card rise">
-      <header class="screen-ribbon">
-        <h2>Settings</h2>
-      </header>
-      <button class="toggle" id="opt-endless" type="button" role="switch" aria-checked="false">
-        <span class="toggle-track" aria-hidden="true"><span class="toggle-knob"></span></span>
-        <span class="toggle-label">Endless</span>
-      </button>
-      <button class="toggle on" id="opt-shake" type="button" role="switch" aria-checked="true">
-        <span class="toggle-track" aria-hidden="true"><span class="toggle-knob"></span></span>
-        <span class="toggle-label">Screen shake</span>
-      </button>
-      <div id="achievements"></div>
-      <button class="btn btn-pill play" id="btn-quality-settings" type="button">Quality</button>
-      <button class="btn btn-pill play" id="btn-settings-close" type="button">Done</button>
-    </div>
-  </div>
-
-  <div id="compendium" class="overlay" hidden>
-    <div class="panel wide rise">
-      <button class="btn btn-round iconbtn" id="btn-close-book" type="button"><span class="btn-frame"><img class="btn-icon" src="/ui/icon-cancel.png" alt=""></span><span class="btn-label">Close</span></button>
-      <canvas id="portrait" width="280" height="280"></canvas>
+  <div id="compendium" class="overlay" role="dialog" aria-modal="true" aria-label="Compendium" hidden>
+    <div class="panel wide rise book3">
+      <button class="btn btn-round iconbtn" id="btn-close-book" type="button" aria-label="Close" title="Close"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-cancel.webp" alt=""></span><span class="btn-label">Close</span></button>
+      <canvas id="portrait" width="480" height="480"></canvas>
+      <div id="book-info"></div>
       <div id="compendium-body"></div>
     </div>
   </div>
 
-  <div id="place-confirm" hidden>
-    <button class="btn btn-round confirm-btn ok" id="btn-place-ok" type="button" aria-label="Confirm placement"><span class="btn-frame"><img class="btn-icon" src="/ui/icon-check.png" alt=""></span><span class="btn-label">Place</span></button>
-    <button class="btn btn-round confirm-btn no" id="btn-place-no" type="button" aria-label="Cancel placement"><span class="btn-frame"><img class="btn-icon" src="/ui/icon-cancel.png" alt=""></span><span class="btn-label">Cancel</span></button>
-  </div>
   <div id="map-max" hidden>
-    <div class="max-top">
-      <p id="range-hint" class="range-hint" hidden>Tap a tower, then tap the map</p>
-      <button class="btn btn-round iconbtn max-close" id="btn-max-close" type="button" aria-label="Close preview"><span class="btn-frame"><img class="btn-icon" src="/ui/icon-cancel.png" alt=""></span><span class="btn-label">Close</span></button>
-    </div>
     <canvas id="map-max-canvas"></canvas>
-    <div class="max-bar toggle-group" id="sim-toggles">
-      <button class="btn btn-tower tower-card" data-sim="0" type="button" aria-pressed="false"><span class="btn-frame"><img class="btn-icon" src="/ui/btn-wood.png" alt=""></span><span class="btn-label">Bolt</span></button>
-      <button class="btn btn-tower tower-card" data-sim="1" type="button" aria-pressed="false"><span class="btn-frame"><img class="btn-icon" src="/ui/btn-wood.png" alt=""></span><span class="btn-label">Mortar</span></button>
-      <button class="btn btn-tower tower-card" data-sim="2" type="button" aria-pressed="false"><span class="btn-frame"><img class="btn-icon" src="/ui/btn-wood.png" alt=""></span><span class="btn-label">Frost</span></button>
-      <button class="btn btn-tower tower-card" data-sim="3" type="button" aria-pressed="false"><span class="btn-frame"><img class="btn-icon" src="/ui/btn-wood.png" alt=""></span><span class="btn-label">Lance</span></button>
-      <button class="btn btn-tower tower-card" data-sim="4" type="button" aria-pressed="false"><span class="btn-frame"><img class="btn-icon" src="/ui/btn-wood.png" alt=""></span><span class="btn-label">Banner</span></button>
-      <button class="btn btn-pill play sim-clear" id="btn-sim-clear" type="button">Clear</button>
+    <div class="max-top">
+      <p id="range-hint" class="range-hint" hidden>Pick a tower to see its reach</p>
+      <button class="btn btn-round iconbtn max-close" id="btn-max-close" type="button" aria-label="Close preview" title="Close preview"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-cancel.webp" alt=""></span><span class="btn-label">Close</span></button>
+    </div>
+    <div class="max-bar camp-bits" id="sim-toggles">
+      <button class="c-btn c-wood sim-clear" id="btn-sim-clear" type="button"><span>Clear</span></button>
     </div>
   </div>
 
-  <div id="update" class="toast" hidden>Update available <button class="btn btn-pill play" id="btn-update" type="button">Reload</button></div>
+  <div id="update" class="camp-bits" role="status" hidden><span>A new version is ready</span><button class="c-btn c-blue" id="btn-update" type="button"><span>Reload</span></button></div>
+  <div id="fatal" class="camp c-modal" role="alertdialog" aria-modal="true" hidden>
+    <div class="c-panel ask-panel"><h2>Could not start</h2><p class="c-lede" id="fatal-text">The game failed to load. Check your connection and try again.</p>
+      <div class="c-row"><button class="c-btn c-blue" id="btn-fatal" type="button"><span>Try again</span></button></div></div>
+  </div>
   <script type="module" src="/game.js"></script>
 </body>
 </html>

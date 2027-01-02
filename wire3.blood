@@ -1,0 +1,343 @@
+namespace td
+
+// Wire format for battles. web/wire3.js reads it back.
+
+priv fn w_u8(mut b: Vec<u8>, v: u8) { b.push(v) }
+
+priv fn w_u16(mut b: Vec<u8>, v: u16) {
+    b.push((v & 255).to_u8())
+    b.push((v >> 8).to_u8())
+}
+
+priv fn w_u32(mut b: Vec<u8>, v: u32) {
+    b.push((v & 255).to_u8())
+    b.push(((v >> 8) & 255).to_u8())
+    b.push(((v >> 16) & 255).to_u8())
+    b.push(((v >> 24) & 255).to_u8())
+}
+
+priv fn w_f32(mut b: Vec<u8>, v: f32) { w_u32(mut b, v.to_bits()) }
+
+
+priv fn foe_flags(f: Foe) -> u8 {
+    let m: u8 = 0
+    if f.burn_t > 0.0 { m = m | 1 }
+    if f.venom_t > 0.0 { m = m | 2 }
+    if f.stun > 0.0 { m = m | (if f.frozen { 4 } else { 8 }) }
+    if f.shred_t > 0.0 && f.def.armor >= 0.2 { m = m | 16 }
+    if f.haste > 0.0 { m = m | 32 }
+    if f.swing > 0.0 { m = m | 64 }
+    if f.def.regen > 0.0 && f.burn_t <= 0.0 && f.hp < f.max_hp { m = m | 128 }
+    m
+}
+
+pub fn build_world(mut g: Game) {
+    g.draw.clear()
+    w_u32(mut g.draw, 861357140)
+    w_u32(mut g.draw, g.map_id)
+    w_u16(mut g.draw, v3_living(g).to_u16())
+    for i in 0..g.b.foes.len() {
+        let f = g.b.foes[i]
+        if !f.alive { continue }
+        w_u8(mut g.draw, i.to_u8())
+        w_u8(mut g.draw, f.kind)
+        w_f32(mut g.draw, f.x / TILE)
+        w_f32(mut g.draw, f.y / TILE)
+        w_f32(mut g.draw, f.dist)
+        w_f32(mut g.draw, f.hp)
+        w_f32(mut g.draw, f.max_hp)
+        w_f32(mut g.draw, f.flash)
+        w_f32(mut g.draw, f.slow)
+    }
+    let n: u16 = 0
+    for k in g.b.keeps {
+        if k.alive { n += 1 }
+    }
+    w_u16(mut g.draw, n)
+    for i in 0..g.b.keeps.len() {
+        let k = g.b.keeps[i]
+        if !k.alive { continue }
+        w_u8(mut g.draw, i.to_u8())
+        w_u8(mut g.draw, k.kind)
+        w_u8(mut g.draw, k.level)
+        w_u8(mut g.draw, k.col)
+        w_u8(mut g.draw, k.row)
+        w_f32(mut g.draw, k.x / TILE)
+        w_f32(mut g.draw, k.y / TILE)
+        w_f32(mut g.draw, k.angle)
+    }
+    n = 0
+    for b in g.b.bolts {
+        if b.alive { n += 1 }
+    }
+    w_u16(mut g.draw, n)
+    for b in g.b.bolts {
+        if !b.alive { continue }
+        let t = std.f32.clamp(b.age / b.dur, 0.0, 1.0)
+        w_u8(mut g.draw, b.kind)
+        w_f32(mut g.draw, std.f32.lerp(b.sx, b.tx, t) / TILE)
+        w_f32(mut g.draw, std.f32.lerp(b.sy, b.ty, t) / TILE)
+        w_f32(mut g.draw, b.tx / TILE)
+        w_f32(mut g.draw, b.ty / TILE)
+    }
+    n = 0
+    for f in g.floats {
+        if f.alive { n += 1 }
+    }
+    w_u16(mut g.draw, n)
+    for f in g.floats {
+        if !f.alive { continue }
+        w_u8(mut g.draw, f.kind)
+        w_f32(mut g.draw, f.x / TILE)
+        w_f32(mut g.draw, f.y / TILE)
+        w_u32(mut g.draw, f.value.to_u32())
+        w_f32(mut g.draw, f.life)
+    }
+    w_u32(mut g.draw, if g.b.run.on && (g.b.layout.len() > 0 || !g.b.q.on) { (g.b.run.seed & 0xFFFFFFFFu64).to_u32() } else { 0 })
+    w_u16(mut g.draw, g.path_x.len().to_u16())
+    for i in 0..g.path_x.len() {
+        w_f32(mut g.draw, g.path_x[i] / TILE)
+        w_f32(mut g.draw, g.path_y[i] / TILE)
+    }
+    w_u16(mut g.draw, (g.cells.len() / 2).to_u16())
+    for i in 0..g.cells.len() / 2 {
+        w_u8(mut g.draw, g.cells[i * 2].to_u8())
+        w_u8(mut g.draw, g.cells[i * 2 + 1].to_u8())
+        w_f32(mut g.draw, g.plots[i * 2] / TILE)
+        w_f32(mut g.draw, g.plots[i * 2 + 1] / TILE)
+    }
+    // further lanes, the flight path and, for generated maps, the full layout
+    w_u8(mut g.draw, g.b.lanes - 1)
+    for l in 1..g.b.lanes { w_track(mut g.draw, lane_track(g.b, l)) }
+    if g.b.skies { w_track(mut g.draw, g.b.sky) } else { w_u16(mut g.draw, 0) }
+    w_u32(mut g.draw, g.b.layout.len().to_u32())
+    g.draw.append_copy(g.b.layout)
+    w_f32(mut g.draw, g.time)
+    w_f32(mut g.draw, g.b.ward)
+    for f in g.b.foes {
+        if !f.alive { continue }
+        w_u16(mut g.draw, f.uid)
+        w_u8(mut g.draw, f.state)
+        w_u8(mut g.draw, foe_flags(f))
+        w_u8(mut g.draw, f.ability)
+        w_u8(mut g.draw, f.phase)
+        w_u8(mut g.draw, if f.aim >= 0 { f.aim.to_u8() } else { 255 })
+        w_u8(mut g.draw, if f.blocker >= 0 { f.blocker.to_u8() } else { 255 })
+        w_f32(mut g.draw, f.state_t)
+        w_u8(mut g.draw, f.lane)
+        w_u8(mut g.draw, f.affix | (if f.mark > 0.0 { 128u8 } else { 0u8 }))
+    }
+    for k in g.b.keeps {
+        if !k.alive { continue }
+        w_f32(mut g.draw, k.off)
+        w_f32(mut g.draw, k.cd)
+        w_f32(mut g.draw, k.rally_x / TILE)
+        w_f32(mut g.draw, k.rally_y / TILE)
+        w_f32(mut g.draw, k.buff)
+        w_f32(mut g.draw, keep_range(k))
+        w_u8(mut g.draw, k.rank)
+    }
+    for b in g.b.bolts {
+        if !b.alive { continue }
+        w_u16(mut g.draw, b.uid)
+        w_u8(mut g.draw, b.level)
+        let f = g.b.foes[b.target.to_u64()]
+        w_u8(mut g.draw, (if f.def.fly { 1u8 } else { 0u8 }) | (if b.freeze { 2u8 } else { 0u8 }) | (if b.shard { 4u8 } else { 0u8 }) | (if b.mark { 8u8 } else { 0u8 }))
+        w_f32(mut g.draw, b.sx / TILE)
+        w_f32(mut g.draw, b.sy / TILE)
+        w_f32(mut g.draw, std.f32.clamp(b.age / b.dur, 0.0, 1.0))
+        w_f32(mut g.draw, b.dur)
+    }
+    n = 0
+    for s in g.b.squad {
+        if s.alive { n += 1 }
+    }
+    w_u16(mut g.draw, n)
+    for i in 0..g.b.squad.len() {
+        let s = g.b.squad[i]
+        if !s.alive { continue }
+        w_u8(mut g.draw, i.to_u8())
+        w_u8(mut g.draw, g.b.keeps[s.keep.to_u64()].level)
+        w_u8(mut g.draw, s.state | (if s.swing > 0.0 { 4u8 } else { 0u8 }) | (if s.face < 0.0 { 8u8 } else { 0u8 }))
+        w_f32(mut g.draw, s.x / TILE)
+        w_f32(mut g.draw, s.y / TILE)
+        w_f32(mut g.draw, s.hp / s.max_hp)
+    }
+    n = 0
+    for z in g.b.zones {
+        if z.alive { n += 1 }
+    }
+    w_u16(mut g.draw, n)
+    for i in 0..g.b.zones.len() {
+        let z = g.b.zones[i]
+        if !z.alive { continue }
+        w_u8(mut g.draw, i.to_u8())
+        w_u8(mut g.draw, z.kind)
+        w_f32(mut g.draw, z.x / TILE)
+        w_f32(mut g.draw, z.y / TILE)
+        w_f32(mut g.draw, z.r)
+        w_f32(mut g.draw, z.t)
+        w_f32(mut g.draw, z.life)
+    }
+    let cap = g.b.events.len().to_u32()
+    let count = if g.b.seq < cap { g.b.seq } else { cap }
+    w_u16(mut g.draw, count.to_u16())
+    for j in 0..count {
+        let e = g.b.events[((g.b.seq - count + 1 + j) % cap).to_u64()]
+        w_u32(mut g.draw, e.seq)
+        w_u8(mut g.draw, e.kind)
+        w_u8(mut g.draw, e.arg)
+        w_f32(mut g.draw, e.x)
+        w_f32(mut g.draw, e.y)
+        w_f32(mut g.draw, e.x2)
+        w_f32(mut g.draw, e.y2)
+        w_f32(mut g.draw, e.v)
+    }
+}
+
+pub fn build_hud(mut g: Game) {
+    g.hud.clear()
+    w_u32(mut g.hud, g.gold)
+    w_u32(mut g.hud, g.lives)
+    w_u32(mut g.hud, g.wave)
+    w_u32(mut g.hud, if g.endless { 0 } else { v3_last(g) })
+    w_u8(mut g.hud, g.phase)
+    w_u8(mut g.hud, g.speed)
+    w_u8(mut g.hud, if g.paused { 1 } else { 0 })
+    w_u8(mut g.hud, if g.wave_active { 1 } else { 0 })
+    w_f32(mut g.hud, g.countdown)
+    w_u32(mut g.hud, g.selected_kind.to_u32())
+    w_u32(mut g.hud, g.selected_tower.to_u32())
+    w_u32(mut g.hud, g.hover_col.to_u32())
+    w_u32(mut g.hud, g.hover_row.to_u32())
+    w_u8(mut g.hud, if can_place(g, g.hover_col, g.hover_row) { 1 } else { 0 })
+    w_u32(mut g.hud, g.map_id)
+    w_u32(mut g.hud, g.difficulty)
+    w_u32(mut g.hud, g.kills)
+    w_u32(mut g.hud, g.leaked)
+    w_f32(mut g.hud, g.shake)
+    let sel = selected(g)
+    let k = if sel >= 0 { g.b.keeps[sel.to_u64()] } else { Keep {} }
+    let def = quest_def(g, k.kind, k.level)
+    if sel >= 0 {
+        let up = if k.level < 2 { v3_cost(g, k.kind, k.level + 1) } else if k.level >= 3 && v3_trains(g) && k.kind != T_BANNER { rank_cost(g, k) } else { 0 }
+        w_u8(mut g.hud, 1)
+        w_u8(mut g.hud, k.kind)
+        w_u8(mut g.hud, k.level)
+        w_u8(mut g.hud, k.mode)
+        w_u32(mut g.hud, up)
+        w_u32(mut g.hud, k.invested * 70 / 100)
+        w_f32(mut g.hud, def.dmg * might(g, k))
+        w_f32(mut g.hud, keep_range(k))
+        w_f32(mut g.hud, def.cd / (1.0 + k.haste))
+    } else {
+        w_u8(mut g.hud, 0)
+    }
+    w_u8(mut g.hud, V3_TOWERS)
+    for i in 0..V3_TOWERS { w_u32(mut g.hud, v3_cost(g, i, 0)) }
+    w_u8(mut g.hud, V3_FOES)
+    for c in g.b.preview { w_u8(mut g.hud, c) }
+    let fork = sel >= 0 && k.level == 2 && v3_any_spec(g, k.kind)
+    w_u32(mut g.hud, if fork && v3_spec_ok(g, k.kind, 1) { v3_cost(g, k.kind, 3) } else { 0 })
+    w_u32(mut g.hud, if fork && v3_spec_ok(g, k.kind, 2) { v3_cost(g, k.kind, 4) } else { 0 })
+    w_f32(mut g.hud, k.buff)
+    w_f32(mut g.hud, k.off)
+    w_u8(mut g.hud, g.b.gates)
+    w_u8(mut g.hud, k.rank)
+    w_u32(mut g.hud, g.b.max_lives)
+    w_u8(mut g.hud, if g.b.q.on { 2 } else if g.b.run.on { 1 } else { 0 })
+    if !g.b.run.on { return }
+    w_u32(mut g.hud, g.b.run.unlocked)
+    w_u8(mut g.hud, if (if g.b.q.on { v3_any_spec(g, k.kind) } else { g.b.run.specs }) { 1 } else { 0 })
+    w_u8(mut g.hud, g.b.run.weather)
+    w_u8(mut g.hud, g.b.run.elites)
+    w_u8(mut g.hud, g.b.run.open)
+    w_u8(mut g.hud, if !g.b.q.on && run_event(g.b.run.seed, g.wave + 1) == 1 { 1 } else { 0 })
+    w_u32(mut g.hud, g.b.run.score)
+    w_u32(mut g.hud, purse_gold(g.wave))
+    w_u8(mut g.hud, g.b.run.offer.len().to_u8())
+    for b in g.b.run.offer { w_u8(mut g.hud, b) }
+    w_u8(mut g.hud, g.b.run.taken.len().to_u8())
+    for n in g.b.run.taken { w_u8(mut g.hud, n) }
+    w_u8(mut g.hud, if g.b.run.chest { 1 } else { 0 })
+    w_f32(mut g.hud, g.b.run.chest_x)
+    w_f32(mut g.hud, g.b.run.chest_y)
+    w_f32(mut g.hud, g.b.run.chest_t)
+    if !g.b.q.on { return }
+    let q = g.b.q
+    w_u8(mut g.hud, q.stage.to_u8())
+    w_u8(mut g.hud, q.variant)
+    w_u32(mut g.hud, (q.owned & 0x3FFFFFFFu64).to_u32())
+    w_u32(mut g.hud, (q.owned >> 30).to_u32())
+    w_u8(mut g.hud, q.charges)
+    w_u8(mut g.hud, max_charges(g))
+    w_f32(mut g.hud, if q.charges < max_charges(g) { q.charge_t / METEOR_CD } else { 0.0 })
+    w_u8(mut g.hud, guard_cost(g).to_u8())
+    w_f32(mut g.hud, std.f32.max(0.0, q.aegis_t / AEGIS_CD))
+    w_u8(mut g.hud, if quest_boss(q, g.wave) { 1 } else { 0 })
+    let won = g.phase == PHASE_WIN
+    w_u8(mut g.hud, waves_cleared(g).to_u8())
+    w_u8(mut g.hud, if won { quest_stars(g.lives, g.b.max_lives).to_u8() } else { 0 })
+    w_u32(mut g.hud, play_renown(q.stage, q.variant, waves_cleared(g), won))
+}
+
+// Every third sample of a track is plenty for drawing.
+priv fn w_track(mut b: Vec<u8>, t: [f32]) {
+    let n = t.len() / 2
+    if n == 0 {
+        w_u16(mut b, 0)
+        return
+    }
+    w_u16(mut b, ((n - 1) / 3 + 2).to_u16())
+    let i: u64 = 0
+    while i < n {
+        w_f32(mut b, t[i * 2] / TILE)
+        w_f32(mut b, t[i * 2 + 1] / TILE)
+        i += 3
+    }
+    w_f32(mut b, t[n * 2 - 2] / TILE)
+    w_f32(mut b, t[n * 2 - 1] / TILE)
+}
+
+priv fn w_px(mut b: Vec<u8>, v: f32) { w_u16(mut b, ((v * 8.0).to_i32() + 16384).to_u16()) }
+
+// The static description of a generated map, in core pixels.
+pub fn gen_wire(m: GenMap) -> Vec<u8> {
+    let b: Vec<u8> = []
+    w_u8(mut b, m.biome)
+    w_u8(mut b, std.num.min(m.opts.depth, 255).to_u8())
+    w_u8(mut b, GEN_W.to_u8())
+    w_u8(mut b, GEN_H.to_u8())
+    w_u8(mut b, GEN_ROAD.to_u8())
+    w_u8(mut b, GEN_RIVER.to_u8())
+    for i in 0..m.road.len() {
+        w_u8(mut b, m.road[i])
+        w_u8(mut b, m.river[i])
+        w_u8(mut b, seg_kind(m.road[i], m.river[i]))
+        w_px(mut b, m.nodes[i * 2])
+        w_px(mut b, m.nodes[i * 2 + 1])
+    }
+    w_u8(mut b, TER_W.to_u8())
+    w_u8(mut b, TER_H.to_u8())
+    w_u8(mut b, TER_CELL.to_u8())
+    w_px(mut b, TER_OY)
+    b.append_copy(m.terrain)
+    w_u8(mut b, m.stretch_n.len().to_u8())
+    let at: u64 = 0
+    for n in m.stretch_n {
+        w_u16(mut b, n.to_u16())
+        for k in 0..n.to_u64() * 2 { w_px(mut b, m.stretches[at + k]) }
+        at += n.to_u64() * 2
+    }
+    let s = flat_even(m.stream, 16.0)
+    w_u16(mut b, (s.len() / 2).to_u16())
+    for v in s { w_px(mut b, v) }
+    w_u16(mut b, m.props.len().to_u16())
+    for p in m.props {
+        w_u8(mut b, p.kind)
+        w_px(mut b, p.x)
+        w_px(mut b, p.y)
+        w_u8(mut b, (p.s * 100.0).to_u8())
+    }
+    b
+}
