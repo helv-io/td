@@ -251,6 +251,7 @@ export function follow() {
   if (layer !== "hud" || queued) return;
   for (const f of floats) {
     if (!(f.cell || f.el.near) || !f.on) continue;
+    if (f.rising && !H.board.gliding()) { layout(); return; }
     const b = boxFor(f), o = f.box;
     if (!b) continue;
     if (!o || Math.abs(b.left - o.left) > 0.75 || Math.abs(b.top - o.top) > 0.75 || Math.abs(b.right - o.right) > 0.75 || Math.abs(b.bottom - o.bottom) > 0.75) { layout(); return; }
@@ -277,7 +278,7 @@ function pass() {
   for (const f of floats) {
     if (!shown(f.el) || f.el.parentElement?.closest("[hidden]")) {
       if (f.on) {
-        f.on = false; f.res = f.roomed = null; forget(f); loosen(f);
+        f.on = false; f.res = f.roomed = f.raised = null; f.rising = false; forget(f); loosen(f);
         f.el.removeAttribute("data-wait");
         if (f.clock) unexpire(f.el);
       }
@@ -348,12 +349,7 @@ function makeRoom(ctx, f, r) {
   if (f.roomed === key) return;
   f.roomed = key;
   const b = f.box, gap = PAD * 3;
-  // unfolded details squeezed under their tower ask for the room they lack
-  if (view.upright && f.tight && f.size && r.top >= b.bottom - 1) {
-    const need = f.size.height - heightOf(r) + gap, room = b.top - ceiling(ctx) - gap;
-    if (need > gap && room > gap) H.board?.shift?.(0, -Math.min(need, room));
-    return;
-  }
+  if (f.rising) return;
   if (!overlaps(r, b)) return;
   if (view.upright) {
     const top = ceiling(ctx) + gap;
@@ -396,6 +392,20 @@ function planInspect(ctx, f, it) {
     o = { anchor: b, prefer: [dock, under(ctx, w)], step: 260, keep: null };
     // unfolding keeps the sheet docked and scrolls, while enough of it shows
     if (b && fair.height < h) stay = [{ prefer: [dock], reach: 0 }, { prefer: [dock], reach: 0, min: fair }];
+    const key = f.cell && `${f.cell.col},${f.cell.row},${f.el.classList.contains("open")}`;
+    if (key !== f.raised) {
+      f.raised = key; f.rising = false;
+      // Unfolding under a low tower slides the view up, so that the sheet
+      // stays under the thumb and grows as the tower makes way.
+      const need = b ? b.bottom + PAD + h - dock.y : 0;
+      if (stay.length && need > PAD && f.res?.side === "bottom-center" && !up("splash")) {
+        f.rising = !!H.board?.liftView?.(f.cell.col, f.cell.row, need + 4, ceiling(ctx) + PAD * 2, (n) => dock.y - n.bottom - PAD >= fair.height + 2);
+      }
+    } else if (f.rising && !H.board.gliding()) f.rising = false;
+    if (f.rising && stay.length) {
+      const low = { width: w, height: Math.min(h, least.bare ?? least.height) };
+      stay.push({ prefer: [dock], reach: 0, min: low }, { prefer: [dock], reach: 0, anchor: null, hard: [{ left: view.left, right: view.right, top: view.top, bottom: dock.y - low.height - PAD }], min: low });
+    }
   } else if (b) {
     const others = (f.others?.() || []).map(cellBox).filter(Boolean).map((r) => ({ ...r, weight: 0.6 }));
     o = { anchor: b, prefer: sides(b), gap: 12, step: 90, stick: 260, soft: others };

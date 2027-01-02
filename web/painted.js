@@ -281,6 +281,29 @@ export class PaintedBoard {
     const c = this.cam, x = this.W / 2, y = this.H / 2, a = c.onPlane(x, y), b = c.onPlane(x + dx, y + dy);
     c.stop(); c.pan(a.x - b.x, a.z - b.z);
   }
+  // Eases the view so that a cell's box rises `dy` pixels, or as near as the
+  // camera may go, keeping its top below `top`. Moves only if `fits` accepts
+  // the box where it would come to rest.
+  liftView(col, row, dy, top, fits) {
+    const c = this.cam, was = { ...c.now }, from = { ...c.goal };
+    const ahead = () => { Object.assign(c.now, c.goal); c.update(); return this.boxOf(col, row); };
+    const b0 = ahead(), r = this.canvas.getBoundingClientRect(), x = (b0.left + b0.right) / 2 - r.left, y = b0.bottom - r.top;
+    let b = b0, by = dy;
+    for (let i = 0; i < 3; i++) {
+      Object.assign(c.now, from); Object.assign(c.goal, from); c.update();
+      const p = c.onPlane(x, y), q = c.onPlane(x, y - by);
+      c.pan(p.x - q.x, p.z - q.z);
+      b = ahead();
+      const miss = b.top < top ? b.top - top : b.bottom - (b0.bottom - dy);
+      if (Math.abs(miss) < 2) break;
+      by += miss;
+    }
+    Object.assign(c.now, was); c.update();
+    if (b0.bottom - b.bottom < 4 || !fits(b)) { Object.assign(c.goal, from); return false; }
+    c.stop();
+    return true;
+  }
+  gliding() { const c = this.cam; return Math.hypot(c.goal.x - c.now.x, c.goal.z - c.now.z) > 1.5; }
   // Zooms toward a pixel.
   zoomAt(k, x = this.W / 2, y = this.H / 2) {
     const c = this.cam, before = c.onPlane(x, y), was = c.goal.zoom;

@@ -69,7 +69,7 @@ export class Board {
   }
 }
 
-for (const name of ["sync", "render", "resize", "drag", "shift", "zoomAt", "groundWorld", "screenAt", "aim", "suggest",
+for (const name of ["sync", "render", "resize", "drag", "shift", "liftView", "gliding", "zoomAt", "groundWorld", "screenAt", "aim", "suggest",
   "groundHit", "screenOf", "clearMarks", "setBuildGrid", "showRange", "setGhost", "setShake", "hoverAt", "meteor", "tickMeteor", "impactMeteor", "holdSync", "falling", "finale", "markPlot", "hear"]) {
   Board.prototype[name] = function (...args) { return this.impl?.[name]?.(...args); };
 }
