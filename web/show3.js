@@ -1,6 +1,7 @@
 // What happens on the compendium's diorama: the orbiting camera, the cast of
-// each entry, and the showcase in which a creature walks on, attacks, is shot
-// by the tower and falls. No drawing here; diorama3.js renders the result.
+// each entry, the pose a creature holds when still, and the showcase in which
+// it walks on, attacks, is shot by the tower and falls. No drawing here;
+// diorama3.js renders the result.
 import { Actor, pointAt, turnTo, rowOf, extentAt } from "./foes3.js";
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -77,18 +78,17 @@ export const castModels = (key) => {
   return [...new Set([key, c.guard, "dio_tower", "dio_gate", ...SCENERY[REGIONS[c.region]], ...(c.raise ? [c.raise] : [])])];
 };
 
-// The clips a viewer offers, in order, with their labels.
-const LABELS = { idle: "Idle", walk: "Walk", attack: "Attack", hit: "Hit", death: "Death", roar: "Roar", breath: "Fire breath", rise: "Rise" };
-const CAST_LABEL = { shaman: "Heal", necro: "Raise dead", ram: "Batter" };
-export function clipsOf(key, model) {
-  const c = CAST[key];
-  return ["idle", "walk", "attack", "cast", "roar", "breath", "hit", "death", "rise"].filter((n) => model.clips[n]).map((n) => ({
-    clip: n, label: n === "cast" ? CAST_LABEL[key] || "Cast" : n === "walk" && c?.fly ? "Fly" : n === "walk" && key === "warg" ? "Run" : n === "walk" && key === "necro" ? "Glide" : LABELS[n],
-  }));
-}
+// The pose each creature holds in the still view: clip, moment, and how far
+// it leans from its idle stance toward that moment.
+export const POSES = {
+  goblin: ["attack", 0.2], warg: ["attack", 0.36], orc: ["attack", 0.2, 0.4], bat: ["walk", 0.25],
+  knight: ["attack", 0.2, 0.6], shield: ["attack", 0.18], shaman: ["cast", 0.55], skeleton: ["attack", 0.22],
+  troll: ["attack", 0.2], ram: ["idle", 0], wyvern: ["walk", 0.2], necro: ["cast", 0.45], dragon: ["roar", 0.62, 0.7],
+};
+export const poseOf = (key, m) => { const p = POSES[key]; return p && m.clips[p[0]] ? p : ["idle", 0.25]; };
 
 // ---------------------------------------------------------------- road
-class Road {
+export class Road {
   constructor(pts) {
     this.p = []; let d = 0;
     pts.forEach(([x, z], i) => { if (i) d += Math.hypot(x - pts[i - 1][0], z - pts[i - 1][1]); this.p.push({ x, z, d }); });
@@ -107,7 +107,7 @@ class Road {
 }
 
 // ---------------------------------------------------------------- players
-class Figure {
+export class Figure {
   constructor(model, size) {
     this.m = model; this.actor = new Actor(model);
     this.s = size / model.height; this.size = size;
@@ -124,7 +124,7 @@ class Figure {
     this.reset();
   }
   reset() {
-    Object.assign(this, { x: 0, y: 0, z: 0, yaw: 0, goal: 0, lean: 0, roll: 0, dis: 0, flash: 0, edge: 0, hp: 1, shown: true, once: null, gait: 0, base: "idle", dead: 0, from: undefined, rising: false });
+    Object.assign(this, { x: 0, y: 0, z: 0, yaw: 0, goal: 0, lean: 0, roll: 0, dis: 0, flash: 0, edge: 0, hp: 1, shown: true, once: null, gait: 0, base: "idle", dead: 0, from: undefined, rising: false, held: null, tint: null });
     this.actor = new Actor(this.m);
   }
   get mid() { return [this.x, this.y + (this.top + Math.min(0, this.low)) / 2, this.z]; }
@@ -135,6 +135,14 @@ class Figure {
     return place(this, px, py, pz);
   }
   info(c) { return this.actor.info(c); }
+  // Holds one pose: [clip, moment, weight over the idle stance].
+  hold([c, u, w = 1]) {
+    this.held = [c, u, w];
+    const a = rowOf(this.m, "idle", 0.25), b = rowOf(this.m, c, u);
+    this.actor.show(w < 0.5 ? "idle" : c, w < 0.5 ? 0.25 : u, 0, true);
+    this.pose = w < 1 ? { a, b, w, hit: 0, hitRow: 0 } : { a: b, b, w: 0, hit: 0, hitRow: 0 };
+    this.ext = extentAt(this.m, w < 0.5 ? a : b);
+  }
   // Plays a clip once; `onHit` runs at its moment of impact.
   act(c, onHit, rate = 1, hold = false) {
     const i = this.info(c);
@@ -157,6 +165,7 @@ class Figure {
   }
   get pace() { const w = this.info("walk"); return w.stride && !this.flies ? (w.stride * this.s) / w.dur : 1.2 * this.size; }
   step(dt) {
+    if (this.held) return;
     const A = this.actor;
     A.step(dt);
     this.yaw = turnTo(this.yaw, this.goal, 1 - Math.exp(-dt * 8));
@@ -219,8 +228,9 @@ export class Stage {
     this.time = 0; this.quake = 0; this.loops = 0; this.beat = "";
     this.homeD = this.road.near(great ? -0.2 : C.act === "batter" ? -0.9 : -0.55);
     this.postD = this.road.len - 1.25;
-    this.mode = "inspect"; this.clip = "idle";
-    this.inspect("idle");
+    this.guard.ally = true;
+    this.mode = "still";
+    this.hold();
   }
 
   get figures() { return [this.foe, this.guard, this.minion].filter((f) => f && f.shown); }
@@ -231,7 +241,7 @@ export class Stage {
     const g = this.guard, p = this.road.at(this.postD);
     g.reset();
     if (this.mode === "show" && this.cast.act === "batter") g.put({ x: p.x + 0.5, z: p.z - 1.35, yaw: -0.6 });
-    else if (this.mode === "inspect") {
+    else if (this.mode === "still") {
       // stand aside so the subject has the road
       const long = this.foe.front > 1.1;
       g.put({ x: p.x + (long ? 0.6 : 0.1), z: p.z + (long ? 1.2 : 0.75), yaw: -1.0 });
@@ -239,42 +249,24 @@ export class Stage {
     g.post = { x: g.x, z: g.z, yaw: g.yaw };
   }
 
-  // ---------- inspecting ----------
-  inspect(clip = "idle") {
-    const f = this.foe, fresh = this.mode !== "inspect" || !this.placed;
-    if (fresh) {
-      this.clear(); this.mode = "inspect"; this.beat = ""; this.placed = true;
-      f.reset();
-      const p = this.road.at(this.homeD);
-      f.put({ x: p.x, z: p.z, yaw: f.back > f.size ? 0.8 : 0.55 });
-      f.y = this.cast.fly || 0;
-      this.post();
-      if (this.minion) this.minion.shown = false;
-    }
-    this.clip = clip;
-    f.dis = 0; f.dead = 0; f.once = null; f.flash = 0; f.rising = false; f.from = undefined;
-    this.timers = []; this.breath = null;
-    if (clip === "idle" || clip === "walk") { f.base = clip; return; }
-    f.base = "idle";
-    if (clip === "hit") f.flash = 0.7;
-    f.act(clip, () => this.flourish(clip), 1, clip === "death");
-    if (clip === "death") { f.dead = 1e-6; f.edge = this.key === "necro" ? 1 : 0; }
-  }
-
-  // Effects that go with a clip played on the spot.
-  flourish(clip) {
-    const f = this.foe, C = this.cast, ahead = (d, y) => [f.x + Math.sin(f.yaw) * d, y, f.z + Math.cos(f.yaw) * d];
-    if (clip === "breath") this.breath = { t: 0, len: f.info("breath").dur * (1 - (f.info("breath").hit ?? 0.55)) * 0.85, to: ahead(f.front + 1.8, 0.3) };
-    else if (clip === "roar") { this.fx("roar", f.point("mouth")); this.quake = 0.5; }
-    else if (clip === "cast" && C.col) { this.fx("spell", f.point("cast"), { col: C.col }); this.fx("sigil", [f.x, 0, f.z], { col: C.col, r: 1.3 }); }
-    else if (clip === "cast" || (clip === "attack" && (C.act === "smash" || C.act === "batter" || C.act === "burn"))) { this.fx("dust", ahead(f.front + 0.2, 0), { n: 10, r: 0.8 }); this.quake = 0.35; }
-    else if (clip === "attack") this.fx("slash", ahead(f.front + 0.25, f.mid[1]), { size: 0.5 + f.size * 0.3 });
+  // ---------- standing still ----------
+  hold() {
+    const f = this.foe;
+    this.clear(); this.mode = "still"; this.beat = "";
+    f.reset();
+    const p = this.road.at(this.homeD);
+    f.put({ x: p.x, z: p.z, yaw: f.back > f.size ? 0.8 : 0.55 });
+    f.y = this.cast.fly || 0;
+    f.hold(poseOf(this.key, f.m));
+    this.post();
+    this.guard.hold(["idle", 0.25]);
+    if (this.minion) this.minion.shown = false;
   }
 
   // ---------- the showcase ----------
   showcase() {
     this.clear();
-    this.mode = "show"; this.placed = false; this.loops = 0;
+    this.mode = "show"; this.loops = 0;
     this.foe.reset(); this.foe.shown = false;
     if (this.minion) this.minion.shown = false;
     this.post();
@@ -351,8 +343,8 @@ export class Stage {
     f.look(g.x, g.z); g.look(f.x, f.z);
     for (let i = 0; i < n; i++) {
       const rate = clamp(f.info("attack").dur / 0.9, 0.9, 1.3);
-      yield* this.play(f, "attack", () => { this.fx("slash", mid3(f.mid, g.mid, 0.7), { size: 0.6 + f.size * 0.3, foe: true }); this.hurt(g, 0.3); }, rate);
-      if (i < n - 1) yield* this.play(g, "attack", () => { this.fx("slash", mid3(g.mid, f.mid, 0.7), { size: 0.7 }); this.hurt(f, 0.12); }, 1.2);
+      yield* this.play(f, "attack", () => { this.fx("slash", mid3(f.mid, g.mid, 0.7), { size: 0.6 + f.size * 0.3, foe: true, yaw: f.yaw }); this.hurt(g, 0.3); }, rate);
+      if (i < n - 1) yield* this.play(g, "attack", () => { this.fx("slash", mid3(g.mid, f.mid, 0.7), { size: 0.7, yaw: g.yaw }); this.hurt(f, 0.12); }, 1.2);
     }
   }
 
@@ -380,7 +372,7 @@ export class Stage {
     f.look(g.x, g.z);
     yield 0.2;
     yield* this.play(f, "attack", () => {
-      this.fx("dust", [g.x, 0, g.z], { n: 16, r: 1.2 }); this.quake = 0.7;
+      this.fx("dust", [g.x, 0, g.z], { n: 16, r: 1.2, smash: true }); this.quake = 0.7;
       this.slay(g);
     });
     yield 0.3;
@@ -426,7 +418,7 @@ export class Stage {
         f.roll = lerp(f.roll, u < 0.9 && dt > 0 ? clamp(((turnTo(was, f.goal, 1) - was)) * -0.8, -0.7, 0.7) : 0, ease);
         [f.x, f.y, f.z] = p;
         if (!began && v >= hitAt - lead / len) { began = true; f.act("attack"); }
-        if (!struck && v >= hitAt) { struck = true; this.fx("slash", g.mid, { size: 0.8 + big, foe: true }); this.hurt(g, 0.3); }
+        if (!struck && v >= hitAt) { struck = true; this.fx("slash", g.mid, { size: 0.8 + big, foe: true, yaw: f.yaw }); this.hurt(g, 0.3); }
         if (u > 0.6) g.look(f.x, f.z);
         if (!f.once) f.stride(0, dt);
       }
@@ -458,7 +450,7 @@ export class Stage {
       const gap = 1.0, dx = g.x - m.x, dz = g.z - m.z, L = Math.hypot(dx, dz) || 1;
       const tx = g.x - (dx / L) * gap, tz = g.z - (dz / L) * gap;
       while (!m.walk(tx, tz, 1.6, yield 0));
-      m.act("attack", () => { this.fx("slash", mid3(m.mid, g.mid, 0.7), { size: 0.7, foe: true }); this.hurt(g, 0.15); });
+      m.act("attack", () => { this.fx("slash", mid3(m.mid, g.mid, 0.7), { size: 0.7, foe: true, yaw: m.yaw }); this.hurt(g, 0.15); });
     }
     for (let i = 0; i < 2; i++) {
       let landed = false;
@@ -516,7 +508,7 @@ export class Stage {
     const n = boss ? 3 : 2;
     for (let i = 0; i < n; i++) {
       let landed = false;
-      if (g.shown && !g.dead && Math.hypot(g.x - f.x, g.z - f.z) < this.gap + 0.4 && !f.flies && i === 0) g.act("attack", () => this.fx("slash", mid3(g.mid, f.mid, 0.7), { size: 0.7 }));
+      if (g.shown && !g.dead && Math.hypot(g.x - f.x, g.z - f.z) < this.gap + 0.4 && !f.flies && i === 0) g.act("attack", () => this.fx("slash", mid3(g.mid, f.mid, 0.7), { size: 0.7, yaw: g.yaw }));
       this.loose(f, () => {
         landed = true;
         f.hp = Math.max(0.15, f.hp - (boss ? 0.3 : 0.38)); f.flash = 0.8;
@@ -586,9 +578,7 @@ export class Stage {
       if (f.rising) { f.dis = Math.max(0, f.dis - dt * 2.4); if (!f.dis) { f.edge = 0; f.rising = false; } }
       f.step(dt);
       if (f.dead) this.dying(f, dt);
-      else if (f === this.foe && this.cast.fly && this.mode === "inspect") f.y = lerp(f.y, this.cast.fly, 1 - Math.exp(-dt * 6));
     }
-    if (this.mode === "inspect" && !this.foe.once && this.clip !== "idle" && this.clip !== "walk") this.clip = "idle";
 
     for (const s of this.shots) {
       s.t += dt / s.len;
@@ -622,13 +612,10 @@ export class Stage {
       if (boss) this.quake = 1; else if (f.size > 1.6) this.quake = 0.4;
     }
     const melt = this.key === "necro" && f === this.foe;
-    const hold = i.dur + (melt ? -i.dur * 0.4 : this.mode === "inspect" ? 1.4 : boss ? 1.0 : 0.6), span = boss ? 1.3 : 0.8;
+    const hold = i.dur + (melt ? -i.dur * 0.4 : boss ? 1.0 : 0.6), span = boss ? 1.3 : 0.8;
     f.dis = clamp((f.dead - hold) / span, 0, 1);
     if (f.dis >= 1) {
-      f.from = undefined; f.dead = 0;
-      if (this.mode === "inspect") {
-        f.once = null; f.y = this.cast.fly || 0; f.actor.show("idle", 0, 0); this.appear(f); this.clip = "idle";
-      } else { f.shown = false; f.dis = 0; }
+      f.from = undefined; f.dead = 0; f.shown = false; f.dis = 0;
     }
   }
 
@@ -637,9 +624,11 @@ export class Stage {
   focus(still = false) {
     const f = this.foe, C = this.cast;
     const ext = Math.max(f.top - Math.min(0, f.low), Math.min(f.half, f.size) * 1.5, (f.front + f.back) * 0.75);
-    if (this.mode === "inspect") {
-      const y = (C.fly || 0) + (f.top + Math.min(0, f.low)) / 2;
-      return { at: [f.x, y, f.z], r: ext * 0.72 + 0.2 };
+    if (this.mode === "still") {
+      // a raised weapon or spread wings ask for a little more room
+      const [lo, hi] = f.ext, low = Math.min(0, f.low, lo[1] * f.s), top = Math.max(f.top, lerp(f.top, hi[1] * f.s, 0.7));
+      const wide = Math.max(ext, (top - low), Math.min(Math.max(hi[0] - lo[0], hi[2] - lo[2]) * f.s, f.size * 2.2) * 0.8);
+      return { at: [f.x, (C.fly || 0) + (top + low) / 2, f.z], r: wide * 0.72 + 0.2 };
     }
     const g = (C.act === "burn" || C.act === "batter") && this.gate ? this.gate : this.guard;
     const follow = f.shown && !still, at = follow ? f : this.road.at(this.stopD), fx = at.x, fz = at.z;

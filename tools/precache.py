@@ -4,7 +4,8 @@
 usage: python3 tools/precache.py
 
 Run it after adding or removing a file under web/. Audio is left out: the
-page asks for the one format its browser plays.
+page asks for the one format its browser plays. Upgraded towers are fetched
+after the install, so that it stays quick.
 """
 import os, re
 
@@ -25,9 +26,16 @@ def files():
     return sorted(out, key=lambda u: (u.count("/") > 1, u))
 
 
+def later(url):
+    return re.search(r"/towers/\w+-[1-4]\.glb$", url) is not None
+
+
 def render(src):
-    body = "const PRECACHE = [\n" + "".join(f'  "{u}",\n' for u in files()) + "];"
-    return re.sub(r"const PRECACHE = \[.*?\n\];", lambda _: body, src, count=1, flags=re.S)
+    every = files()
+    for name, urls in (("PRECACHE", [u for u in every if not later(u)]), ("LATER", [u for u in every if later(u)])):
+        body = f"const {name} = [\n" + "".join(f'  "{u}",\n' for u in urls) + "];"
+        src = re.sub(rf"const {name} = \[.*?\];", lambda _: body, src, count=1, flags=re.S)
+    return src
 
 
 if __name__ == "__main__":

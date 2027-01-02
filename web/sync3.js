@@ -4,10 +4,10 @@
 // sent when the connection returns.
 import { ROSTER_TOWERS, ROSTER_FOES } from "./roster.js";
 import * as P from "./progress3.js";
-import { SCHEMA, MAP_KEYS, ACHIEVEMENTS, HINTS, SETTINGS, isLevel, cleanDoc, merge, sameDoc, hasProgress } from "./merge3.js";
+import { SCHEMA, MAP_KEYS, ACHIEVEMENTS, HINTS, SETTINGS, isLevel, cleanDoc, cleanDeeds, merge, sameDoc, hasProgress } from "./merge3.js";
 
 const LINK_KEY = "td.sync.v1", CONFIG_KEY = "td.sync.config", STAMP_KEY = "td.stamps.v1";
-const RUN_KEY = "td.run.v1", BOOK_KEY = "td.compendium.v3";
+const RUN_KEY = "td.run.v1", BOOK_KEY = "td.compendium.v3", DEEDS_KEY = "td.deeds.v1";
 const flagKey = (f) => (HINTS.includes(f) ? `td.${f}.v1` : `td.ach.${f}`);
 const QUICK = MAP_KEYS.flatMap((m, i) => [0, 1, 2].map((d) => [`${m}.${d}`, `td.stars.${i}.${d}`]));
 
@@ -34,6 +34,17 @@ export function setSetting(name, on) {
   P.noteSaved();
 }
 
+// ---------- achievements ----------
+// The first seven also keep their old keys, which older versions read.
+const oldDeeds = () => ACHIEVEMENTS.filter((f) => get(flagKey(f)));
+export const readDeeds = () => cleanDeeds(getJSON(DEEDS_KEY), oldDeeds());
+function putDeeds(d) {
+  const any = Object.keys(d.got).length || Object.keys(d.tally).length || Object.keys(d.best).length || d.marks.length;
+  putJSON(DEEDS_KEY, any ? d : null);
+  for (const f of ACHIEVEMENTS) put(flagKey(f), d.got[f] !== undefined ? "1" : null);
+}
+export function saveDeeds(d) { putDeeds(cleanDeeds(d)); P.noteSaved(); }
+
 // ---------- localStorage as one record ----------
 const keysOf = (list, roster) => (Array.isArray(list) ? list.map((i) => roster[i]?.key) : []);
 const indexOf = (keys, roster) => keys.map((k) => roster.findIndex((r) => r.key === k));
@@ -52,6 +63,7 @@ export function readLocal() {
     flags: [...ACHIEVEMENTS, ...HINTS].filter((f) => get(flagKey(f))),
     seen: { towers: keysOf(book.towers, ROSTER_TOWERS), foes: keysOf(book.enemies, ROSTER_FOES) },
     settings,
+    deeds: getJSON(DEEDS_KEY),
   });
 }
 
@@ -63,6 +75,7 @@ function writeLocal(d, { keepFresh = true } = {}) {
   for (const [k, at] of QUICK) put(at, d.quick.stars[k] ? String(d.quick.stars[k]) : null);
   put("td.wins", d.quick.wins ? String(d.quick.wins) : null);
   for (const f of [...ACHIEVEMENTS, ...HINTS]) put(flagKey(f), d.flags.includes(f) ? "1" : null);
+  putDeeds(d.deeds);
   putJSON(BOOK_KEY, d.seen.towers.length || d.seen.foes.length ? { towers: indexOf(d.seen.towers, ROSTER_TOWERS), enemies: indexOf(d.seen.foes, ROSTER_FOES) } : null);
   const stamps = {};
   for (const k of Object.keys(SETTINGS)) {
@@ -87,11 +100,13 @@ let busy = "", trouble = "", joined = null;
 let H = { changed() {}, applied() {} };
 
 export const localHasProgress = () => hasProgress(readLocal());
+// A server from before `deeds` drops them. They then wait on this device.
+const alike = (a, b, l) => sameDoc(a, b) || (!!l?.old && sameDoc({ ...a, deeds: 0 }, { ...b, deeds: 0 }));
 function unsynced(l) {
   if (!l) return false;
   if (!l.base) return true;
   const base = cleanDoc(l.base);
-  return (!!l.pending && !sameDoc(cleanDoc(l.pending.doc), base)) || !sameDoc(readLocal(), base);
+  return (!!l.pending && !alike(cleanDoc(l.pending.doc), base, l)) || !alike(readLocal(), base, l);
 }
 
 // status: out | joining | syncing | synced | waiting | offline | error | expired | outdated
@@ -164,11 +179,15 @@ async function exchange(keepalive) {
     const cur = readLink();
     if (cur?.device !== l.device) return;
     if (r.doc?.v !== SCHEMA) throw new Failure(426, "outdated");
-    const answer = cleanDoc(r.doc), now = readLocal(), next = rebase(answer, sent, now);
+    const answer = cleanDoc(r.doc), now = readLocal(), old = !r.doc.deeds;
+    let next = rebase(answer, sent, now);
+    if (old) next = cleanDoc({ ...next, deeds: { ...now.deeds, got: { ...next.deeds.got, ...now.deeds.got } } });
     const reset = next.campaign.gen !== now.campaign.gen && !!cur.base;
-    writeLink({ ...cur, seq, epoch: r.epoch, base: answer, pending: null, at: Date.now() });
+    const link = { ...cur, seq, epoch: r.epoch, base: answer, pending: null, at: Date.now() };
+    if (old) link.old = true; else delete link.old;
+    writeLink(link);
     if (!sameDoc(now, next)) { writeLocal(next, { keepFresh: !reset }); H.applied(); }
-    if (sameDoc(next, answer)) return;
+    if (alike(next, answer, link)) return;
   }
 }
 
@@ -253,7 +272,7 @@ export async function signIn(credential) {
     if (fresh && ok) {
       const after = readLocal();
       before.campaign.gen = after.campaign.gen;
-      const found = !sameDoc({ ...before, settings: 0, flags: 0, seen: 0 }, { ...after, settings: 0, flags: 0, seen: 0 });
+      const found = !sameDoc({ ...before, settings: 0, flags: 0, seen: 0, deeds: 0 }, { ...after, settings: 0, flags: 0, seen: 0, deeds: 0 });
       joined = { brought: hasProgress(before), found };
     }
   } catch (err) {

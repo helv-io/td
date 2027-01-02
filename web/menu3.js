@@ -2,8 +2,9 @@
 // the screen that closes a Quick Play battle or a run. camp3.js hosts them.
 import { setting, setSetting } from "./sync3.js";
 import { accountShown, accountLabel, signedIn } from "./account3.js";
+import { holdAttrs } from "./fold3.js";
 
-export const VERSION = "3.1.0";
+export const VERSION = "3.2.0";
 export const MAPS = ["Greenvale", "Ironridge", "Frostmere"];
 const MAP_LINES = ["One winding road over a river bridge.", "Two mine roads meet at a gorge bridge.", "A frozen crossroads. Flyers cross the lake."];
 const DIFFS = ["Easy", "Normal", "Hard"];
@@ -11,18 +12,8 @@ const DIFFS = ["Easy", "Normal", "Hard"];
 const DIFF_KIT = [[320, 25], [270, 20], [250, 18]];
 export const QUALITIES = [["low", "Low"], ["medium", "Medium"], ["high", "High"]];
 
-export const DEEDS = [
-  { id: "tower", label: "First tower", text: "Build a tower", icon: "/assets/v3/icons/archer.webp" },
-  { id: "hold", label: "First hold", text: "Win a battle", icon: "/ui/v3/camp/shield.webp" },
-  { id: "stars", label: "Three stars", text: "Earn three stars in one battle", icon: "/ui/v3/camp/star.webp" },
-  { id: "meteor", label: "Skyfall", text: "Cast Meteor", icon: "/ui/v3/icon-meteor.webp" },
-  { id: "guard", label: "Second wind", text: "Call Guard", icon: "/ui/v3/icon-guard.webp" },
-  { id: "endless", label: "Endless", text: "Reach wave 25", icon: "/ui/v3/boons/hourglass.webp" },
-  { id: "book", label: "Field notes", text: "Build every tower and meet every monster", icon: "/ui/v3/icon-book.webp" },
-];
 const read = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const write = (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage is full or blocked */ } };
-export const deedDone = (id) => read(`td.ach.${id}`) === "1";
 export const quickStars = (map, diff) => Math.max(0, Math.min(3, Number(read(`td.stars.${map}.${diff}`)) || 0));
 export const starsFor = (lives) => (lives >= 15 ? 3 : lives >= 8 ? 2 : 1);
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -39,7 +30,7 @@ export function buildMenus(ui) {
   // ---------- settings ----------
   let sure = false, wiped = false, inBattle = false;
   function settingsHtml() {
-    const calm = ui.still(), got = DEEDS.filter((d) => deedDone(d.id)).length;
+    const calm = ui.still();
     return `<div class="c-panel set-panel${setting("sound") ? "" : " hushed"}">${closeBtn}
       <div class="stage-head">${ribbon("Settings")}</div>
       <div class="set-main">
@@ -58,10 +49,7 @@ export function buildMenus(ui) {
           ${inBattle ? "" : button("reset", wiped ? "Campaign reset" : sure ? (signedIn() ? "Erase on every device?" : "Erase all progress?") : "Reset campaign", sure ? "red" : "wood", `id="btn-reset"${sure ? " data-sure" : ""}`)}
         </div>
       </div>
-      <section class="set-deeds"><h3>Achievements <span>${got}/${DEEDS.length}</span></h3>
-        <ul id="achievements">${DEEDS.map((d) => `<li class="${deedDone(d.id) ? "got" : ""}">${img(d.icon)}<span><b>${d.label}</b>${d.text}</span>${deedDone(d.id) ? img("/ui/v3/icon-check.webp", "got-mark") : ""}</li>`).join("")}</ul>
-      </section>
-      <footer class="set-foot">${legal}${button("close", "Done", "blue c-go", 'id="btn-settings-close"')}</footer>
+      <footer class="set-foot">${legal}</footer>
     </div>`;
   }
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -137,7 +125,7 @@ export function buildMenus(ui) {
   function paintQuick() {
     if (screens.quick.hidden) return;
     const endless = setting("endless");
-    screens.quick.querySelector(".c-purse").innerHTML = `<span class="c-chip" title="Stars won on every difficulty" aria-label="${total()} of 27 stars">${img(ic("star"))}<b>${total()}</b><small>/27</small></span>`;
+    screens.quick.querySelector(".c-purse").innerHTML = `<span class="c-chip" data-hint="Stars won on every difficulty" role="img" aria-label="${total()} of 27 stars">${img(ic("star"))}<b>${total()}</b><small>/27</small></span>`;
     screens.quick.querySelector(".c-title small").textContent = endless ? "Every tower, endless waves" : "Every tower, twenty waves";
     screens.quick.querySelectorAll(".quick-card").forEach((card) => {
       const m = +card.dataset.map, why = ui.quickLock(m), on = m === quick.map;
@@ -183,41 +171,46 @@ export function buildMenus(ui) {
   // o: { title, sub, leave, leaveNote, restart, hold, release, quit, again }
   let menu = null;
   function openBattleMenu(o) {
-    menu = { ...o, ask: "", gone: false };
+    menu = { ...o, gone: false };
     const me = menu;
     o.hold();
-    const paint = () => {
-      if (me.ask) {
-        const quit = me.ask === "quit";
-        return `<div class="c-panel ask-panel"><h2>${quit ? `${o.leave}?` : `${o.restart}?`}</h2>
-          <p class="c-lede">${quit ? o.leaveNote : o.restartNote}</p>
-          <div class="c-row">${button("m-stay", "Stay", "blue c-go")}${button(quit ? "m-quit" : "m-again", quit ? o.leave : o.restart, "red")}</div></div>`;
-      }
-      return `<div class="c-panel menu-panel">${closeBtn}<div class="stage-head">${ribbon("Paused")}</div>
+    // mid battle, leaving or starting over takes a short hold on the same button
+    const risky = (act, icon, label, kind, note) => (note
+      ? button(act, `${img(icon)}${label}<small>Hold</small>`, kind, holdAttrs(note))
+      : button(act, `${img(icon)}${label}`, kind));
+    const idle = `Press and hold to confirm. ${o.leaveNote || o.restartNote}`;
+    const paint = () => `<div class="c-panel menu-panel"><div class="stage-head">${ribbon("Paused")}</div>
         <p class="c-lede"><b>${o.title}</b></p><p class="c-sub">${o.sub}</p>
         <div class="menu-acts">
           ${button("close", `${img("/ui/v3/icon-play.webp")}Resume`, "blue c-go")}
           ${button("m-settings", `${img(ic("gear"))}Settings`, "wood")}
-          ${o.restart ? button("m-restart", `${img(ic("again"))}${o.restart}`, "wood") : ""}
-          ${button("m-leave", `${img(ic("back"))}${o.leave}`, "red")}
+          ${o.restart ? risky("m-restart", ic("again"), o.restart, "wood", o.restartNote) : ""}
+          ${risky("m-leave", ic("back"), o.leave, "red", o.leaveNote)}
         </div>
+        ${o.leaveNote || o.restartNote ? `<p class="c-sub menu-note" role="status">${idle}</p>` : ""}
         <p class="menu-keys">${[["1-7", "towers"], ["U", "upgrade"], ["Enter", "wave"], ["Space", "pause"], ["M", "meteor"], ["G", "guard"]].map(([k, t]) => `<span><kbd>${k}</kbd> ${t}</span>`).join("")}</p></div>`;
-    };
     const open = () => {
       ui.openDialog("battle-menu", "Battle menu", paint);
       ui.onClosed(() => { if (!me.gone && !me.away) me.release(); });
     };
     me.open = open;
-    me.paint = () => { ui.repaintDialog(); screens.dialog.querySelector(".c-go")?.focus({ preventScroll: true }); };
+    me.tell = (b, lead) => {
+      const el = screens.dialog.querySelector(".menu-note");
+      if (!el) return;
+      el.textContent = b ? `${lead}${b.dataset.note}` : idle;
+      el.classList.toggle("nudge", !!lead);
+    };
     open();
   }
   const done = (fn) => { menu.gone = true; ui.closeDialog(); fn(); };
   onAct["m-settings"] = () => { const me = menu; me.away = true; ui.closeDialog(); me.away = false; openSettings(me.open); };
-  onAct["m-stay"] = () => { menu.ask = ""; menu.paint(); };
-  onAct["m-leave"] = () => { if (menu.leaveNote) { menu.ask = "quit"; menu.paint(); } else done(menu.quit); };
-  onAct["m-restart"] = () => { if (menu.restartNote) { menu.ask = "again"; menu.paint(); } else done(menu.again); };
-  onAct["m-quit"] = () => done(menu.quit);
-  onAct["m-again"] = () => done(menu.again);
+  onAct["m-leave"] = () => done(menu.quit);
+  onAct["m-restart"] = () => done(menu.again);
+  ui.onHold({
+    start: (b) => menu?.tell(b, ""),
+    stop: () => menu?.tell(null),
+    tap: (b) => menu?.tell(b, "Keep holding to confirm. "),
+  });
 
   // ---------- the end of a battle ----------
   const cell = (n, label) => `<span><b>${n}</b>${label}</span>`;
@@ -240,11 +233,11 @@ export function buildMenus(ui) {
     `${button("home", "Maps", r.won ? "blue c-go" : "wood", 'id="btn-banner-maps"')}${share()}${button("again", r.won ? "Play again" : "Retry", r.won ? "wood" : "blue c-go", 'id="btn-again"')}`,
     r.won ? r.stars : 0);
   }
-  // r: { best, top, record, seed, home, again }
+  // r: { best, top, record, home, again }
   function runEnds(hud, r) {
     acts(r.home, r.again);
     ui.showSpoils(r.record ? "won" : "lost", `Fell on wave ${hud.wave}`, `<div class="spoils-crest">${img(ic(r.record ? "crown" : "laurel"))}</div>`, `
-      <p class="c-lede" id="banner-tally">${r.record ? "A new best!" : `Best: wave ${r.best}.`} Seed ${r.seed}.</p>
+      <p class="c-lede" id="banner-tally">${r.record ? "A new best!" : `Best: wave ${r.best}.`}</p>
       <div class="run-stats">${cell(hud.run.score, "score")}${cell(hud.kills, "foes slain")}${cell(r.top, "best score")}</div>`,
     `${button("home", "Menu", "wood", 'id="btn-banner-maps"')}${share()}${button("again", "New run", "blue c-go", 'id="btn-again"')}`, 0);
   }

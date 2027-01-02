@@ -4,13 +4,16 @@ import { STAGES, REGIONS, TIERS, UPGRADES, ROAD, TRIALS, LEGEND, ECON } from "./
 import { ROSTER_TOWERS, ROSTER_FOES, WEATHER } from "./roster.js";
 import { TOWER_ART, ENEMY_ART, loadAtlas, loadImage, towerIconUrl } from "./art3.js";
 import { thumb, drawTower2d, towerBounds } from "./rig3.js";
-import { ACT, questId } from "./wire3.js";
-import { newSeed, runFromQuery, runRecord } from "./run3.js";
+import { ACT, GEN_MAP, questId } from "./wire3.js";
+import { newSeed, runRecord } from "./run3.js";
 import { DOCK_ORDER, towerFacts } from "./ui3.js";
 import * as P from "./progress3.js";
-import { accountChip, accountButton, accountLine, accountShown, accountLabel, accountActs, mountAccount, paintAccount, warmAccount } from "./account3.js";
+import { accountChip, accountButton, accountLine, accountShown, accountLabel, accountActs, accountHold, mountAccount, paintAccount, warmAccount } from "./account3.js";
 import { refresh as refreshSync } from "./sync3.js";
 import { buildMenus, MAPS } from "./menu3.js";
+import { fold, toggleFold, resetFolds } from "./fold3.js";
+import { bindHold } from "./hold3.js";
+import { deedsButton, hostDeeds } from "./deedbook3.js";
 
 const $ = (id) => document.getElementById(id);
 const ic = (n) => `/ui/v3/camp/${n}.webp`;
@@ -24,7 +27,7 @@ const TRIAL_INFO = [
   { name: "Legendary", icon: "crown" },
 ];
 const TIER_ICON = ["shield", "recruit", "laurel", "crown"];
-const DEPTHS = [[0, "Shallows", "Gentle country"], [3, "Wilds", "More roads in"], [6, "Deep", "Hard country, fewer plots"]];
+const DEPTHS = [[0, "Shallows", "Gentle country"], [3, "Wilds", "More roads in"], [6, "Deep", "Fewer plots"]];
 
 let H = null, save = P.loadProgress(), atlas = null;
 const pic = (key, size = 128) => (atlas ? thumb(atlas, key, size) : "");
@@ -42,9 +45,9 @@ function upInfo(u) {
 
 const stars = (n, cls = "") => `<span class="c-stars ${cls}" role="img" aria-label="${n} of 3 stars">${[0, 1, 2].map((i) => `<img src="${ic(i < n ? "star" : "star-off")}" alt="" style="--i:${i}">`).join("")}</span>`;
 const purse = () => `<div class="c-purse">
-  <span class="c-chip" title="Stars" aria-label="${P.totalStars(save)} of ${P.MAX_STARS} stars">${img(ic("star"))}<b>${P.totalStars(save)}</b><small>/${P.MAX_STARS}</small></span>
-  <span class="c-chip" title="Renown" aria-label="${P.renown(save)} renown">${img(ic("renown"))}<b data-renown>${P.renown(save)}</b></span></div>`;
-const round = (act, icon, label, extra = "") => `<button type="button" class="c-round" data-act="${act}" aria-label="${label}" title="${label}" ${extra}><span class="c-round-frame">${img(icon)}</span><span class="c-round-label">${label}</span></button>`;
+  <span class="c-chip" data-hint="Stars" role="img" aria-label="${P.totalStars(save)} of ${P.MAX_STARS} stars">${img(ic("star"))}<b>${P.totalStars(save)}</b><small>/${P.MAX_STARS}</small></span>
+  <span class="c-chip" data-hint="Renown" role="img" aria-label="${P.renown(save)} renown">${img(ic("renown"))}<b data-renown>${P.renown(save)}</b></span></div>`;
+const round = (act, icon, label, extra = "") => `<button type="button" class="c-round" data-act="${act}" aria-label="${label}" data-hint="${label}" ${extra}><span class="c-round-frame">${img(icon)}</span></button>`;
 const button = (act, label, kind = "blue", extra = "") => `<button type="button" class="c-btn c-${kind}" data-act="${act}" ${extra}><span>${label}</span></button>`;
 const ribbon = (text, red = false, id = "") => `<h2 class="c-ribbon${red ? " red" : ""}${text.length > 13 ? " long" : ""}"${id ? ` id="${id}"` : ""}><span>${text}</span></h2>`;
 const closeBtn = `<button type="button" class="c-round c-close" data-act="close" aria-label="Close"><span class="c-round-frame">${img("/ui/v3/icon-cancel.webp")}</span></button>`;
@@ -57,14 +60,14 @@ function layer(id, cls, before) {
 }
 
 // ---------- setup ----------
-let screens = {}, dialog = null, onAct = {}, menus = null;
+let screens = {}, dialog = null, onAct = {}, menus = null, holdHooks = {};
 const SCREENS = ["modes", "realm", "armory", "quick"];
 // The cue of each screen, then those likely to follow.
 const SCREEN_MUSIC = { modes: ["menu", "realm"], quick: ["menu"], realm: ["realm", "armory"], armory: ["armory", "unlock"] };
 // What each control sounds like. "" leaves the sound to its handler.
 const ACT_SOUND = {
-  back: "back", close: "back", "m-stay": "back", "acct-stay": "back", campaign: "map", armory: "door", shop: "door", run: "page", quick: "page",
-  legend: "page", settings: "page", "m-settings": "page", account: "page", "set-account": "page", book: "", rdice: "dice",
+  back: "back", close: "back", fold: "toggle", "acct-stay": "back", campaign: "map", armory: "door", shop: "door", run: "page", quick: "page",
+  legend: "page", settings: "page", "m-settings": "page", account: "page", "set-account": "page", book: "",
   rdiff: "toggle", rdepth: "toggle", qdiff: "toggle", quality: "toggle", up: "select", foe: "select",
   fight: "march", lgo: "march", rgo: "march", again: "march", onward: "",
   node: "", trial: "", buy: "", flip: "", qmap: "", qgo: "",
@@ -85,9 +88,16 @@ export function buildCamp(handlers) {
     // a tap meant for the battlefield must not leave the spoils unseen
     if (k === "spoils" && performance.now() - spoilsAt < 600) return;
     if (!b) { if (k === "dialog" && ev.target === el) { H.sfx("back"); closeDialog(); } return; }
+    if (b.hasAttribute("data-hold")) return;
     const sound = ACT_SOUND[b.dataset.act] ?? "click";
     if (sound) H.sfx(sound);
     onAct[b.dataset.act]?.(b, ev);
+  });
+  const hooks = () => (screens.dialog.matches(".acct") ? accountHold : holdHooks);
+  bindHold(screens.dialog, {
+    start: (b) => hooks().start?.(b), stop: (b) => hooks().stop?.(b),
+    tap: (b) => { H.sfx("click"); hooks().tap?.(b); },
+    done: (b) => { H.buzz(16); onAct[b.dataset.act]?.(b); },
   });
   window.addEventListener("keydown", onKey, true);
   window.addEventListener("resize", () => { if (!screens.realm.hidden) fitRealm(true); });
@@ -105,8 +115,10 @@ export function buildCamp(handlers) {
     show, hideCamp, openDialog, closeDialog, openAccount, quickLock, showSpoils,
     repaintDialog: () => dialog?.paint?.(),
     onClosed: (fn) => { dialog.closed = fn; },
+    onHold: (hooks) => { holdHooks = hooks; },
     resetCampaign: () => { save = P.resetProgress(save); focusAt = null; repaint(); },
   });
+  hostDeeds({ screens, onAct, show, openModes, list: SCREENS, music: SCREEN_MUSIC });
 }
 export const openSettings = () => menus.openSettings();
 export const openQuick = (map) => menus.openQuick(map);
@@ -120,7 +132,6 @@ function onKey(ev) {
   if (!$("compendium").hidden || !$("map-max").hidden) return;
   // battle shortcuts stay out of the menus
   ev.stopPropagation();
-  if (ev.key === "Enter" && ev.target.id === "run-seed") { ev.preventDefault(); onAct.rgo(); return; }
   if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches?.('li[data-act]')) { ev.preventDefault(); ev.target.click(); }
   if (ev.key !== "Escape") return;
   ev.preventDefault();
@@ -205,6 +216,7 @@ Object.assign(onAct, {
     else { show(null); H.title(); }
   },
   close: () => closeDialog(),
+  fold: (b) => toggleFold(b),
   settings: () => openSettings(),
   book: () => H.book(),
   campaign: () => openRealm(),
@@ -217,6 +229,7 @@ Object.assign(onAct, {
 let returnFocus = null;
 function openDialog(cls, label, paint) {
   if (screens.dialog.hidden) returnFocus = document.activeElement;
+  resetFolds();
   let drawn = false;
   dialog = { paint: () => {
     screens.dialog.innerHTML = paint(); screens.dialog.setAttribute("aria-label", label);
@@ -241,7 +254,7 @@ function closeDialog() {
 export function openModes() {
   show("modes");
   paintModes();
-  loadImage("/assets/v3/realm/world.webp").catch(() => {});
+  loadRealm3().then((m) => (m ? m.warmRealm() : loadImage("/assets/v3/realm/world.webp"))).catch(() => {});
 }
 function paintModes(again = false) {
   const n = P.cleared(save), r = runRecord();
@@ -268,6 +281,7 @@ function paintModes(again = false) {
       </div>
       <nav class="mode-nav">
         ${button("quick", `${img(ic("heroic"))}Quick Play`, "wood")}
+        ${deedsButton()}
         ${round("book", "/ui/v3/icon-book.webp", "Compendium")}
         ${round("settings", ic("gear"), "Settings")}
         <div class="acct-slot">${accountChip()}</div>
@@ -277,34 +291,25 @@ function paintModes(again = false) {
 }
 
 // ---------- run entry ----------
-const runPick = { diff: 1, depth: 0, seed: "" };
+const runPick = { diff: 1, depth: 0 };
 function openRun() {
-  const seg = (act, cur, opts) => `<div class="c-seg" role="group">${opts.map(([v, name]) => `<button type="button" data-act="${act}" data-v="${v}" class="${v === cur ? "on" : ""}" aria-pressed="${v === cur}">${name}</button>`).join("")}</div>`;
-  openDialog("run-setup", "Run", () => { const r = runRecord(); if ($("run-seed")) runPick.seed = $("run-seed").value; return `<div class="c-panel run-panel">${closeBtn}
+  const seg = (act, label, cur, opts) => `<div class="run-opt"><h3>${label}</h3><div class="c-seg" role="group" aria-label="${label}">${opts.map(([v, name, sub]) => `<button type="button" data-act="${act}" data-v="${v}" class="${v === cur ? "on" : ""}" aria-pressed="${v === cur}">${name}${sub ? `<small>${sub}</small>` : ""}</button>`).join("")}</div></div>`;
+  openDialog("run-setup", "Run", () => { const r = runRecord(); return `<div class="c-panel run-panel">${closeBtn}
     <div class="run-art">${img("/assets/v3/realm/mode-run.webp")}</div>
     <div class="run-body">
       <h2>Run</h2>
       <p class="c-lede">Start with Archer, Barracks and Mage. Pick a boon every three waves.</p>
-      <h3>Difficulty</h3>${seg("rdiff", runPick.diff, [[0, "Easy"], [1, "Normal"], [2, "Hard"]])}
-      <h3>Depth</h3>${seg("rdepth", runPick.depth, DEPTHS)}
-      <p class="c-sub">${DEPTHS.find((d) => d[0] === runPick.depth)[2]}</p>
-      <h3><label for="run-seed">Seed</label></h3>
-      <div class="run-seed"><input id="run-seed" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Random" value="${runPick.seed.replace(/[^\w -]/g, "")}"><button type="button" class="c-round" data-act="rdice" aria-label="Roll a seed" title="Roll a seed"><span class="c-round-frame">${img(ic("dice"))}</span></button></div>
+      ${seg("rdiff", "Difficulty", runPick.diff, [[0, "Easy"], [1, "Normal"], [2, "Hard"]])}
+      ${seg("rdepth", "Depth", runPick.depth, DEPTHS)}
       <div class="run-stats">${r.runs ? `<span><b>${r.wave}</b>best wave</span><span><b>${r.score}</b>best score</span><span><b>${r.runs}</b>${r.runs === 1 ? "run" : "runs"}</span>` : `<span>Only your best wave and score are kept.</span>`}</div>
       ${button("rgo", "Begin run", "blue c-go")}
     </div></div>`; });
-  const keep = () => { runPick.seed = $("run-seed")?.value ?? runPick.seed; };
-  const again = (act, v) => { keep(); dialog.paint(); screens.dialog.querySelector(`[data-act="${act}"][data-v="${v}"]`)?.focus(); };
+  const again = (act, v) => { dialog.paint(); screens.dialog.querySelector(`[data-act="${act}"][data-v="${v}"]`)?.focus(); };
   onAct.rdiff = (b) => { runPick.diff = +b.dataset.v; again("rdiff", b.dataset.v); };
   onAct.rdepth = (b) => { runPick.depth = +b.dataset.v; again("rdepth", b.dataset.v); };
-  onAct.rdice = () => { runPick.seed = String(newSeed()); $("run-seed").value = runPick.seed; };
   onAct.rgo = () => {
-    keep();
-    const q = new URLSearchParams({ seed: runPick.seed, depth: runPick.depth, diff: runPick.diff });
-    const run = runFromQuery(q);
-    runPick.seed = "";
     hideCamp();
-    H.start(run.map, run.diff, run.seed);
+    H.start(GEN_MAP + runPick.depth, runPick.diff, newSeed());
   };
 }
 
@@ -325,8 +330,25 @@ let focusAt = null, opened = -1;
 
 function frontier() { const n = P.cleared(save); return n < STAGES.length ? STAGES[n].at : LEGEND.at; }
 
+// The overworld is a 3D diorama where WebGL2 allows; the painted map serves elsewhere.
+let realm3 = null, realm3Load = null;
+const loadRealm3 = () => (realm3 === false || !window.WebGL2RenderingContext ? Promise.resolve(null) : import("./realm3.js").catch(() => null));
+function openRealm3() {
+  if (realm3) return true;
+  if (realm3 === false || !window.WebGL2RenderingContext) return false;
+  screens.realm.classList.add("realm3d-wait");
+  const flat = () => {
+    realm3 = false; screens.realm.classList.remove("realm3d-wait");
+    if (!screens.realm.hidden) openRealm();
+  };
+  realm3Load ||= loadRealm3().then((m) => m?.openRealm3(screens.realm, { state: () => ({ n: P.cleared(save), opened, focus: focusAt }), sfx: H.sfx, fail: flat }))
+    .catch(() => null).then((r) => { if (!r) flat(); else { realm3 = r; if (!screens.realm.hidden) r.start(); } });
+  return true;
+}
+
 export function openRealm() {
   show("realm");
+  if (openRealm3()) { paintRealm(); realm3?.start(); return; }
   const art = screens.realm.querySelector(".realm-art");
   if (!art.getAttribute("src")) art.src = "/assets/v3/realm/world.webp";
   paintRealm();
@@ -336,6 +358,7 @@ export function openRealm() {
 }
 
 function fitRealm(keep) {
+  if (realm3 || screens.realm.classList.contains("realm3d-wait")) return;
   const W = (pan.W = innerWidth), Hh = (pan.H = innerHeight);
   const tall = W / Hh < 1.1;
   const c = keep && pan.s ? [(W / 2 - pan.x) / pan.s, (Hh / 2 - pan.y) / pan.s] : focusAt || frontier();
@@ -432,8 +455,8 @@ function paintRealm() {
     const art = s.boss ? (st === "done" ? "boss-done" : "boss-open") : `node-${st}`;
     const won = P.starsOf(save, i);
     const trials = st === "done" ? [1, 2].map((v) => img(ic(TRIAL_INFO[v].icon), P.trialDone(save, i, v) ? "won" : "")).join("") : "";
-    const prize = st !== "done" && s.unlock >= 0 ? `<span class="node-prize" title="Unlocks ${ROSTER_TOWERS[s.unlock].name}">${img(towerIconUrl(s.unlock))}</span>` : "";
-    const label = `Stage ${i + 1}: ${s.name}. ${st === "done" ? `${won} of 3 stars` : st === "open" ? "Next battle" : "Locked"}`;
+    const prize = st !== "done" && s.unlock >= 0 ? `<span class="node-prize" data-hint="Unlocks ${ROSTER_TOWERS[s.unlock].name}">${img(towerIconUrl(s.unlock))}</span>` : "";
+    const label = `Stage ${i + 1}: ${s.name}. ${st === "done" ? `${won} of 3 stars` : st === "open" ? "Next battle" : "Locked"}${prize ? `. Unlocks ${ROSTER_TOWERS[s.unlock].name}` : ""}`;
     return `<button type="button" class="node ${st}${s.boss ? " boss" : ""}${i === opened ? " fresh" : ""}" data-act="node" data-i="${i}" data-x="${s.at[0]}" data-y="${s.at[1]}" style="${at(s.at)};z-index:${Math.round(s.at[1])}" aria-label="${label}">
       <span class="node-glow"></span>${img(ic(art), "node-art")}${prize}
       ${st === "done" ? `<span class="node-foot">${stars(won)}<span class="node-trials">${trials}</span></span>` : ""}
@@ -507,7 +530,7 @@ function startFx() {
   };
   fx.raf = requestAnimationFrame(tick);
 }
-function stopFx() { cancelAnimationFrame(fx.raf); fx.raf = 0; }
+function stopFx() { cancelAnimationFrame(fx.raf); fx.raf = 0; if (realm3) realm3.stop(); }
 
 function glowAt(g, x, y, r, col, a) {
   const gr = g.createRadialGradient(x, y, 0, x, y, r);
@@ -573,10 +596,10 @@ function drawFx(dt) {
 
 // ---------- stage intro ----------
 let pick = { i: 0, v: 0 };
-const fact = (icon, text, title = "", act = "") => `<li${title ? ` title="${title}"` : ""}${act ? ` data-act="${act}" role="button" tabindex="0"` : ""}>${img(icon)}<span>${text}</span></li>`;
+const fact = (icon, text, title = "", act = "") => `<li${title ? ` data-hint="${title}"` : ""}${act ? ` data-act="${act}" role="button" tabindex="0"` : ""}>${img(icon)}<span>${text}</span></li>`;
 function foeRow(list, fresh = []) {
   const order = [...list].sort((a, b) => fresh.includes(b) - fresh.includes(a) || ROSTER_FOES[b].hp - ROSTER_FOES[a].hp);
-  return `<div class="c-foes">${order.map((k) => `<button type="button" class="c-foe${fresh.includes(k) ? " new" : ""}" data-act="foe" data-k="${k}" aria-label="${ROSTER_FOES[k].name}${fresh.includes(k) ? ", new" : ""}" title="${ROSTER_FOES[k].name}">${img(foePic(k))}${fresh.includes(k) ? "<em>New</em>" : ""}</button>`).join("")}</div>`;
+  return `<div class="c-foes">${order.map((k) => `<button type="button" class="c-foe${fresh.includes(k) ? " new" : ""}" data-act="foe" data-k="${k}" aria-label="${ROSTER_FOES[k].name}${fresh.includes(k) ? ", new" : ""}" data-hint="${ROSTER_FOES[k].name}">${img(foePic(k))}${fresh.includes(k) ? "<em>New</em>" : ""}</button>`).join("")}</div>`;
 }
 const foeLine = (k) => `<b>${ROSTER_FOES[k].name}.</b> ${ROSTER_FOES[k].threat} <span>Counter: ${ROSTER_FOES[k].counter}</span>`;
 
@@ -611,11 +634,11 @@ function openStage(i, v = 0) {
       <div class="stage-right">
         <p class="c-lede">${lede}</p>
         <ul class="c-facts">${fact("/ui/v3/icon-wave.webp", `${waves} waves`)}${fact("/ui/v3/icon-heart.webp", `${t.lives} lives`)}${s.weather ? fact(`/ui/v3/weather-${w.key}.webp`, w.name, `${w.text} ${w.counter}`, "sky") : ""}${v === 1 || (v === 0 && i >= 4) ? fact(ic("boss"), "Elites") : ""}</ul>
-        ${s.weather ? `<p class="c-sub">${w.text} ${w.counter}</p>` : ""}
+        ${s.weather ? `<p class="c-sub stage-sky">${w.text} ${w.counter}</p>` : ""}
         ${v === 2 ? `<h3>Your towers</h3><div class="c-only">${s.iron.map((k) => `<span>${img(towerIconUrl(k))}${ROSTER_TOWERS[k].name}</span>`).join("")}</div>` : ""}
-        <h3>The horde</h3>${foeRow(foes, fresh)}
-        <p class="c-foe-line" aria-live="polite">${foeLine(fresh[0] ?? [...foes].sort((a, b) => ROSTER_FOES[b].hp - ROSTER_FOES[a].hp)[0])}</p>
-        <div class="stage-go"><div class="c-pay" title="Renown for victory">${img(ic("renown"))}<span><small>${v === 0 && P.starsOf(save, i) < 3 ? "Up to" : "Reward"}</small><b>${P.bounty(save, i, v)}</b></span></div>${button("fight", won ? "Replay" : "Battle", v ? "red c-go" : "blue c-go")}</div>
+        <div class="stage-horde"><h3>The horde</h3>${foeRow(foes, fresh)}
+        <p class="c-foe-line" aria-live="polite">${foeLine(fresh[0] ?? [...foes].sort((a, b) => ROSTER_FOES[b].hp - ROSTER_FOES[a].hp)[0])}</p></div>
+        <div class="stage-go"><div class="c-pay" data-hint="Renown for victory">${img(ic("renown"))}<span><small>${v === 0 && P.starsOf(save, i) < 3 ? "Up to" : "Reward"}</small><b>${P.bounty(save, i, v)}<span class="unseen"> renown</span></b></span></div>${button("fight", won ? "Replay" : "Battle", v ? "red c-go" : "blue c-go")}</div>
       </div></div>`;
   });
 }
@@ -629,13 +652,19 @@ onAct.trial = (b) => {
 onAct.foe = (b) => {
   screens.dialog.querySelectorAll(".c-foe.on").forEach((e) => e.classList.remove("on"));
   b.classList.add("on");
-  screens.dialog.querySelector(".c-foe-line").innerHTML = foeLine(+b.dataset.k);
+  tellFoe(foeLine(+b.dataset.k));
 };
 onAct.sky = () => {
   const w = WEATHER[STAGES[pick.i].weather];
   screens.dialog.querySelectorAll(".c-foe.on").forEach((e) => e.classList.remove("on"));
-  screens.dialog.querySelector(".c-foe-line").innerHTML = `<b>${w.name}.</b> ${w.text} <span>${w.counter}</span>`;
+  tellFoe(`<b>${w.name}.</b> ${w.text} <span>${w.counter}</span>`);
 };
+// Small screens keep this line folded until a foe or the weather is tapped.
+function tellFoe(html) {
+  const el = screens.dialog.querySelector(".c-foe-line");
+  el.innerHTML = html;
+  el.classList.add("told");
+}
 onAct.fight = () => fight(pick.i, pick.v);
 
 function openLegend() {
@@ -647,11 +676,11 @@ function openLegend() {
       <div class="legend-body">
         ${ribbon("Legendary", true)}
         <p class="c-lede">${open ? "The dragon's last host. Even a full armory often falls." : `Clear ${STAGES[STAGES.length - 1].name} to face the dragon's last host.`}</p>
-        <ul class="c-facts">${fact("/ui/v3/icon-wave.webp", `${LEGEND.waves} waves`)}${fact("/ui/v3/icon-heart.webp", `${LEGEND.lives} lives`)}${fact(ic("boss"), "3 dragons")}${fact("/ui/v3/weather-moon.webp", "Elites and weather")}${fact(ic("dice"), "New seed each try")}</ul>
+        <ul class="c-facts">${fact("/ui/v3/icon-wave.webp", `${LEGEND.waves} waves`)}${fact("/ui/v3/icon-heart.webp", `${LEGEND.lives} lives`)}${fact(ic("boss"), "3 dragons")}${fact("/ui/v3/weather-moon.webp", "Elites and weather")}${fact(ic("dice"), "New land each try")}</ul>
         <div class="legend-kit"><span>${img(ic("armory"))}Armory ${have}/${all}</span><i style="--f:${have / all}"></i></div>
         ${st.legendTries ? `<div class="run-stats"><span><b>${st.legendWins}</b>${st.legendWins === 1 ? "victory" : "victories"}</span><span><b>${st.legendBest}</b>best wave</span><span><b>${st.legendTries}</b>${st.legendTries === 1 ? "attempt" : "attempts"}</span></div>` : ""}
         <div class="stage-go"><div class="c-pay">${img(ic("renown"))}<span><small>Victory</small><b>${ECON.legend_wave * LEGEND.waves + ECON.legend_win}</b></span></div>
-        ${open ? button("lgo", "Challenge", "red c-go") : button("close", `${img(ic("lock"))}Sealed`, "wood")}</div>
+        ${open ? button("lgo", "Challenge", "red c-go") : `<span class="legend-sealed">${img(ic("lock"))}Sealed</span>`}</div>
       </div></div>`;
   });
 }
@@ -661,7 +690,7 @@ onAct.lgo = () => fight(STAGES.length, P.LEGENDARY);
 let battle = null;
 function fight(stage, variant, seed = newSeed()) {
   hideCamp();
-  battle = { stage, variant, seed, settled: false };
+  battle = { stage, variant, settled: false };
   opened = -1;
   const [lo, hi] = P.kitWords(save);
   H.start(questId(stage, variant), 1, seed, [[ACT.KIT_LO, lo], [ACT.KIT_HI, hi], [ACT.CLEARED, P.cleared(save)]]);
@@ -678,7 +707,7 @@ export function resetQuest(on) {
     const b = $(id), c = b.querySelector(".btn-cost");
     b.classList.remove("cooling", "charged"); b.style.removeProperty("--cd");
     c.hidden = false; c.querySelector("img").hidden = false;
-    if (id === "btn-meteor") { b.setAttribute("aria-label", "Meteor"); b.title = "Meteor"; }
+    if (id === "btn-meteor") { b.setAttribute("aria-label", "Meteor"); b.dataset.hint = "Meteor (M)"; }
     c.lastChild.textContent = id === "btn-meteor" ? "45" : "35";
   }
 }
@@ -694,7 +723,7 @@ export function questBegins(hud) {
   document.body.classList.toggle("in-legend", legend);
   const chip = $("quest-chip");
   chip.innerHTML = `${img(ic(info.icon))}<span>${legend ? "Legendary" : q.variant ? `${info.name}: ${name}` : name}</span>`;
-  chip.dataset.tip = chip.title = legend ? `Legendary on ${name}. Survive ${hud.maxWave} waves.` : `${name}. ${q.variant === 0 ? s.twist : q.variant === 1 ? "Heroic challenge." : "Iron challenge."}`;
+  chip.dataset.tip = legend ? `Legendary on ${name}. Survive ${hud.maxWave} waves.` : `${name}. ${q.variant === 0 ? s.twist : q.variant === 1 ? "Heroic challenge." : "Iron challenge."}`;
   chip.hidden = false;
   showIntro(legend ? "Legendary" : q.variant ? `${info.name} challenge` : `Stage ${q.stage + 1}`, name, legend || q.variant ? `${hud.maxWave} waves. ${hud.lives} lives.` : s.twist, legend || q.variant > 0 || s.boss);
 }
@@ -728,7 +757,7 @@ export function paintSpells(hud, ward) {
   set(m, ms ? `${ms}s` : q.maxCharges > 1 ? `x${q.charges}` : "", false);
   m.classList.toggle("charged", q.charges > 0);
   m.setAttribute("aria-label", ms ? `Meteor, ready in ${ms} seconds` : `Meteor, ${q.charges} ready`);
-  m.title = m.getAttribute("aria-label");
+  m.dataset.hint = m.getAttribute("aria-label");
   set(g, gs ? `${gs}s` : q.guardCost ? `${q.guardCost}` : "", !gs);
 }
 
@@ -829,6 +858,7 @@ function openArmory() {
   show("armory");
   const all = TIERS.flatMap((_, t) => order(t));
   if (chosen < 0 || P.upState(save, chosen) === "owned") chosen = all.find((u) => P.upState(save, u) === "buy") ?? all.find((u) => P.upState(save, u) === "poor") ?? all[0];
+  resetFolds();
   screens.armory.innerHTML = `<div class="armory-bg"></div><header class="c-top"></header><div class="armory-body"><div class="armory-list"></div><aside class="c-panel armory-detail" aria-live="polite"></aside></div>`;
   paintArmory();
   const el = screens.armory.querySelector(".up.on");
@@ -861,7 +891,7 @@ function paintDetail() {
   screens.armory.querySelector(".armory-detail").innerHTML = `
     <div class="detail-art ${d.branch ? "spec" : ""} t${d.tier}">${img(d.art(256))}</div>
     <div class="detail-copy"><em>${d.tag}</em><h2>${d.name}</h2><p>${d.text}</p>
-      ${facts.length ? `<ul class="c-tags">${facts.map((f) => `<li>${f}</li>`).join("")}</ul>` : ""}</div>
+      ${facts.length ? fold("facts", "detail-facts", "Stats", `<ul class="c-tags">${facts.map((f) => `<li>${f}</li>`).join("")}</ul>`) : ""}</div>
     <div class="detail-act">${st === "poor" ? `<i class="c-bar" style="--f:${P.renown(save) / d.cost}"></i>` : ""}${why ? `<p class="c-sub">${why}</p>` : ""}${act}</div>`;
 }
 onAct.up = (b) => {
@@ -905,12 +935,13 @@ function revealAll(list, then) {
 function showReveal(r) {
   const d = revealInfo(r), el = screens.reveal;
   stopReveal();
+  resetFolds();
   el.className = `camp c-modal${d.red ? " red" : ""}`;
   el.setAttribute("aria-label", `${d.head}: ${d.name}`);
   el.innerHTML = `<div class="reveal-bg"></div><div class="reveal-rays"></div><canvas class="reveal-stage"></canvas><div class="reveal-flash"></div>
     <div class="reveal-head">${ribbon(d.head, d.red)}</div>
     <div class="reveal-copy"><div class="reveal-words"><h3>${d.name}</h3><p>${d.text}</p></div>
-      <div class="reveal-more">${d.facts.length ? `<ul class="c-tags">${d.facts.map((f) => `<li>${f}</li>`).join("")}</ul>` : ""}
+      <div class="reveal-more">${d.facts.length > 1 ? fold("reveal", "reveal-facts", "Stats", `<ul class="c-tags">${d.facts.map((f) => `<li>${f}</li>`).join("")}</ul>`) : d.facts.length ? `<ul class="c-tags"><li>${d.facts[0]}</li></ul>` : ""}
       ${d.row ? `<div class="reveal-row">${d.row.map((s) => img(s)).join("")}</div>` : ""}
       ${button("onward", "Continue", `${d.red ? "red" : "blue"} c-go`)}</div></div>`;
   el.hidden = false;
@@ -976,7 +1007,7 @@ async function stageReveal(d) {
         const b = towerBounds(atlas.sprites, ...d.tower), sc = Math.min(S / b.h, (S * 1.05) / b.w);
         g.save(); g.translate(L.x + S * 0.04, L.y - S * 0.03); g.scale(1, 0.3); glowAt(g, 0, 0, b.w * sc * 0.62, "20,10,5", 0.7); g.restore();
         g.translate(L.x, L.y - drop); g.scale(1 + squash, 1 - squash);
-        drawTower2d(g, atlas, ...d.tower, -((b.x0 + b.x1) / 2) * sc, -b.y1 * sc * 0.6, sc, calm ? {} : { since: (t + 1.2) % 2.8, reload: 2.4 });
+        drawTower2d(g, atlas, ...d.tower, -((b.x0 + b.x1) / 2) * sc, -b.y1 * sc * 0.6, sc, calm ? {} : { since: t, room: S, drop });
       } else {
         const w = S * 0.78, h = (w * icon.height) / icon.width, bob = Math.sin(t * 2) * S * 0.025;
         g.save(); g.translate(L.x, L.y); g.scale(1, 0.2); glowAt(g, 0, 0, w * 0.55, "20,10,5", 0.6); g.restore();

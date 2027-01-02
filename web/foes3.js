@@ -1,6 +1,7 @@
-// Rigged 3D creatures. Reads the glTF files built by tools/models/build.py,
-// bakes their skeletal clips into a texture of bone matrices, and draws
-// every creature on the field with GPU skinning, one instanced call per kind.
+// Rigged 3D creatures and towers. Reads the glTF files built by
+// tools/models/build.py, bakes their skeletal clips into a texture of bone
+// matrices, and draws every one on the field with GPU skinning, one
+// instanced call per kind.
 
 // ---------------------------------------------------------------- glTF
 const TYPES = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
@@ -128,8 +129,29 @@ export function parseModel(buf) {
     points[k] = { b, at: m && p.at.map((v, i) => v - (m[i] * m[3] + m[4 + i] * m[7] + m[8 + i] * m[11])) };
   }
   const img = json.images[0];
+  const head = (b) => { const m = inv[b]; return [0, 1, 2].map((i) => -(m[i] * m[3] + m[4 + i] * m[7] + m[8 + i] * m[11])); };
+  // Towers turn parts of themselves toward a target. Each bone knows the
+  // group it turns with (1 to 4) and whether it also tilts (+8).
+  let turns = null;
+  if (meta.aim?.length) {
+    const joint = new Map(skin.joints.map((j, b) => [j, b]));
+    const up = (b) => { let n = parent[skin.joints[b]]; while (n >= 0 && !joint.has(n)) n = parent[n]; return n < 0 ? -1 : joint.get(n); };
+    const of = new Float32Array(nb), pivots = new Float32Array(16), tilts = new Float32Array(16);
+    const aims = meta.aim.slice(0, 4).map((k) => byName[k]), tl = (meta.tilt || []).map((k) => byName[k]);
+    aims.forEach((b, g) => pivots.set([...head(b), 1], g * 4));
+    for (let b = 0; b < nb; b++) {
+      let t = -1;
+      for (let a = b; a >= 0; a = up(a)) {
+        if (t < 0 && tl.includes(a)) t = a;
+        const g = aims.indexOf(a);
+        if (g >= 0) { of[b] = g + 1 + (t >= 0 ? 8 : 0); if (t >= 0) tilts.set([...head(t), 1], g * 4); break; }
+      }
+    }
+    turns = { of, pivots, tilts };
+  }
   return {
-    ...meta, clips, nb, rows, bones, upper, points,
+    ...meta, clips, nb, rows, bones, upper, points, turns,
+    lods: (json.meshes[0].extras?.lod || []).map(read),
     pos: read(A.POSITION), nrm: read(A.NORMAL), uv: read(A.TEXCOORD_0), joints: read(A.JOINTS_0), weights: read(A.WEIGHTS_0),
     finish: A._FINISH ? read(A._FINISH) : null, finishN: A._FINISH ? SIZES[json.accessors[A._FINISH].type] : 3, index: read(prim.indices),
     image: { bytes: view(img.bufferView), type: img.mimeType },
@@ -171,7 +193,8 @@ export function extentAt(model, row) {
 }
 
 const loading = new Map();
-const modelUrl = (key) => `/assets/v3/foes/${key}.glb`;
+// Towers are named family-level.
+export const modelUrl = (key) => `/assets/v3/${/-\d$/.test(key) ? "towers" : "foes"}/${key}.glb`;
 export function loadModel(key, url = modelUrl(key)) {
   if (!loading.has(url)) {
     const p = fetch(url).then((r) => { if (!r.ok) throw new Error(`could not load ${url}`); return r.arrayBuffer(); }).then(async (buf) => {
@@ -193,7 +216,7 @@ export function loadModel(key, url = modelUrl(key)) {
 export async function warmModels(keys) {
   for (const k of keys) {
     await new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 1500 }) : setTimeout(r, 120)));
-    frameOf(await loadModel(k));
+    await loadModel(k);
   }
 }
 
@@ -208,7 +231,7 @@ layout(location=3) in vec4 aJoint;
 layout(location=4) in vec4 aWeight;
 layout(location=5) in vec3 aFinish;
 layout(location=9) in vec4 iPose;   // row a, row b, weight of b, weight of the hit row
-layout(location=10) in vec4 iFx;    // hit row, dissolve, roll, aspect
+layout(location=10) in vec4 iFx;    // hit row, dissolve, roll, aspect or aim
 uniform highp sampler2D uBones;
 uniform float uUpper[64];
 mat3x4 boneAt(int b, float row){
@@ -315,18 +338,49 @@ void main(){
   o=vec4(dissolve(col,vRest,vH,vDis,vec3(1.0,0.62,0.25)),1.0);
 }`;
 
-// The same creatures standing in a scene of their own, for the compendium.
+// Creatures and towers standing in a 3D scene.
 const WORLD_VS = `${SKIN}
 layout(location=6) in vec4 iAt;     // position, scale
 layout(location=7) in vec4 iTurn;   // cos, sin of yaw; cos, sin of lean
 layout(location=8) in vec4 iTint;   // colour, amount
-layout(location=11) in vec4 iMore;  // flash, cover, edge colour packed
+layout(location=11) in vec4 iMore;  // flash, cover, edge colour, tilt
 uniform mat4 uVP;
+#ifdef AIM
+uniform float uGroup[64];
+uniform vec4 uPivot[4], uTilt[4];
+mat3x4 aimed(int b){
+  mat3x4 m=posed(b);
+  float g=uGroup[b];
+  if(g<0.5) return m;
+  int k=int(mod(g,8.0))-1;
+  // rows of the bone matrix
+  vec3 r0=m[0].xyz, r1=m[1].xyz, r2=m[2].xyz, t=vec3(m[0].w,m[1].w,m[2].w);
+  if(g>8.0){
+    // raise the front about the side axis
+    float c=cos(iMore.w), s=sin(iMore.w); vec3 o=uTilt[k].xyz; t-=o;
+    vec3 a=r1*c+r2*s, d=r2*c-r1*s; r1=a; r2=d;
+    t=vec3(t.x,t.y*c+t.z*s,t.z*c-t.y*s)+o;
+  }
+  float c=cos(iFx.w), s=sin(iFx.w); vec3 o=uPivot[k].xyz; t-=o;
+  vec3 a=r0*c+r2*s, d=r2*c-r0*s; r0=a; r2=d;
+  t=vec3(t.x*c+t.z*s,t.y,t.z*c-t.x*s)+o;
+  return mat3x4(vec4(r0,t.x),vec4(r1,t.y),vec4(r2,t.z));
+}
+mat3x4 skinA(){
+  mat3x4 m=aimed(int(aJoint.x))*aWeight.x;
+  if(aWeight.y>0.0) m+=aimed(int(aJoint.y))*aWeight.y;
+  if(aWeight.z>0.0) m+=aimed(int(aJoint.z))*aWeight.z;
+  if(aWeight.w>0.0) m+=aimed(int(aJoint.w))*aWeight.w;
+  return m;
+}
+#else
+mat3x4 skinA(){ return skin(); }
+#endif
 invariant gl_Position;
 out vec2 vUv; out vec3 vN; out vec3 vFin; out vec3 vRest; out vec3 vW; out float vH;
 flat out vec4 vTint; flat out vec4 vMore; flat out float vDis;
 void main(){
-  mat3x4 m=skin();
+  mat3x4 m=skinA();
   vec3 p=vec4(aPos,1.0)*m;
   vec3 n=vec4(aNrm,0.0)*m;
   vH=p.y;
@@ -340,6 +394,7 @@ void main(){
   gl_Position=uVP*vec4(vW,1.0);
   vUv=aUv; vFin=aFinish; vRest=aPos; vDis=iFx.y; vTint=iTint; vMore=iMore;
 }`;
+const aimable = (src) => src.replace("#version 300 es\n", "#version 300 es\n#define AIM\n");
 
 // Soft shadows from one sun, shared with the ground of the scene.
 export const SHADOW_GLSL = `
@@ -354,12 +409,16 @@ float sunlight(vec3 w, vec3 n){
   return 0.25*(texture(uShadow,q+vec3(t,t*0.4,0.0))+texture(uShadow,q+vec3(-t*0.4,t,0.0))+texture(uShadow,q+vec3(-t,-t*0.4,0.0))+texture(uShadow,q+vec3(t*0.4,-t,0.0)));
 }`;
 
-const WORLD_FS = `${PAINT}${SHADOW_GLSL}
+const WORLD_IN = `
 uniform vec3 uEye, uSun, uBack, uKey, uAmb;
-uniform vec4 uLamp[3]; uniform vec3 uLampCol[3];
 in vec2 vUv; in vec3 vN; in vec3 vFin; in vec3 vRest; in vec3 vW; in float vH;
 flat in vec4 vTint; flat in vec4 vMore; flat in float vDis;
 out vec4 o;
+vec3 edgeOf(float e){ return e<0.5?vec3(1.0,0.62,0.25):e<1.5?vec3(0.75,0.4,1.0):e<2.5?vec3(1.0,0.9,0.55):vec3(0.5,0.85,1.0); }
+`;
+
+const WORLD_FS = `${PAINT}${SHADOW_GLSL}${WORLD_IN}
+uniform vec4 uLamp[3]; uniform vec3 uLampCol[3];
 void main(){
   vec3 base=texture(uTex,vUv).rgb;
   vec3 n=normalize(vN); if(!gl_FrontFacing) n=-n;
@@ -375,9 +434,35 @@ void main(){
   float l=dot(col,vec3(0.3,0.59,0.11));
   col=mix(col,vTint.rgb*(0.35+l*1.1),vTint.a);
   col=mix(col,vec3(1.0,0.93,0.8),vMore.x);
-  vec3 edge=vMore.z<0.5?vec3(1.0,0.62,0.25):vMore.z<1.5?vec3(0.75,0.4,1.0):vec3(1.0,0.9,0.55);
-  o=vec4(dissolve(col,vRest,vH,vDis,edge)*vMore.y,vMore.y);
+  o=vec4(dissolve(col,vRest,vH,vDis,edgeOf(vMore.z))*vMore.y,vMore.y);
 }`;
+
+// The battlefield lights its figures with the same lamps and grade as its
+// ground; `scene` supplies `vec3 sceneLight(vec3 col, vec3 base, vec3 w, vec3 n, float glow)`.
+const fieldFS = (scene) => `${PAINT}${WORLD_IN.replace("uEye, uSun, uBack, uKey, uAmb", "uBack, uAmb")}${scene}
+void main(){
+  vec3 base=texture(uTex,vUv).rgb;
+  vec3 n=normalize(vN); if(!gl_FrontFacing) n=-n;
+  vec3 V=normalize(uEye-vW);
+  float sun=mix(0.45,1.0,figureSun(vW,n));
+  vec3 col=paint(base,n,vFin,uSun,V,vec3(0.0,1.0,0.0),uBack,uKey,sun);
+  // a dark warm rim, as painted figures have
+  float rim=1.0-clamp(dot(n,V),0.0,1.0);
+  col*=1.0-0.38*smoothstep(0.55,0.95,rim)*(1.0-vFin.z);
+  col=sceneLight(col*uAmb,base,vW,n,vFin.z);
+  float l=dot(col,vec3(0.3,0.59,0.11));
+  col=mix(col,vTint.rgb*(0.4+l*0.9),vTint.a);
+  col=mix(col,vec3(1.0,0.93,0.8),vMore.x);
+  o=vec4(dissolve(col,vRest,vH,vDis,edgeOf(vMore.z))*vMore.y,vMore.y);
+}`;
+
+// Figures hidden behind towers and scenery show through as a soft shape.
+const GHOST_FS = `#version 300 es
+precision mediump float;
+in vec3 vN; flat in vec4 vTint; flat in vec4 vMore; flat in float vDis;
+uniform vec3 uGhost;
+out vec4 o;
+void main(){ if(vDis>0.3) discard; float a=vMore.y*0.32; o=vec4(uGhost*a,a); }`;
 
 const DEPTH_FS = `#version 300 es
 precision mediump float;
@@ -402,24 +487,37 @@ export function compile(gl, vs, fs) {
   return { p, u };
 }
 
-// Draws skinned creatures into whatever framebuffer is bound. With `world`
-// they stand in a 3D scene; otherwise each fills a cell of a sheet.
+// Draws skinned figures into whatever framebuffer is bound. With `world`
+// they stand in a 3D scene (`scene` replaces the diorama's lighting with the
+// battlefield's); otherwise each fills a cell of a sheet.
 export class Skinner {
-  constructor(gl, world = false) {
+  constructor(gl, world = false, scene = null) {
     this.gl = gl;
     this.INST = world ? 24 : 20;
-    this.prog = world ? compile(gl, WORLD_VS, WORLD_FS) : compile(gl, VS, FS);
+    this.world = world;
+    const fs = scene ? fieldFS(scene) : WORLD_FS;
+    this.prog = world ? compile(gl, WORLD_VS, fs) : compile(gl, VS, FS);
+    this.fs = fs;
     if (world) this.depth = compile(gl, WORLD_VS, DEPTH_FS);
+    if (scene) this.ghost = compile(gl, WORLD_VS, GHOST_FS);
     this.gpu = new Map();
     this.queue = new Map();
     this.calls = 0; this.tris = 0;
+  }
+
+  // Towers that aim need a shader of their own.
+  aimProg(prog) {
+    const gl = this.gl;
+    if (!this.aim) this.aim = new Map([[this.prog, compile(gl, aimable(WORLD_VS), this.fs)], [this.depth, compile(gl, aimable(WORLD_VS), DEPTH_FS)]]);
+    return this.aim.get(prog) || prog;
   }
 
   upload(m) {
     let g = this.gpu.get(m);
     if (g) return g;
     const gl = this.gl, INST = this.INST;
-    g = { vao: gl.createVertexArray(), count: m.index.length, type: m.index instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, bufs: [] };
+    const wide = m.index instanceof Uint32Array;
+    g = { vao: gl.createVertexArray(), count: m.index.length, type: wide ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, bufs: [], lods: [[0, m.index.length]] };
     gl.bindVertexArray(g.vao);
     const nv = m.pos.length / 3;
     // one interleaved vertex: pos3 nrm3 uv2 fin3 w4 (floats) + joints
@@ -436,10 +534,15 @@ export class Skinner {
     for (const [loc, n, off] of [[0, 3, 0], [1, 3, 3], [2, 2, 6], [5, 3, 8], [4, 4, 11]]) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, gl.FLOAT, false, F * 4, off * 4); }
     buf(gl.ARRAY_BUFFER, Uint8Array.from(m.joints));
     gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.UNSIGNED_BYTE, false, 4, 0);
-    buf(gl.ELEMENT_ARRAY_BUFFER, m.index instanceof Uint32Array ? m.index : Uint16Array.from(m.index));
+    const lists = [m.index, ...(this.world ? m.lods || [] : [])];
+    const all = new (wide ? Uint32Array : Uint16Array)(lists.reduce((s, l) => s + l.length, 0));
+    let at = 0;
+    lists.forEach((l, i) => { all.set(l, at); if (i) g.lods.push([at * all.BYTES_PER_ELEMENT, l.length]); at += l.length; });
+    buf(gl.ELEMENT_ARRAY_BUFFER, all);
     g.cap = 16;
     g.inst = buf(gl.ARRAY_BUFFER, g.cap * INST * 4, gl.DYNAMIC_DRAW);
     for (let i = 0; i < INST / 4; i++) { gl.enableVertexAttribArray(6 + i); gl.vertexAttribPointer(6 + i, 4, gl.FLOAT, false, INST * 4, i * 16); gl.vertexAttribDivisor(6 + i, 1); }
+    g.from = 0;
     gl.bindVertexArray(null);
 
     // premultiplying would corrupt the fourth column of every matrix
@@ -460,14 +563,17 @@ export class Skinner {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     g.upper = new Float32Array(64); g.upper.set(m.upper.subarray(0, 64));
+    if (m.turns) { g.group = new Float32Array(64); g.group.set(m.turns.of.subarray(0, 64)); }
     this.gpu.set(m, g);
     return g;
   }
 
-  slot(m) {
+  slot(m, lod = 0) {
     const INST = this.INST;
-    let q = this.queue.get(m);
-    if (!q) this.queue.set(m, (q = { d: new Float32Array(INST * 16), n: 0, sent: false }));
+    let qs = this.queue.get(m);
+    if (!qs) this.queue.set(m, (qs = []));
+    lod = Math.min(lod, m.lods ? m.lods.length : 0);
+    const q = (qs[lod] ||= { d: new Float32Array(INST * 16), n: 0, sent: false, lod });
     if ((q.n + 1) * INST > q.d.length) { const d = new Float32Array(q.d.length * 2); d.set(q.d); q.d = d; }
     q.at = q.n++ * INST; q.sent = false;
     return q;
@@ -483,48 +589,67 @@ export class Skinner {
     d[i + 16] = o.hitRow || 0; d[i + 17] = o.dis || 0; d[i + 18] = o.roll || 0; d[i + 19] = o.aspect || 1;
   }
 
-  // o: { x, y, z, s, yaw, lean, roll, a, b, w, hit, hitRow, dis, tint:[r,g,b,k], flash, cover, edge }
+  // o: { x, y, z, s, yaw, lean, roll, a, b, w, hit, hitRow, dis, tint:[r,g,b,k], flash, cover, edge, aim, tilt, lod }
   place(m, o) {
-    const q = this.slot(m), d = q.d, i = q.at, t = o.tint, lean = o.lean || 0;
+    const q = this.slot(m, o.lod || 0), d = q.d, i = q.at, t = o.tint, lean = o.lean || 0;
     d[i] = o.x; d[i + 1] = o.y; d[i + 2] = o.z; d[i + 3] = o.s;
     d[i + 4] = Math.cos(o.yaw); d[i + 5] = Math.sin(o.yaw); d[i + 6] = Math.cos(lean); d[i + 7] = Math.sin(lean);
     if (t) { d[i + 8] = t[0]; d[i + 9] = t[1]; d[i + 10] = t[2]; d[i + 11] = t[3]; } else d[i + 11] = 0;
     d[i + 12] = o.a; d[i + 13] = o.b ?? o.a; d[i + 14] = o.w || 0; d[i + 15] = o.hit || 0;
-    d[i + 16] = o.hitRow || 0; d[i + 17] = o.dis || 0; d[i + 18] = o.roll || 0; d[i + 19] = 0;
-    d[i + 20] = o.flash || 0; d[i + 21] = o.cover ?? 1; d[i + 22] = o.edge || 0; d[i + 23] = 0;
+    d[i + 16] = o.hitRow || 0; d[i + 17] = o.dis || 0; d[i + 18] = o.roll || 0; d[i + 19] = o.aim || 0;
+    d[i + 20] = o.flash || 0; d[i + 21] = o.cover ?? 1; d[i + 22] = o.edge || 0; d[i + 23] = o.tilt || 0;
   }
 
+  clear() { for (const qs of this.queue.values()) for (const q of qs) if (q) q.n = 0; }
+
   // Draws what was queued. `setup(u)` fills the uniforms of a world pass;
-  // `keep` leaves the queue for another pass.
-  draw(prog = this.prog, setup = null, keep = false, glass = false) {
-    const gl = this.gl, u = prog.u, INST = this.INST;
+  // `keep` leaves the queue for another pass. `o.lighter` draws each figure
+  // that many levels coarser, `o.only(m)` picks models, `o.func` the depth test.
+  draw(prog = this.prog, setup = null, keep = false, glass = false, o = {}) {
+    const gl = this.gl, INST = this.INST;
     this.calls = 0; this.tris = 0;
-    gl.useProgram(prog.p);
-    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(!glass);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(o.func || gl.LEQUAL); gl.depthMask(!glass);
     if (glass) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); } else gl.disable(gl.BLEND);
     gl.disable(gl.CULL_FACE);
-    gl.uniform1i(u.uTex ?? null, 0); gl.uniform1i(u.uBones, 1);
-    if (setup) setup(u);
-    for (const [m, q] of this.queue) {
-      if (!q.n) continue;
+    let cur = null;
+    for (const pass of [false, true]) for (const [m, qs] of this.queue) {
+      if (!!(this.world && m.turns) !== pass) continue;
+      if (o.only && !o.only(m)) continue;
+      let total = 0;
+      for (const q of qs) if (q) total += q.n;
+      if (!total) continue;
+      const P = pass ? this.aimProg(prog) : prog, u = P.u;
+      if (cur !== P) {
+        cur = P; gl.useProgram(P.p);
+        gl.uniform1i(u.uTex ?? null, 0); gl.uniform1i(u.uBones, 1);
+        if (setup) setup(u);
+      }
       const g = this.upload(m);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, g.bones);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, g.tex);
-      gl.uniform1fv(u.uUpper, g.upper);
+      if (u.uUpper) gl.uniform1fv(u.uUpper, g.upper);
       if (u.uUnit) gl.uniform1f(u.uUnit, m.height);
+      if (pass) { gl.uniform1fv(u.uGroup, g.group); gl.uniform4fv(u.uPivot, m.turns.pivots); gl.uniform4fv(u.uTilt, m.turns.tilts); }
       gl.bindVertexArray(g.vao);
-      if (!q.sent) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, g.inst);
-        if (q.n > g.cap) { g.cap = q.d.length / INST; gl.bufferData(gl.ARRAY_BUFFER, g.cap * INST * 4, gl.DYNAMIC_DRAW); }
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, q.d, 0, q.n * INST);
-        q.sent = true;
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.inst);
+      if (total > g.cap) { g.cap = total * 2; gl.bufferData(gl.ARRAY_BUFFER, g.cap * INST * 4, gl.DYNAMIC_DRAW); for (const q of qs) if (q) q.sent = false; }
+      let at = 0;
+      for (const q of qs) {
+        if (!q || !q.n) continue;
+        if (!q.sent || q.off !== at) { gl.bufferSubData(gl.ARRAY_BUFFER, at * INST * 4, q.d, 0, q.n * INST); q.sent = true; q.off = at; }
+        if (g.from !== at) {
+          for (let i = 0; i < INST / 4; i++) gl.vertexAttribPointer(6 + i, 4, gl.FLOAT, false, INST * 4, at * INST * 4 + i * 16);
+          g.from = at;
+        }
+        const [off, count] = g.lods[Math.min(g.lods.length - 1, q.lod + (o.lighter || 0))];
+        gl.drawElementsInstanced(gl.TRIANGLES, count, g.type, off, q.n);
+        this.calls++; this.tris += (count / 3) * q.n;
+        at += q.n;
+        if (!keep) q.n = 0;
       }
-      gl.drawElementsInstanced(gl.TRIANGLES, g.count, g.type, 0, q.n);
-      this.calls++; this.tris += (g.count / 3) * q.n;
-      if (!keep) q.n = 0;
     }
     gl.bindVertexArray(null);
-    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
     if (glass) { gl.depthMask(true); gl.disable(gl.BLEND); }
   }
 
@@ -598,198 +723,23 @@ export class Actor {
   copy() { const c = Object.assign(new Actor(this.m), this); c.out = { ...this.out }; return c; }
 }
 
-// ---------------------------------------------------------------- the crowd
-// Every creature in view is drawn into its own cell of an offscreen sheet.
-// The battlefield then lays those cells among its sprites, so creatures sort
-// with towers and take the same shadows, tints and fades.
-export class Crowd {
-  constructor(gl, size = 2048) {
-    this.gl = gl;
-    this.skin = new Skinner(gl);
-    this.models = {};
-    this.items = [];
-    this.shared = new Map();
-    this.kept = new Map();
-    this.share = 0;
-    this.turn = 0;
-    this.bands = 1;
-    this.dealt = 0;
-    this.size = size;
-    this.tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.tex);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, size, size);
-    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-    this.fb = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.tex, 0);
-    const r = gl.createRenderbuffer();
-    gl.bindRenderbuffer(gl.RENDERBUFFER, r);
-    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, size, size);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, r);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  }
-
-  async load(keys) {
-    await Promise.all(keys.map(async (k) => { const m = await loadModel(k); frameOf(m); this.skin.upload(m); this.models[k] = m; }));
-  }
-
-  // `share`: 0 draws every creature, 1 and 2 let look-alikes share.
-  begin(share = 0) { this.items.length = 0; this.shared.clear(); this.share = share; }
-
-  // Queues a creature. `px` is device pixels per model unit. Returns the
-  // cell, filled in by render(). In a horde, creatures of one kind heading
-  // the same way march in a few files (`o.same` = [clip, file, u]); each
-  // file is drawn once and shared. `o.who` names the creature across frames.
-  add(m, px, o) {
-    if (this.share && o.same) {
-      let [clip, file, u] = o.same;
-      const coarse = this.share > 1, n = coarse ? 4 : 8, loop = m.clips[clip]?.loop;
-      if (coarse) { if (loop) { u -= file / 3; file %= 2; u += file / 2; } else { file = Math.round(file / 2) * 2; u = file / 14; } }
-      const dir = (((Math.round((o.yaw / TAU) * n) * (DIRS / n)) % DIRS) + DIRS) % DIRS;
-      const key = `${m.key}/${clip}/${dir}/${file}`;
-      let it = this.shared.get(key);
-      if (!it) {
-        const yaw = (dir / DIRS) * TAU;
-        it = { m, px, id: key, o: { yaw, pitch: o.pitch, wide: o.wide, a: rowOf(m, clip, u) }, F: boxOf(m, yaw, o.wide) };
-        this.shared.set(key, it); this.items.push(it);
-      }
-      it.px = Math.max(it.px, px);
-      return { src: it };
+// Where a named point is in a pose from Actor.pose(), turned by `aim` and
+// `tilt` as the shader turns it.
+export function posedPoint(model, name, pose, aim = 0, tilt = 0) {
+  const p = model.points[name];
+  if (!p) return [0, model.height * 0.6, 0];
+  let row = pose.w > 0.5 ? pose.b : pose.a;
+  if (pose.hit > 0.5 && model.upper[p.b] > 0.5) row = pose.hitRow;
+  let [x, y, z] = pointAt(model, name, row);
+  const g = model.turns ? model.turns.of[p.b] : 0;
+  if (g) {
+    const k = ((g % 8) - 1) * 4, P = model.turns.pivots, T = model.turns.tilts;
+    if (g > 8 && tilt) {
+      const c = Math.cos(tilt), s = Math.sin(tilt), dy = y - T[k + 1], dz = z - T[k + 2];
+      y = T[k + 1] + dy * c + dz * s; z = T[k + 2] + dz * c - dy * s;
     }
-    const it = { m, px, o, id: o.who, F: boxOf(m, o.yaw, o.wide) };
-    it.src = it;
-    this.items.push(it);
-    return it;
+    const c = Math.cos(aim), s = Math.sin(aim), dx = x - P[k], dz = z - P[k + 2];
+    x = P[k] + dx * c + dz * s; z = P[k + 2] + dz * c - dx * s;
   }
-
-  tris() { let n = 0; for (const it of this.items) n += it.m.index.length / 3; return n; }
-
-  // Draws the queued creatures. With `every` above 1 the sheet is split
-  // into that many bands and one band is redrawn each frame; the others
-  // keep what they showed.
-  render(limit = 1, every = 1) {
-    const gl = this.gl, N = this.size, items = this.items;
-    if (!items.length) { this.skin.calls = this.skin.tris = 0; return; }
-    for (const it of items) it.k = Math.min(it.px * limit, 900 / Math.max(it.F.w, it.F.h));
-    let fresh = every !== this.bands || every === 1;
-    this.bands = every;
-    this.turn = (this.turn + 1) % every;
-    const H = Math.floor(N / every);
-    let bands, kept;
-    for (;;) {
-      bands = Array.from({ length: every }, () => []);
-      kept = new Map();
-      for (const it of items) {
-        const old = fresh || it.id === undefined ? null : this.kept.get(it.id);
-        if (old && old.m === it.m) {
-          it.band = old.band;
-          if (it.band !== this.turn) it.held = old; else bands[it.band].push(it);
-        } else {
-          // newcomers join the band drawn now
-          it.band = fresh ? this.dealt++ % every : this.turn;
-          bands[it.band].push(it);
-        }
-        if (every > 1 && it.id !== undefined) kept.set(it.id, it);
-      }
-      // deal the cells out evenly again when one band has grown heavy
-      if (fresh || bands[this.turn].length < (items.length / every) * 1.6 + 6) break;
-      fresh = true;
-      for (const it of items) it.held = null;
-    }
-    for (const it of items) if (it.held) { const o = it.held; it.F = o.F; it.u0 = o.u0; it.u1 = o.u1; it.v0 = o.v0; it.v1 = o.v1; it.held = null; }
-    this.kept = kept;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb);
-    gl.viewport(0, 0, N, N);
-    gl.clearColor(0, 0, 0, 0); gl.depthMask(true);
-    gl.enable(gl.SCISSOR_TEST);
-    bands.forEach((list, b) => {
-      if (!fresh && b !== this.turn) return;
-      const used = pack(list, N, H, b * H);
-      this.used = used;
-      gl.scissor(0, b * H, N, every > 1 ? H : used);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      for (const it of list) {
-        const F = it.F, o = it.o;
-        o.cell = [((it.cx + it.cw / 2) / N) * 2 - 1, ((it.cy + it.ch / 2) / N) * 2 - 1, it.cw / N, it.ch / N];
-        // cell units span -1..1 on both axes; keep pixels square through the aspect
-        o.s = 2 / F.h; o.aspect = F.h / F.w; o.x = -((F.x0 + F.x1) / 2) * o.s * o.aspect; o.y = -((F.y0 + F.y1) / 2) * o.s; o.depth = F.r * 1.5;
-        this.skin.push(it.m, o);
-        it.u0 = it.cx / N; it.u1 = (it.cx + it.cw) / N; it.v0 = (it.cy + it.ch) / N; it.v1 = it.cy / N;
-      }
-    });
-    gl.disable(gl.SCISSOR_TEST);
-    this.skin.draw();
-    // the depth is of no further use, which spares tiled GPUs a write
-    gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  }
+  return [x, y, z];
 }
-
-// Lays cells out in rows within a band of the sheet, shrinking all alike
-// until they fit. Returns the height used.
-function pack(items, W, H, top) {
-  let area = 0;
-  for (const it of items) area += (it.F.w * it.k + 6) * (it.F.h * it.k + 6);
-  let fit = Math.min(1, Math.sqrt((W * H * 0.8) / (area || 1)));
-  items.sort((a, b) => b.F.h * b.k - a.F.h * a.k);
-  for (;; fit *= 0.85) {
-    let x = 0, y = 0, rowH = 0, ok = true;
-    for (const it of items) {
-      it.cw = Math.max(8, Math.ceil(it.F.w * it.k * fit)); it.ch = Math.max(8, Math.ceil(it.F.h * it.k * fit));
-      if (x + it.cw + 4 > W) { x = 0; y += rowH; rowH = 0; }
-      if (y + it.ch + 4 > H) { ok = false; break; }
-      it.cx = x + 2; it.cy = top + y + 2; x += it.cw + 4; rowH = Math.max(rowH, it.ch + 4);
-    }
-    if (ok) return y + rowH;
-  }
-}
-
-export const PITCH = 0.5; // the view onto creatures on the battlefield, in radians
-
-const DIRS = 16;
-// Screen extents of a model seen from `pitch`, for each of DIRS headings,
-// in model units: [x0, x1, y0, y1] about its origin.
-export function frameOf(m, pitch = PITCH) {
-  if (m.boxes) return m;
-  const c = Math.cos(pitch), s = Math.sin(pitch), nv = m.pos.length / 3, stride = Math.max(1, Math.floor(nv / 400));
-  const cloud = (names) => {
-    const P = [];
-    for (const n of names) {
-      const C = m.clips[n]; if (!C) continue;
-      for (let f = 0; f < C.n; f += Math.max(1, Math.floor(C.n / 6))) {
-        for (let i = (f * 7) % stride; i < nv; i += stride) {
-          let x = 0, y = 0, z = 0;
-          const b = m.bones, px = m.pos[i * 3], py = m.pos[i * 3 + 1], pz = m.pos[i * 3 + 2];
-          for (let j = 0; j < 4; j++) {
-            const w = m.weights[i * 4 + j]; if (!w) continue;
-            const o = ((C.row + f) * m.nb + m.joints[i * 4 + j]) * 12;
-            x += w * (b[o] * px + b[o + 1] * py + b[o + 2] * pz + b[o + 3]);
-            y += w * (b[o + 4] * px + b[o + 5] * py + b[o + 6] * pz + b[o + 7]);
-            z += w * (b[o + 8] * px + b[o + 9] * py + b[o + 10] * pz + b[o + 11]);
-          }
-          P.push(x, y, z);
-        }
-      }
-    }
-    return P;
-  };
-  const boxes = (P) => {
-    const pad = m.height * 0.08, out = [];
-    for (let d = 0; d < DIRS; d++) {
-      const a = (d / DIRS) * TAU, ca = Math.cos(a), sa = Math.sin(a);
-      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, r = 0;
-      for (let i = 0; i < P.length; i += 3) {
-        const X = P[i] * ca + P[i + 2] * sa, Z = -P[i] * sa + P[i + 2] * ca, Y = P[i + 1] * c - Z * s;
-        if (X < x0) x0 = X; if (X > x1) x1 = X; if (Y < y0) y0 = Y; if (Y > y1) y1 = Y;
-        r = Math.max(r, Math.abs(Z) + Math.abs(P[i + 1]));
-      }
-      out.push({ x0: x0 - pad, x1: x1 + pad, y0: y0 - pad, y1: y1 + pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad, r: r + pad });
-    }
-    return out;
-  };
-  const calm = cloud(["walk", "idle", "hit"]);
-  m.boxes = boxes(calm);
-  m.wideBoxes = boxes(calm.concat(cloud(Object.keys(m.clips).filter((k) => !["walk", "idle", "hit"].includes(k)))));
-  return m;
-}
-export const boxOf = (m, yaw, wide) => (wide ? m.wideBoxes : m.boxes)[((Math.round((yaw / TAU) * DIRS) % DIRS) + DIRS) % DIRS];

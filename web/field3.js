@@ -11,6 +11,7 @@ export const field = {
     this.lanes = [];
     this.sky = [];
     this.gates = 0;
+    this.fighting = null;
     this.gateFade = 0;
     this.shownGates = 0;
     this.weather = [0, 0, 0, 0];
@@ -22,6 +23,8 @@ export const field = {
 
   // Between waves the entrances and the flight path of the next wave are marked.
   setField(hud) {
+    if (hud.waveActive && this.fighting === false) this.muster();
+    this.fighting = !!hud.waveActive;
     this.gates = hud.waveActive || hud.phase !== 0 ? 0 : hud.gates || 0;
     if (this.gates) this.shownGates = this.gates;
     const r = hud.run;
@@ -35,10 +38,99 @@ export const field = {
 
   snapField() { this.weather = this.weather.map((_, i) => (this.weatherGoal === i + 1 ? 1 : 0)); this.gateFade = this.gates ? 1 : 0; },
 
-  chestAt(p) {
-    if (!this.chest) return false;
-    const R = Math.max(36, 24 / this._z);
-    return Math.hypot(p.x - this.chest.x, p.y - (this.chest.y - 12)) < R;
+  // The live preview of a spell or a rally at a point in tiles.
+  aim(kind, x, y, r = 1.5) {
+    if (!kind) { this.aiming = null; return null; }
+    let ax = x * this.k2c, ay = y * this.k2c, ok = ax > -20 && ax < 1300 && ay > -20 && ay < 740, R = r * this.k2c;
+    const sel = this.towers.get(this.selected);
+    if (kind === "rally") {
+      if (!sel) { this.aiming = null; return null; }
+      // the simulation takes a point within 60 units of a road and in range
+      const n = this.roadExact(ax, ay);
+      ok = n.d < 75 && Math.hypot(n.x - sel.x, n.y - sel.y) < sel.range - 3;
+      if (n.d < 75) { ax = n.x; ay = n.y; }
+      R = 60;
+    }
+    this.aiming = { kind, x: ax, y: ay, r: R, ok, born: this.aiming?.born ?? this.time };
+    let hits = 0;
+    if (ok) for (const e of this.enemies.values()) if (Math.hypot(e.gx - ax, e.gy - ay) <= R) hits++;
+    return { ok, hits, x: ax / this.k2c, z: ay / this.k2c };
+  },
+  roadExact(x, y) {
+    let best = { x, y, d: Infinity };
+    for (const R of this.lanes) for (let i = 1; i < R.length; i++) {
+      const a = R[i - 1], b = R[i], dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy || 1;
+      const t = clamp(((x - a.x) * dx + (y - a.y) * dy) / l, 0, 1), px = a.x + dx * t, py = a.y + dy * t, d = Math.hypot(px - x, py - y);
+      if (d < best.d) best = { x: px, y: py, d };
+    }
+    return best;
+  },
+
+  // A sensible target for a tool, in tiles: the thickest crowd in view for
+  // a meteor, a stretch of road for a rally, a free plot for a tower. With
+  // `from` and a direction on screen, the next one that way.
+  suggest(kind, from = null, dir = null) {
+    const seen = (x, y) => { const p = this.cam.project(x, 0, y); return p[0] > this.W * 0.12 && p[0] < this.W * 0.88 && p[1] > this.H * 0.2 && p[1] < this.H * 0.72; };
+    const mid = (x, y) => { const p = this.cam.project(x, 0, y); return Math.hypot(p[0] - this.W / 2, p[1] - this.H * 0.45); };
+    let list = [];
+    if (kind === "plot") list = this.plots.filter((p) => !p.used).map((p) => ({ x: p.x, y: p.y, col: p.col, row: p.row, s: (seen(p.x, p.y) ? 0 : 1e5) + mid(p.x, p.y) }));
+    else if (kind === "rally") {
+      const t = this.towers.get(this.selected);
+      if (t) for (const R of this.lanes) for (let d = 40; d < R.len - 40; d += 36) {
+        const p = this.along(d, R);
+        if (Math.hypot(p.x - t.x, p.y - t.y) < t.range * 0.92 && !list.some((o) => Math.hypot(o.x - p.x, o.y - p.y) < 20)) list.push({ x: p.x, y: p.y, s: -Math.hypot(p.x - t.rx, p.y - t.ry) + (seen(p.x, p.y) ? 0 : 1e5) });
+      }
+    } else {
+      const foes = [...this.enemies.values()].filter((e) => seen(e.gx, e.gy));
+      list = foes.map((e) => ({ x: e.gx, y: e.gy, s: -foes.filter((o) => Math.hypot(o.gx - e.gx, o.gy - e.gy) < 110).length - (e.art.boss ? 20 : 0) }));
+      if (!list.length) for (let d = 100; d < this.path.len; d += 60) { const p = this.along(d); list.push({ x: p.x, y: p.y, s: mid(p.x, p.y) }); }
+    }
+    if (from && dir) {
+      const o = this.cam.project(from.x * this.k2c, 0, from.z * this.k2c), far = kind === "rally" ? 30 : 60;
+      list = list.filter((c) => {
+        if (Math.hypot(c.x - from.x * this.k2c, c.y - from.z * this.k2c) < (kind === "rally" ? 50 : 10)) return false;
+        const p = this.cam.project(c.x, 0, c.y), dx = p[0] - o[0], dy = p[1] - o[1];
+        const go = dx * dir[0] + dy * dir[1], off = Math.abs(dx * dir[1] - dy * dir[0]);
+        c.s = go + off * 2.2;
+        return go > far * 0.2 && off < go * 2.5;
+      });
+    }
+    if (!list.length) return null;
+    list.sort((a, b) => a.s - b.s);
+    const c = list[0];
+    return { x: c.x / this.k2c, z: c.y / this.k2c, col: c.col, row: c.row };
+  },
+
+  drawAim() {
+    const A = this.aiming;
+    if (!A) return;
+    const T = this.time, g = Math.min(1, (T - A.born) / 0.15), R = A.r * (0.8 + 0.2 * g), S = this.solids, G = this.gy(A.x, A.y);
+    const c = !A.ok ? [0.8, 0.3, 0.3] : A.kind === "meteor" ? [1, 0.5, 0.15] : [0.45, 0.75, 1];
+    const st = (a, add = 1) => this.style(c[0], c[1], c[2], a * g, add);
+    this.flat("fx-range", A.x, A.y, R * 2, st(0.45, 0.3));
+    this.hoop(A.x, A.y, R, 20, this.style(0.2, 0.05, 0.02, 0.6 * g));
+    this.hoop(A.x, A.y, R, 12, st(1, 0.3));
+    this.hoop(A.x, A.y, R, 5, this.style(1, 0.95, 0.85, 0.9 * g, 0.5));
+    if (A.kind === "meteor") {
+      this.flatRot("fx-sigil", A.x, A.y, R * 1.5, T * 1.2, st(0.35));
+      const u = (T * 1.2) % 1;
+      this.hoop(A.x, A.y, R * (1 - u * 0.8), 6, st(0.7 * (1 - u)));
+      S.stand("hoop", A.x, G, A.y, R, 26, c, { a: 0.7 * g, seed: 2 });
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * 6.283 + T * 0.8, x = A.x + Math.cos(a) * R, y = A.y + Math.sin(a) * R;
+        S.stand("chev", x, this.gy(x, y) + 3, y, 14, 20, c, { yaw: Math.atan2(A.x - x, A.y - y), a: g });
+      }
+    } else {
+      const sel = this.towers.get(this.selected);
+      if (sel) {
+        const d = Math.hypot(A.x - sel.x, A.y - sel.y), n = Math.max(2, Math.floor(d / 18));
+        for (let i = 0; i < n; i++) {
+          const q = (i + ((T * 2) % 1)) / n;
+          this.air("fx-dot", sel.x + (A.x - sel.x) * q, sel.y + (A.y - sel.y) * q, 8 + Math.sin(q * Math.PI) * 30, 9, 9, st(0.9, 0.4));
+        }
+      }
+      this.scene.put("flag", A.x, G, A.y, 1.3, this.cam.now.yaw, A.ok ? [1, 1, 1] : [1.4, 0.5, 0.5]);
+    }
   },
 
   onFieldEvent(e, x, y) {
@@ -87,22 +179,19 @@ export const field = {
     for (let i = 0; i < 4; i++) this.weather[i] += ((this.weatherGoal === i + 1 ? 1 : 0) - this.weather[i]) * Math.min(1, dt * 0.8);
     if (this.chest) {
       this.chest.age += dt;
-      if (Math.random() < dt * 8) this.add({ s: "fx-star", x: this.chest.x + rand(-18, 18), y: this.chest.y, h: rand(5, 40), vh: 20, life: 0.8, size: rand(8, 14), grow: 0.2, col: GOLD, add: 1 });
+      if (Math.random() < dt * 8) this.add({ s: "fx-star", x: this.chest.x + rand(-18, 18), y: this.chest.y + rand(-18, 18), h: rand(5, 40), vh: 20, life: 0.8, size: rand(8, 14), grow: 0.2, col: GOLD, add: 1 });
     }
     if (this.opened && (this.opened.age += dt) > 2.2) this.opened = null;
     const amb = this.reduced ? 0.3 : this.quality === "low" ? 0.4 : 1;
-    for (const [x, y, s] of this.def.forges || []) if (Math.random() < dt * 7 * s * amb) this.ember(x, y, 4);
-    for (const [x, y, s] of this.def.glows || []) if (Math.random() < dt * 2.5 * s * amb) this.add({ s: "fx-star", x: x + rand(-22, 22), y, h: rand(0, 40), vh: 8, life: 1.1, size: rand(8, 14), grow: 0.3, col: [0.6, 0.85, 1], add: 1, fadeIn: 0.3 });
+    for (const m of this.scene.marks) {
+      if (m.kind === "forge" && Math.random() < dt * 7 * amb) this.ember(m.x, m.y, m.up + 4);
+      else if (m.kind === "glow" && Math.random() < dt * 2.5 * amb) this.twinkle(m.x + rand(-22, 22), m.y + rand(-22, 22), m.up + rand(-10, 30), [0.6, 0.85, 1], rand(8, 14), 1.1, 8);
+    }
   },
 
   // a chevron lying on the ground, pointing along (dx, dy)
-  chevron(x, y, dx, dy, size, st) {
-    const P = (u, v) => [this.sx(x + (dx * u - dy * v) * size), this.sy(y + (dy * u + dx * v) * size)];
-    const tip = P(0.6, 0), w = size * 0.42 * this._z;
-    for (const s of [-1, 1]) {
-      const end = P(-0.4, s * 0.75);
-      this.seg("fx-dot", end[0], end[1], tip[0], tip[1], w, st, true);
-    }
+  chevron(x, y, dx, dy, size, col, a, h = 2) {
+    this.solids.stand("chev", x, this.gy(x, y) + h, y, size, size, col, { yaw: Math.atan2(dx, dy), a });
   },
 
   drawFieldGround() {
@@ -119,94 +208,96 @@ export const field = {
         const p = this.along(d, P), q = this.along(d + 10, P);
         const n = Math.hypot(q.x - p.x, q.y - p.y) || 1, dx = (q.x - p.x) / n, dy = (q.y - p.y) / n;
         const f = Math.sin(u * Math.PI) * a;
-        this.chevron(p.x + 1.5, p.y + 2, dx, dy, 15, this.style(0.25, 0.06, 0.03, 0.55 * f));
-        this.chevron(p.x, p.y, dx, dy, 13, this.style(1, 0.86, 0.5, 0.95 * f));
+        this.flat("fx-shadow", p.x, p.y, 40, this.style(0.25, 0.06, 0.03, 0.5 * f));
+        this.chevron(p.x, p.y, dx, dy, 14, [1, 0.8, 0.4], 0.95 * f);
       }
-      const s = P[0], pulse = 0.75 + Math.sin(T * 4 + i) * 0.2;
-      this.flat("fx-glow", s.x, s.y, 120, 80, this.style(WARN[0], WARN[1], WARN[2], 0.5 * pulse * a, 1));
-      this.flat("fx-ring", s.x, s.y, 70 * (1 + ((T * 0.8) % 1) * 0.6), 48 * (1 + ((T * 0.8) % 1) * 0.6), this.style(WARN[0], WARN[1], WARN[2], (1 - ((T * 0.8) % 1)) * a, 1));
+      const s = this.along(20, P), pulse = 0.75 + Math.sin(T * 4 + i) * 0.2, w = (T * 0.8) % 1;
+      this.flat("fx-glow", s.x, s.y, 120, this.style(WARN[0], WARN[1], WARN[2], 0.5 * pulse * a, 1));
+      this.flat("fx-ring", s.x, s.y, 70 * (1 + w * 0.6), this.style(WARN[0], WARN[1], WARN[2], (1 - w) * a, 1));
     });
     if (this.shownGates & 8 && this.sky.length) {
-      const gap = 26, off = (T * 40) % (gap * 2);
+      // the way the flyers will come, strung through the air
+      const gap = 30, off = (T * 40) % (gap * 2);
       for (let d = off; d < this.sky.len - 20; d += gap) {
         const p = this.along(d, this.sky), f = a * clamp(Math.min(d, this.sky.len - d) / 60, 0, 1);
-        this.flat("fx-dot", p.x, p.y + 1, 17, 13, this.style(0.08, 0.12, 0.3, 0.6 * f));
-        this.flat("fx-dot", p.x, p.y, 11, 8.5, this.style(AIR[0], AIR[1], AIR[2], f, 0.2));
+        this.flat("fx-dot", p.x, p.y, 12, this.style(0.08, 0.12, 0.3, 0.35 * f));
+        this.solids.stand("gem", p.x, this.gy(p.x, p.y) + 60, p.y, 7, 7, AIR, { a: f, yaw: T * 2 + d });
       }
       for (let k = 0; k < 4; k++) {
         const d = ((T * 90 + (k * this.sky.len) / 4) % this.sky.len), p = this.along(d, this.sky);
         const f = a * clamp(Math.min(d, this.sky.len - d) / 80, 0, 1);
-        this.chevron(p.x + 1, p.y + 1.5, p.dx, p.dy, 19, this.style(0.08, 0.12, 0.3, 0.7 * f));
-        this.chevron(p.x, p.y, p.dx, p.dy, 15, this.style(0.9, 0.97, 1, f));
+        this.chevron(p.x, p.y, p.dx, p.dy, 16, [0.85, 0.95, 1], f, 60);
       }
     }
   },
 
   drawChest() {
-    const c = this.chest || this.opened, open = !this.chest;
-    const s = this.S[open ? "p-chestopen" : "p-chest"];
-    const T = this.reduced ? 0 : this.time;
-    let a = open ? clamp((2.2 - c.age) / 0.6, 0, 1) : c.t < 4 ? 0.55 + 0.45 * Math.sin(T * 14) : 1;
-    const pop = open || this.reduced ? 1 : Math.min(1, c.age * 3);
-    const hop = open ? 0 : Math.max(0, Math.sin(T * 5)) * (Math.sin(T * 1.3) > 0.3 ? 5 : 0);
-    this.flat("fx-glow", c.x, c.y, 100, 70, this.style(1, 0.8, 0.3, 0.6 * a, 1));
-    if (!open) this.flat("fx-ring", c.x, c.y, 70 + Math.sin(T * 4) * 6, 48 + Math.sin(T * 4) * 4, this.style(1, 0.85, 0.4, 0.9 * a, 1));
-    this.flat("fx-shadow", c.x + 3, c.y + 3, 54, 28, this.style(0.1, 0.07, 0.12, 0.5 * a));
-    this.stand(s, c.x, c.y, hop, (44 / s.w) * Math.max(0.1, pop), this.style(1, 1, 1, a));
+    const c = this.chest || this.opened;
+    if (!c) return;
+    const open = !this.chest, T = this.reduced ? 0 : this.time;
+    const a = open ? clamp((2.2 - c.age) / 0.6, 0, 1) : c.t < 4 ? 0.55 + 0.45 * Math.sin(T * 14) : 1;
+    // dropped in from above, then hopping for attention
+    const fall = open || this.reduced ? 0 : Math.max(0, 1 - c.age * 3) ** 2 * 80;
+    const hop = open ? 0 : Math.max(0, Math.sin(T * 5)) * (Math.sin(T * 1.3) > 0.3 ? 6 : 0);
+    this.flat("fx-glow", c.x, c.y, 100, this.style(1, 0.8, 0.3, 0.6 * a, 1));
+    if (!open) this.flat("fx-ring", c.x, c.y, 70 + Math.sin(T * 4) * 6, this.style(1, 0.85, 0.4, 0.9 * a, 1));
+    this.flat("fx-shadow", c.x, c.y, 54, this.style(0.1, 0.07, 0.12, 0.5 * a));
+    this.scene.put(open ? "chest_open" : "chest", c.x, this.gy(c.x, c.y) + hop + fall, c.y, 1.15, 0.4 + (hop ? Math.sin(T * 10) * 0.1 : 0), [1, 1, 1], a);
+    if (!open) this.solids.stand("pillar", c.x, this.gy(c.x, c.y), c.y, 22, 110, GOLD, { a: 0.5 * a, time: T });
   },
 
   drawFieldGlow() {
     const T = this.reduced ? 0 : this.time, dk = this.dusk;
-    for (const [x, y, s] of this.def.forges || []) {
-      const f = 0.9 + Math.sin(T * 9 + x) * 0.07 + Math.sin(T * 15.1) * 0.05;
-      this.air("fx-glow", x, y, 0, 80 * s * f, 70 * s * f, this.style(1, 0.5, 0.15, 0.35 + dk * 0.35, 1));
-    }
-    for (const [x, y, s] of this.def.glows || []) {
-      const f = 0.8 + Math.sin(T * 1.6 + x) * 0.2;
-      this.air("fx-glow", x, y, 10, 110 * s, 110 * s, this.style(0.35, 0.7, 1, (0.18 + dk * 0.4) * f, 1));
+    for (const m of this.scene.marks) {
+      const f = 0.85 + Math.sin(T * 13 + m.x) * 0.1 + Math.sin(T * 7.1 + m.y) * 0.08;
+      if (m.kind === "torch") {
+        this.halo(m.x, m.y, m.up + 6, 46 * f + dk * 40, [1, 0.55, 0.18], 0.4 + dk * 0.4);
+        this.solids.stand("flame", m.x, m.h - 1, m.y, 5, 17 * f, [1, 0.6, 0.2], { seed: m.x * 0.01, time: T });
+      } else if (m.kind === "window") { if (dk > 0.05) this.halo(m.x, m.y, m.up, 50, [1, 0.65, 0.3], dk * 0.6); }
+      else if (m.kind === "forge") this.halo(m.x, m.y, m.up, 80 * f, [1, 0.5, 0.15], 0.35 + dk * 0.35);
+      else if (m.kind === "glow") this.halo(m.x, m.y, m.up, 110, [0.35, 0.7, 1], (0.18 + dk * 0.4) * (0.8 + Math.sin(T * 1.6 + m.x) * 0.2));
     }
   },
 
-  // Screen-space weather over the whole view.
+  // Weather fills the air about the point looked at.
   drawWeather() {
     const [fog, moon, rain, gale] = this.weather;
     if (fog + moon + rain + gale < 0.02) return;
-    const W = this.W, H = this.H, T = this.reduced ? this.time * 0.2 : this.time;
-    const k = (this.reduced ? 0.25 : this.quality === "low" ? 0.4 : 1) * clamp((W * H) / 900000, 0.5, 1.3);
-    if (this.drops.length < 260) for (let i = this.drops.length; i < 260; i++) this.drops.push({ x: rand(), y: rand(), s: rand(0.6, 1.4), p: rand(0, 6.28) });
+    const T = this.reduced ? this.time * 0.2 : this.time;
+    const k = this.reduced ? 0.25 : this.quality === "low" ? 0.4 : this.quality === "medium" ? 0.7 : 1;
+    if (this.drops.length < 320) for (let i = this.drops.length; i < 320; i++) this.drops.push({ x: rand(), y: rand(), z: rand(), s: rand(0.6, 1.4), p: rand(0, 6.28) });
     const wrap = (v) => ((v % 1) + 1) % 1;
-    const z = clamp(this._z, 0.7, 1.4);
-    if (fog > 0.02) for (let i = 0; i < 9; i++) {
-      const d = this.drops[i], x = wrap(d.x + T * 0.012 * d.s) * 1.6 - 0.3;
-      this.blit("fx-smoke" + (i % 3), x * W, d.y * H, 700 * z * d.s, 260 * z * d.s, 0, this.style(0.9, 0.93, 0.97, 0.16 * fog));
+    const [cx, , cy] = this.cam.at, R = clamp(this.cam.dist * 0.75, 500, 1500);
+    // drops keep their place in the world as the view moves
+    const X = (u) => cx + (wrap(u - cx / R) - 0.5) * R, Y = (u) => cy + (wrap(u - cy / R) - 0.5) * R;
+    if (fog > 0.02) for (let i = 0; i < 14 * Math.max(0.5, k); i++) {
+      const d = this.drops[i], u = wrap(d.x + T * 0.008 * d.s);
+      this.air("fx-smoke" + (i % 3), u * 1800 - 260, d.y * 900 - 80, 40, 600 * d.s, 260 * d.s, this.style(0.9, 0.93, 0.97, 0.14 * fog * Math.sin(u * Math.PI)));
     }
     if (rain > 0.02) {
-      const n = Math.floor(220 * k);
+      const n = Math.floor(300 * k);
       for (let i = 0; i < n; i++) {
-        const d = this.drops[i], y = wrap(d.y + T * 1.5 * d.s), x = wrap(d.x - y * 0.18 * (H / W));
-        const len = 26 * d.s * z;
-        this.seg("fx-dot", x * W, y * H, x * W - len * 0.18, y * H + len, 1.8 * z, this.style(0.8, 0.88, 1, 0.38 * rain * d.s, 0.3), true);
+        const d = this.drops[i], v = wrap(d.z - T * 1.6 * d.s), h = v * 500, x = X(d.x) + h * 0.15, y = Y(d.y), len = 34 * d.s;
+        this.seg("fx-dot", x + len * 0.15, y, h + len, x, y, h, 2, this.style(0.8, 0.88, 1, 0.4 * rain * d.s, 0.3), true);
       }
       for (let i = 0; i < n / 6; i++) {
         const d = this.drops[i + 10], c = T * 1.6 * d.s + d.p, u = c % 1, j = Math.floor(c);
-        const x = wrap(d.x + j * 0.618) * W, y = wrap(d.y + j * 0.382) * H, r = (6 + u * 16) * z;
-        this.blit("fx-ring", x, y, r, r * 0.6, 0, this.style(0.85, 0.92, 1, (1 - u) * 0.4 * rain, 0.5));
+        this.flat("fx-ring", X(d.x + j * 0.618), Y(d.y + j * 0.382), 6 + u * 18, this.style(0.85, 0.92, 1, (1 - u) * 0.45 * rain, 0.5));
       }
     }
-    if (moon > 0.02) for (let i = 0; i < 60 * k; i++) {
-      const d = this.drops[i], y = wrap(d.y - T * 0.05 * d.s), x = wrap(d.x + Math.sin(T + d.p) * 0.01);
-      const r = 7 * d.s * z;
-      this.blit("fx-glow", x * W, y * H, r, r, 0, this.style(1, 0.3, 0.2, moon * (0.5 + 0.4 * Math.sin(T * 3 + d.p)), 1));
+    if (moon > 0.02) for (let i = 0; i < 70 * k; i++) {
+      const d = this.drops[i];
+      this.halo(X(d.x) + Math.sin(T + d.p) * 12, Y(d.y), wrap(d.z + T * 0.06 * d.s) * 300, 9 * d.s, [1, 0.3, 0.2], moon * (0.5 + 0.4 * Math.sin(T * 3 + d.p)));
     }
     if (gale > 0.02) {
-      for (let i = 0; i < 26 * k; i++) {
-        const d = this.drops[i], u = wrap(d.x + T * 0.7 * d.s), len = 160 * d.s * z;
-        this.blit("fx-streak", (u * 1.4 - 0.2) * W, d.y * H + Math.sin(u * 6 + d.p) * 20, len, 7 * z, 0.08, this.style(1, 1, 1, 0.3 * gale * Math.sin(u * Math.PI), 1));
+      for (let i = 0; i < 30 * k; i++) {
+        const d = this.drops[i], u = wrap(d.x + T * 0.7 * d.s), x = cx + (u - 0.5) * R, y = Y(d.y), h = 20 + d.z * 200, len = 180 * d.s;
+        this.seg("fx-streak", x - len, y, h, x, y + 10, h + Math.sin(u * 6 + d.p) * 15, 8, this.style(1, 1, 1, 0.35 * gale * Math.sin(u * Math.PI), 1));
       }
-      const leaf = this.def.leaf || [0.95, 0.75, 0.3];
+      const leaf = this.land.look.leaf;
       for (let i = 40; i < 40 + 40 * k; i++) {
-        const d = this.drops[i], u = wrap(d.x + T * 0.45 * d.s);
-        this.blit("fx-leaf", u * W, wrap(d.y + u * 0.1) * H + Math.sin(T * 3 + d.p) * 14, 9 * z * d.s, 8 * z * d.s, T * 8 * d.s + d.p, this.style(leaf[0], leaf[1], leaf[2], gale));
+        const d = this.drops[i], u = wrap(d.x + T * 0.45 * d.s), x = cx + (u - 0.5) * R, y = Y(d.y);
+        this.solids.tumble("leaf", x, this.gy(x, y) + 10 + d.z * 160 + Math.sin(T * 3 + d.p) * 14, y, 10 * d.s * gale, T * 8 * d.s + d.p, d.p, leaf);
       }
     }
   },

@@ -18,7 +18,7 @@
   ],
   "shortcuts": [
     { "name": "Greenvale", "url": "/?map=0" },
-    { "name": "Endless run", "url": "/?seed=" }
+    { "name": "Endless run", "url": "/?run" }
   ],
   "screenshots": [
     { "src": "/assets/shot-wide.jpg", "sizes": "1280x720", "type": "image/jpeg", "form_factor": "wide", "label": "A battle in Greenvale" },

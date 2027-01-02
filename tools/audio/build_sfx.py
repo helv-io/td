@@ -45,7 +45,7 @@ sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 import sfx_dsp as D  # noqa: E402
 import sfx_lib as LIB  # noqa: E402
-import sfx_cues_ui, sfx_cues_combat, sfx_cues_monsters, sfx_cues_amb, sfx_cues_v31  # noqa: E402,F401
+import sfx_cues_ui, sfx_cues_combat, sfx_cues_monsters, sfx_cues_amb, sfx_cues_v31, sfx_cues_v32  # noqa: E402,F401
 
 ROOT = os.path.dirname(os.path.dirname(HERE))
 OUT = os.path.join(ROOT, "web", "assets", "audio", "fx")

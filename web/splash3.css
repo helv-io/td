@@ -1,24 +1,23 @@
 /* The wave splash. splash3.js builds it and moves it. */
-#splash { position: fixed; inset: 0; z-index: 3; overflow: hidden; pointer-events: none; font-family: Grenze, Georgia, serif; contain: strict; --sp-top: 0px; --sp-w: clamp(440px, min(47vw, 84vh), 780px); }
+#splash { position: fixed; inset: 0; z-index: 3; overflow: hidden; pointer-events: none; font-family: Grenze, Georgia, serif; contain: strict; --sp-w: clamp(440px, min(47vw, 84vh), 780px); }
 #splash * { pointer-events: none; }
 /* styles.css gives everything a 1 ms transition under reduced motion */
 #splash, #splash *, #splash *::before, #splash *::after { transition-property: none; }
 #splash-live { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; pointer-events: none; }
-/* the tutorial waits its turn, as it does behind the title card */
-body:has(#splash:not([hidden])) #hint { visibility: hidden; }
-body:has(#compendium:not([hidden])) #splash, body:has(#c-dialog:not([hidden])) #splash { visibility: hidden; }
 
 .sp-veil, .sp-embers { position: absolute; inset: 0; }
-.sp-veil { background: radial-gradient(ellipse 46% 34% at 50% var(--sp-mid, 30%), rgba(16, 10, 4, .5), rgba(16, 10, 4, 0)); }
+.sp-veil { background: radial-gradient(ellipse 46% 34% at var(--sp-x, 50%) var(--sp-mid, 30%), rgba(16, 10, 4, .5), rgba(16, 10, 4, 0)); }
 .sp-boss .sp-veil { background: radial-gradient(ellipse 72% 72% at 50% 46%, rgba(40, 0, 0, .14) 30%, rgba(80, 4, 2, .42) 60%, rgba(55, 0, 0, .8) 84%, rgba(20, 0, 0, .96) 100%); }
 .sp-boss .sp-veil::after { content: ""; position: absolute; inset: 0; background: linear-gradient(rgba(20, 0, 0, .5), transparent 28%, transparent 68%, rgba(150, 24, 0, .4)); }
 .sp-embers i { position: absolute; border-radius: 50%; background: radial-gradient(circle closest-side, #fffbe6 0 16%, #ffc860 26%, rgba(255, 120, 30, .8) 40%, rgba(255, 60, 10, .3) 66%, rgba(255, 30, 0, 0)); }
 
-.sp-stage { position: absolute; left: 50%; top: max(calc(var(--sp-top) + 10px), 9vh); width: var(--sp-w); margin-left: calc(var(--sp-w) / -2); aspect-ratio: 1040 / 483; container-type: inline-size; }
+.sp-stage { position: absolute; left: 50%; top: 9vh; width: var(--sp-w); margin-left: calc(var(--sp-w) / -2); aspect-ratio: 1040 / 483; container-type: inline-size; }
 .sp-champ .sp-stage { aspect-ratio: 1040 / 523; }
 #splash.sp-champ { --sp-w: clamp(460px, min(50vw, 88vh), 820px); }
 #splash.sp-boss { --sp-w: clamp(480px, min(54vw, 96vh), 880px); }
-.sp-boss .sp-stage { aspect-ratio: 1040 / 584; top: max(calc(var(--sp-top) + 10px), 8vh); }
+.sp-boss .sp-stage { aspect-ratio: 1040 / 584; top: 8vh; }
+/* float3.js finds the crest its place */
+#splash[data-laid] .sp-stage { margin-left: 0; transform-origin: 0 0; }
 .sp-move, .sp-body { position: absolute; inset: 0; }
 .sp-move { will-change: transform, opacity; }
 
@@ -70,8 +69,8 @@ body:has(#compendium:not([hidden])) #splash, body:has(#c-dialog:not([hidden])) #
   /* the crest grows past the edges; its wings draw in a little and their tips run off */
   #splash, #splash.sp-champ { --sp-w: min(116vw, 720px); --sp-mid: 32%; --sp-tuck: .82 .94; }
   #splash.sp-boss { --sp-w: min(106vw, 720px); --sp-mid: 32%; --sp-tuck: .9; }
-  .sp-stage, .sp-boss .sp-stage { top: max(calc(var(--sp-top) + 14px), 19vh); }
-  .sp-veil { background: radial-gradient(ellipse 80% 22% at 50% var(--sp-mid), rgba(16, 10, 4, .5), rgba(16, 10, 4, 0)); }
+  .sp-stage, .sp-boss .sp-stage { top: 19vh; }
+  .sp-veil { background: radial-gradient(ellipse 80% 22% at var(--sp-x, 50%) var(--sp-mid), rgba(16, 10, 4, .5), rgba(16, 10, 4, 0)); }
   .sp-boss .sp-veil { background: radial-gradient(ellipse 90% 68% at 50% 46%, rgba(40, 0, 0, .14) 30%, rgba(80, 4, 2, .42) 60%, rgba(55, 0, 0, .8) 84%, rgba(20, 0, 0, .96) 100%); }
 }
 /* phones on their side */
@@ -79,5 +78,5 @@ body:has(#compendium:not([hidden])) #splash, body:has(#c-dialog:not([hidden])) #
   #splash { --sp-w: min(54vw, 112vh); --sp-mid: 42%; }
   #splash.sp-champ { --sp-w: min(56vw, 108vh); }
   #splash.sp-boss { --sp-w: min(58vw, 104vh); }
-  .sp-stage, .sp-boss .sp-stage { top: calc(var(--sp-top) + 2px); }
+  .sp-stage, .sp-boss .sp-stage { top: 0; }
 }

@@ -67,6 +67,51 @@ def glb_meta(path):
     return meta, [a["name"] for a in doc.get("animations", [])]
 
 
+def glb_meshes(path):
+    with open(path, "rb") as f:
+        head = f.read(20)
+        if head[:4] != b"glTF":
+            return []
+        doc = json.loads(f.read(struct.unpack_from("<I", head, 12)[0]))
+    return [m.get("name") for m in doc.get("meshes", [])]
+
+
+def check_world(towers):
+    """Tower models and the scenery packs of the 3D battlefield."""
+    errors = []
+    for k in towers:
+        if not os.path.isfile(f"{ROOT}/tools/models/towers/{k}.py"):
+            errors.append(f"missing source tools/models/towers/{k}.py")
+        for level in range(5):
+            name = f"{k}-{level}"
+            path = f"{WEB}/assets/v3/towers/{name}.glb"
+            if not os.path.isfile(path):
+                errors.append(f"missing model {name}: run tools/models/build.py")
+                continue
+            meta, clips = glb_meta(path)
+            if not meta:
+                errors.append(f"{name}.glb is not a model built by tools/models/build.py")
+            else:
+                errors += [f"{name}.glb lacks clip {c}" for c in ("idle", "fire", "build", "upgrade", "sell") if c not in clips]
+    have = set()
+    for pack in re.findall(r'"(\w+)"', re.search(r"export const PACKS = \[(.*?)\]", read("web/props3.js")).group(1)):
+        path = f"{WEB}/assets/v3/props/{pack}.glb"
+        if not os.path.isfile(f"{ROOT}/tools/models/scenery/{pack}.py"):
+            errors.append(f"missing source tools/models/scenery/{pack}.py")
+        if not os.path.isfile(path):
+            errors.append(f"missing scenery {pack}: run tools/models/props.py")
+            continue
+        have |= set(glb_meshes(path))
+    land = read("web/land3.js")
+    stand = dict(re.findall(r'(\w+): \[("[^\]]*)\]', re.search(r"const STAND = \{(.*?)\n\};", land, re.S).group(1)))
+    want = {n for v in stand.values() for n in re.findall(r'"(\w+)"', v)}
+    want |= set(re.findall(r'(?:scene|sc)\.put\("(\w+)"', "".join(read(f"web/{n}.js") for n in ("painted", "field3", "battle3"))))
+    want |= {"castle", "cave", "camp", "bridge", "bridge_long", "sails", "chest", "chest_open"}
+    errors += [f"no scenery model {n}" for n in sorted(want - have)]
+    errors += [f"web/land3.js has no model for prop {p['key']}" for p in kitdefs.PROPS if p["key"] not in stand and p["key"] not in ("castle", "cave", "camp", "copse", "pines")]
+    return errors
+
+
 def check_models(units):
     errors = []
     show = read("web/show3.js")
@@ -115,17 +160,18 @@ def main():
     need = [f"{k}-{t}" for k in tower_keys for t in range(5)]
     need += foe_keys + re.findall(r'key: "(\w+)"', re.search(r"LOOT_ART = \[(.*?)\];", units).group(1))
     errors += check_models(re.findall(r'key: "(\w+)"', units))
-    code = "".join(read(f"web/{n}.js") for n in ("art3", "painted", "battle3", "field3", "rig3", "meteor3", "diorama3"))
-    need += re.findall(r'"((?:fx|p|r)-[a-z]+[0-9]?)"(?! \+)', code)
+    errors += check_world(tower_keys)
+    code = "".join(read(p) for p in pages if p.endswith(".js"))
+    need += re.findall(r'"(?:a/)?((?:fx|p)-[a-z]+[0-9]?)"(?! \+)', code)
     errors += [f"missing icon for {k}" for k in tower_keys if not os.path.isfile(f"{WEB}/assets/v3/icons/{k}.webp")]
     errors += [f"atlas lacks sprite {k}" for k in sorted(set(need)) if k not in sprites]
     for map_id in re.findall(r'id: "(\w+)"', art):
-        for suffix in (".webp", "-lo.webp", "-water.png"):
-            if not os.path.isfile(f"{WEB}/assets/v3/{map_id}{suffix}"):
-                errors.append(f"missing map art {map_id}{suffix}")
+        if not os.path.isfile(f"{WEB}/assets/v3/previews/{map_id}.webp"):
+            errors.append(f"missing map preview {map_id}: run tools/models/mapstills.mjs")
+
+    errors += [f"missing overworld file {n}: run tools/art/realm.py" for n in ("land.webp", "cliffs.webp", "relief.bin") if not os.path.isfile(f"{WEB}/assets/v3/realm/{n}")]
 
     kit = json.loads(read("web/assets/v3/kit/kit.json"))
-    errors += [f"kit lacks prop {p['key']}" for p in kitdefs.PROPS if p["key"] not in kit["props"]]
     errors += [f"kit lacks terrain {t}" for t in ("grass", "dirt", "stone", "water", "cliff") if t not in kit["terrain"]]
     errors += [f"missing boon icon {b[1]}" for b in kitdefs.BOONS if not os.path.isfile(f"{WEB}/ui/v3/boons/{b[1]}.webp")]
     errors += [f"missing weather icon {w[0]}" for w in kitdefs.WEATHER[1:] if not os.path.isfile(f"{WEB}/ui/v3/weather-{w[0]}.webp")]
@@ -140,8 +186,12 @@ def main():
 
     shared = read("web/merge3.js")
     listed_ach = re.findall(r'"(\w+)"', re.search(r"ACHIEVEMENTS = \[(.*?)\]", shared).group(1))
-    if listed_ach != re.findall(r'\{ id: "(\w+)", label:', read("web/menu3.js")):
-        errors.append("ACHIEVEMENTS in web/merge3.js and DEEDS in web/menu3.js differ")
+    deeds = read("web/deeds3.js")
+    deed_ids = re.findall(r'(?:add\(|\[)"([^"]+)", [CREL], "', deeds)
+    errors += [f"achievement {k} of ACHIEVEMENTS in web/merge3.js is missing from web/deeds3.js" for k in listed_ach if k not in deed_ids]
+    errors += [f"achievement id {k} must be [a-z0-9_]" for k in deed_ids if not re.fullmatch(r"[a-z0-9_]+", k)]
+    if len(set(deed_ids)) != len(deed_ids):
+        errors.append("web/deeds3.js repeats an achievement id")
     if re.findall(r'"(\w+)"', re.search(r"MAP_KEYS = \[(.*?)\]", shared).group(1)) != re.findall(r'id: "(\w+)"', art):
         errors.append("MAP_KEYS in web/merge3.js and the maps in web/art3.js differ")
 

@@ -4,9 +4,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { parseModel, rowOf, pointAt, Actor, frameOf, boxOf, Crowd, PITCH } from "../web/foes3.js";
+import { parseModel, rowOf, pointAt, posedPoint, extentAt, Actor, Skinner } from "../web/foes3.js";
 import { ENEMY_ART, LOOT_ART, MODEL_KEYS } from "../web/art3.js";
-import { Orbit, Stage, CAST, REGIONS, castModels, clipsOf, PITCH_MIN, PITCH_MAX, ZOOM_MIN, ZOOM_MAX, HOME } from "../web/show3.js";
+import * as show from "../web/show3.js";
+import { Orbit, Stage, CAST, REGIONS, POSES, castModels, PITCH_MIN, PITCH_MAX, ZOOM_MIN, ZOOM_MAX, HOME } from "../web/show3.js";
 import { FALL, CALM_FALL, paceAt, descentAt } from "../web/meteor3.js";
 
 const file = (p) => readFileSync(new URL(`../web/assets/v3/${p}`, import.meta.url));
@@ -64,7 +65,7 @@ test("creatures stand on the ground and come to rest on it", () => {
 });
 
 test("clips blend and flinch", () => {
-  const m = frameOf(model("orc")), A = new Actor(m);
+  const m = model("orc"), A = new Actor(m);
   A.play("idle", 0.1);
   A.show("attack", 0.2, 0.2);
   A.step(0.1);
@@ -75,7 +76,11 @@ test("clips blend and flinch", () => {
   assert.ok(A.pose().hit > 0);
   A.step(5);
   assert.equal(A.pose().hit, 0);
-  for (let i = 0; i < 16; i++) { const b = boxOf(m, (i / 16) * 6.283, true); assert.ok(b.w > 0 && b.h > 0 && b.y1 > 0); }
+  for (const c of ["idle", "walk", "attack", "death"]) for (let i = 0; i <= 8; i++) {
+    const [lo, hi] = extentAt(m, rowOf(m, c, i / 8));
+    assert.ok(hi.every((v, j) => v > lo[j]) && hi[1] > 0, `${c} at ${i / 8}`);
+  }
+  assert.deepEqual(posedPoint(m, "mouth", A.pose()), pointAt(m, "mouth", A.row));
 });
 
 test("named points sit where they belong", () => {
@@ -88,24 +93,17 @@ test("named points sit where they belong", () => {
   for (const p of ["torch0", "torch1"]) assert.ok(at("dio_gate", p)[1] > 0.1);
 });
 
-test("a horde shares cells and takes turns", () => {
-  const m = frameOf(model("orc"));
-  let drawn = 0;
-  const C = Object.assign(Object.create(Crowd.prototype), { gl: new Proxy({}, { get: () => () => {} }), skin: { push: () => drawn++, draw() {} }, items: [], shared: new Map(), kept: new Map(), share: 0, turn: 0, bands: 1, dealt: 0, size: 2048 });
-  const who = Array.from({ length: 60 }, () => ({}));
-  const frame = (share, every) => {
-    drawn = 0; C.begin(share);
-    const cells = who.map((w, i) => C.add(m, 80, { yaw: (i % 4) * 1.5, pitch: PITCH, a: 0, who: w, same: ["walk", i % 3, (i % 3) / 3] }));
-    C.render(1, every);
-    for (const c of cells) assert.ok(c.src.u1 > c.src.u0 && c.src.u1 <= 1 && c.src.v0 <= 1 && c.src.F.w > 0);
-    return drawn;
-  };
-  assert.equal(frame(0, 1), 60);
-  assert.equal(frame(1, 1), 12);
-  assert.equal(frame(2, 1), 8);
-  assert.equal(frame(0, 3), 60);
-  assert.equal(frame(0, 3) + frame(0, 3) + frame(0, 3), 60);
-  assert.equal(frame(0, 1), 60);
+test("a horde is queued by kind and level of detail", () => {
+  const m = model("orc"), o = model("goblin");
+  const S = Object.assign(Object.create(Skinner.prototype), { INST: 24, world: true, queue: new Map() });
+  for (let i = 0; i < 60; i++) S.place(i % 3 ? m : o, { x: i, y: 0, z: 2, s: 40, yaw: 0.5, a: 3, lod: i % 2, tint: [1, 0, 0, 0.5] });
+  const count = (k) => S.queue.get(k).reduce((n, q) => n + (q ? q.n : 0), 0);
+  assert.equal(count(m), 40); assert.equal(count(o), 20);
+  if (m.lods.length) assert.ok(S.queue.get(m)[1].n > 0 && m.lods[0].length < m.index.length);
+  const d = S.queue.get(o)[0].d;
+  assert.deepEqual([d[0], d[2], d[3], d[11], d[12], d[21]], [0, 2, 40, 0.5, 3, 1]);
+  S.clear();
+  assert.equal(count(m) + count(o), 0);
 });
 
 test("the viewer orbits freely and never flips", () => {
@@ -128,11 +126,15 @@ test("every showcase plays through and loops", () => {
     const set = Object.fromEntries(castModels(key).map((k) => [k, model(k)]));
     const seen = new Set();
     const s = new Stage(key, set, layout, (k) => seen.add(k));
-    for (const { clip } of clipsOf(key, set[key])) {
-      s.inspect(clip);
-      for (let i = 0; i < 30 * 8; i++) s.step(1 / 30);
-      assert.equal(s.clip, clip === "walk" ? "walk" : "idle", `${key} ${clip}`);
-    }
+    // standing still, the creature holds one pose
+    assert.ok(POSES[key] && set[key].clips[POSES[key][0]], `${key} has no pose`);
+    assert.equal(s.mode, "still");
+    const held = { ...s.foe.pose }, y = s.foe.y;
+    for (let i = 0; i < 60; i++) s.step(1 / 30);
+    assert.deepEqual(s.foe.pose, held, key);
+    assert.ok(s.foe.y === y && !s.foe.once && s.beat === "", key);
+    const F = s.focus();
+    assert.ok(F.r > 0.5 && F.r < 4 && F.at.every(Number.isFinite), key);
     seen.clear();
     s.showcase();
     const beats = new Set();
@@ -146,9 +148,11 @@ test("every showcase plays through and loops", () => {
     assert.equal(s.loops, 2, `${key} stuck in ${s.beat}`);
     assert.deepEqual([...beats], ["enter", "attack", "hit", "death", "rest"], key);
     assert.ok(hurt && seen.has("loose") && seen.has("death"), key);
-    s.inspect("idle");
-    assert.ok(s.foe.shown && s.foe.hp === 1 && !s.shots.length);
+    s.hold();
+    assert.ok(s.mode === "still" && s.foe.shown && s.foe.hp === 1 && !s.shots.length && !s.foe.dead);
+    assert.deepEqual(s.foe.pose, held, key);
   }
+  assert.equal(show.clipsOf, undefined);
 });
 
 test("slow motion around the meteor is brief and bounded", () => {

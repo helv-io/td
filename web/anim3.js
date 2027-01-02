@@ -1,18 +1,15 @@
 // How the 3D creatures move on the battlefield: which clip each one plays,
-// where it faces, and how it is laid into the painted scene.
-import { Actor, PITCH, pointAt, turnTo } from "./foes3.js";
+// where it faces, and where it stands in the world.
+import { Actor, pointAt, turnTo } from "./foes3.js";
 import { FOE, FLAG, ABILITY } from "./wire3.js";
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const CP = Math.cos(PITCH), SP = Math.sin(PITCH);
-// The painted ground is foreshortened to about 0.72 of its depth.
-const DEPTH = 1 / 0.72;
 const CAST_CLIP = { [ABILITY.ROAR]: "roar", [ABILITY.RAGE]: "roar", [ABILITY.BREATH]: "breath" };
 const CAST_LEN = { [ABILITY.ROAR]: 1.2, [ABILITY.RAGE]: 1.2, [ABILITY.BREATH]: 1.1 };
 export const WINDUP = { [ABILITY.HEAL]: 0.6, [ABILITY.RAISE]: 0.9, [ABILITY.RAM]: 1.0, [ABILITY.ROAR]: 1.6, [ABILITY.BREATH]: 1.6, [ABILITY.RAGE]: 1.6 };
 
-// Heading for a direction on the painted ground.
-const heading = (dx, dy) => Math.atan2(dx, dy * DEPTH);
+// Heading for a direction on the ground.
+export const heading = (dx, dy) => Math.atan2(dx, dy);
 
 export function rig(a, model) {
   a.model = model;
@@ -20,14 +17,17 @@ export function rig(a, model) {
   a.yaw = a.yawGoal = Math.PI / 2;
   a.gait = Math.random();
   a.blow = -1; // seconds since an attack began, -1 when none
-  a.scale3 = (a.art.size || a.art.h) / model.height;
+  a.scale3 = ((a.art.size || a.art.h) * STATURE) / model.height;
+  a.lift = 0;
   a.actor.show("walk", a.gait, 0);
   a.moved = 0;
   return a;
 }
 
-// Core pixels per model unit.
-const sizeOf = (a) => a.scale3 * (a.grow || 1);
+// Seen from above, figures stand a little taller than their nominal height.
+export const STATURE = 1.0;
+// World units per model unit.
+export const sizeOf = (a) => a.scale3 * (a.grow || 1);
 
 export function face(a, dx, dy, snap) {
   if (Math.abs(dx) + Math.abs(dy) < 1e-4) return;
@@ -143,60 +143,24 @@ export function driveCorpse(c, dt) {
 export const meltOf = (c) => clamp((c.die - c.fallLen - c.linger) / c.melt, 0, 1);
 
 // Height above the ground at which the model's origin is drawn.
-function liftOf(a) {
+export function liftOf(a) {
+  if (a.flung) return a.flung.h;
   if (!a.art.fly) return 0;
   if (a.die === undefined) return a.art.fly;
   const u = clamp(a.die / Math.max(0.2, a.landAt), 0, 1);
   return a.art.fly * (1 - u * u);
 }
 
-// Offset on screen, in core pixels, of a named point of the model.
+// Offset in the world of a named point of the model.
 export function spot(a, name) {
   const [x, y, z] = pointAt(a.model, name, a.actor.row), k = sizeOf(a);
   const c = Math.cos(a.yaw), s = Math.sin(a.yaw);
-  const X = x * c + z * s, Z = -x * s + z * c;
-  return { x: X * k, h: (y * CP - Z * SP) * k + liftOf(a) };
+  return { x: (x * c + z * s) * k, y: (-x * s + z * c) * k, h: y * k + liftOf(a) };
 }
 
-// Queues the creature for this frame's sheet.
-export function enlist(B, a, dis = 0) {
-  const m = a.model, k = sizeOf(a), z = B._z;
-  const X = B.sx(a.x), Y = B.sy(a.y, liftOf(a));
-  const A = a.actor, wide = !CALM[A.clip] || (A.fade < 1 && !!a.wasWide);
-  a.wasWide = wide;
-  const R = Math.max(m.wideBoxes[4].w, m.wideBoxes[4].h) * k * z;
-  a.cell = null;
-  if (X < -R || Y < -R || X > B.W + R || Y > B.H + R) return;
-  const o = Object.assign({ yaw: a.yaw, pitch: PITCH, wide, dis, who: a, roll: a.art.fly && a.die === undefined ? a.bank || 0 : a.sway || 0 }, A.pose());
-  if (B.crowd.share && !a.art.boss && !a.elite && !dis && !(a.flags & FLAG.FROZEN)) {
-    const c = A.info();
-    if (c.loop) {
-      const file = (a.file ??= Math.floor(Math.random() * 3)), rate = (a.march || 1) / c.dur;
-      o.same = [A.clip, file, B.crowd.clock * (A.clip === "walk" ? rate : 1 / c.dur) + file / 3];
-    } else {
-      const q = Math.round(clamp(A.u, 0, 1) * 14);
-      o.same = [A.clip, q, q / 14];
-    }
-  }
-  a.cell = B.crowd.add(m, k * z * B.dpr, o);
-  a.cell.X = X; a.cell.Y = Y; a.cell.k2 = k * z;
-}
-const CALM = { walk: 1, idle: 1, hit: 1 };
-
-export function drawCreature(B, a, st) {
-  const c = a.cell; if (!c) return;
-  const F = c.src.F, k = c.k2, l = c.X + F.x0 * k, r = c.X + F.x1 * k, t = c.Y - F.y1 * k, b = c.Y - F.y0 * k;
-  const s = c.src;
-  B.batch.quad(l, t, r, t, r, b, l, b, s.u0 + 2, s.v0, s.u1 + 2, s.v1, st);
-}
-
-// The silhouette sheared onto the ground toward the lower right.
-export function shadeCreature(B, a, st) {
-  const c = a.cell; if (!c) return;
-  const F = c.src.F, k = c.k2, X = c.X, Y = c.Y;
-  const up = F.y1 * k, dn = Math.min(0, F.y0) * k;
-  const P = (x, h) => { const u = Math.max(0, h); return [X + x + u * 0.62, Y + u * 0.2 * B._k - u * 0.12 - Math.min(0, h) * 0.5]; };
-  const p0 = P(F.x0 * k, up), p1 = P(F.x1 * k, up), p2 = P(F.x1 * k, dn), p3 = P(F.x0 * k, dn);
-  const s = c.src;
-  B.batch.quad(p0[0], p0[1], p1[0], p1[1], p2[0], p2[1], p3[0], p3[1], s.u0 + 2, s.v0, s.u1 + 2, s.v1, st);
+// The placement of a creature for Skinner.place.
+export function stance(a, ground, o = {}) {
+  const p = a.actor.pose(), F = a.flung;
+  return Object.assign(o, p, { x: a.x, y: ground + liftOf(a), z: a.y, s: sizeOf(a), yaw: a.yaw,
+    roll: F ? F.roll : a.art.fly && a.die === undefined ? a.bank || 0 : a.sway || 0, lean: F ? F.lean : 0 });
 }

@@ -171,9 +171,18 @@ def compact(path):
 
     for im in J.get("images", []):
         im["bufferView"] = put_view(view(im["bufferView"]))
+    weld = any('"tower": true' in n.get("extras", {}).get("td", "") for n in J["nodes"])
     for me in J["meshes"]:
         for pr in me["primitives"]:
             A = pr["attributes"]
+            if weld:
+                # built solids repeat every corner; share the identical ones
+                cols = [get(A[k]) for k in sorted(A)]
+                key = np.round(np.hstack(cols).astype(np.float64), 4)
+                _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+                cache = {A[k]: c[first] for k, c in zip(sorted(A), cols)}
+                cache[pr["indices"]] = inv.reshape(-1)[get(pr["indices"]).ravel()].reshape(-1, 1)
+                get0, get = get, (lambda i: cache[i] if i in cache else get0(i))
             out = {"POSITION": put(get(A["POSITION"]), 5126, "VEC3", 34962, minmax=True)}
             n = np.zeros((len(get(A["NORMAL"])), 4)); n[:, :3] = get(A["NORMAL"])
             out["NORMAL"] = put(np.round(n * 127), 5120, "VEC3", 34962, True)

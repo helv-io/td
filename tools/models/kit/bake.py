@@ -284,6 +284,8 @@ def bake(model, log=print):
     for p in parts:
         clean(p)
     parts = [p for p in parts if len(p.mesh.f)]
+    if hasattr(model, "regroup"):
+        model.regroup(parts)
     N = model.tex
     uv = unwrap(parts, 3.0 / N)
     off, vs, ns, fs, ws, luv, owner = 0, [], [], [], [], [], []
