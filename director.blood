@@ -473,8 +473,17 @@ priv fn drop_chest(mut g: Game) {
     let y: f32 = 0.0
     if n > 0 {
         let i = below(mut d, n)
-        x = g.b.run.caches[i * 2]
-        y = g.b.run.caches[i * 2 + 1]
+        // prefer a spot no tower stands in front of
+        for k in 0..n {
+            let j = (i + k) % n
+            x = g.b.run.caches[j * 2]
+            y = g.b.run.caches[j * 2 + 1]
+            let hidden = false
+            for t in g.b.keeps {
+                if t.alive && std.f32.abs(t.x - x) < 54.0 && t.y - y > -32.0 && t.y - y < 96.0 { hidden = true }
+            }
+            if !hidden { break }
+        }
     } else {
         let p = track_at(g.b.road, track_len(g.b.road) * between(mut d, 0.3, 0.7))
         x = p.0

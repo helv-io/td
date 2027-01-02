@@ -1249,27 +1249,29 @@ priv fn attempt(seed: u64, o: GenOpts, k: u32) -> GenMap {
 }
 
 priv fn lay_caches(mut m: GenMap, roads: [f32], water: [f32]) {
-    let e = flat_even(m.path_a, 40.0)
-    let n = e.len() / 2
-    for i in n / 5..n * 4 / 5 {
-        let tx = e[i * 2 + 2] - e[i * 2 - 2]
-        let ty = e[i * 2 + 3] - e[i * 2 - 1]
-        let tl = std.f32.max(0.001, std.f32.hypot(tx, ty))
-        for side in [-44.0f32, 44.0] {
-            let x = e[i * 2] - ty / tl * side
-            let y = e[i * 2 + 1] + tx / tl * side
-            if x < 80.0 || x > 1200.0 || y < 160.0 || y > 600.0 { continue }
-            if flat_gap(m.plots, x, y) < 62.0 || flat_gap(roads, x, y) < 40.0 || flat_gap(water, x, y) < GEN_RIVER + 30.0 { continue }
-            if !firm(terrain_at(m, x, y)) || in_castle(m, x, y, 20.0) || near_lair(m, x, y, 20.0) { continue }
-            let hit = false
-            for q in m.props {
-                let o = prop_def(q.kind)
-                let up = q.y - y
-                if std.f32.abs(q.x - x) < o.w * q.s * 0.5 + 22.0 && up > -40.0 && up < o.h * q.s + 15.0 { hit = true }
+    for l in 0..gen_lanes(m) {
+        let e = flat_even(gen_path(m, l), 24.0)
+        let n = e.len() / 2
+        for i in n / 6..n * 5 / 6 {
+            let tx = e[i * 2 + 2] - e[i * 2 - 2]
+            let ty = e[i * 2 + 3] - e[i * 2 - 1]
+            let tl = std.f32.max(0.001, std.f32.hypot(tx, ty))
+            for side in [-46.0f32, 46.0, -70.0, 70.0] {
+                let x = e[i * 2] - ty / tl * side
+                let y = e[i * 2 + 1] + tx / tl * side
+                if x < 80.0 || x > 1200.0 || y < 160.0 || y > 570.0 { continue }
+                if flat_gap(m.plots, x, y) < 62.0 || flat_gap(roads, x, y) < 40.0 || flat_gap(water, x, y) < GEN_RIVER + 30.0 { continue }
+                if !firm(terrain_at(m, x, y)) || in_castle(m, x, y, 20.0) || near_lair(m, x, y, 20.0) { continue }
+                let hit = false
+                for q in m.props {
+                    let o = prop_def(q.kind)
+                    let up = q.y - y
+                    if std.f32.abs(q.x - x) < o.w * q.s * 0.5 + 22.0 && up > -40.0 && up < o.h * q.s + 15.0 { hit = true }
+                }
+                if hit || flat_gap(m.caches, x, y) < 30.0 { continue }
+                m.caches.push(x)
+                m.caches.push(y)
             }
-            if hit { continue }
-            m.caches.push(x)
-            m.caches.push(y)
         }
     }
 }
