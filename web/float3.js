@@ -334,7 +334,7 @@ function pass() {
   for (const f of live) {
     const res = placed.get(f.id);
     // a crest crowded out midway takes its leave
-    if (!res.ok && f.leave) { f.leave(); f.on = false; f.res = null; forget(f); continue; }
+    if (!res.ok && f.leave) { f.leave(); f.on = false; f.res = null; forget(f); refloat(); continue; }
     put(f, res);
     if (f.id === "inspect" && res.ok) makeRoom(ctx, f, res.rect);
   }
@@ -455,6 +455,8 @@ function planToast(ctx, f, it) {
 }
 function planDeed(ctx, f, it) {
   if (layer !== "hud") return { prefer: ["top-center", "bottom-center"], step: 200 };
+  // news earned as a wave begins waits for its crest, or it would sit mid field
+  if (!f.res && up("splash")) return false;
   return { prefer: [under(ctx, it.size.width)], hard: ctx.cells, stick: 160, then: [{ scale: 0.75 }] };
 }
 function planUpdate() {
