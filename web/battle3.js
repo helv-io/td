@@ -1018,7 +1018,7 @@ export const battle = {
           const q = i / n, j = i === n ? 0 : Math.sin(b.seed * 7.1 + i * 12.9898 + flick * 78.233) * 11 * z * b.w;
           pts.push([lerp(X0, X1, q) + nx * j, lerp(Y0, Y1, q) + ny * j]);
         }
-        for (const [w, col, al] of [[12, [1, 0.7, 0.2], 0.16], [5, [1, 0.85, 0.4], 0.45], [2.2, [1, 1, 0.9], 0.9]]) {
+        for (const [w, col, al] of [[14, [1, 0.72, 0.22], 0.24], [6, [1, 0.86, 0.42], 0.6], [2.6, [1, 1, 0.9], 1]]) {
           const st = this.style(col[0], col[1], col[2], a * al, 1);
           for (let i = 1; i < pts.length; i++) {
             [px, py] = pts[i - 1];
@@ -1094,7 +1094,7 @@ export const battle = {
       // keep the dragon's face clear of its escort's bars
       if (boss && !a.art.fly) {
         const up = (boss.y - a.y) * this._k + (a.art.h + 8);
-        if (Math.abs(a.x - boss.x) < 62 && up > 10 && up < 135) return;
+        if (Math.abs(a.x - boss.x) < 72 && up > 0 && up < 140) return;
       }
       this.drawBar(a);
     };

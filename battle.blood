@@ -205,6 +205,7 @@ pub struct Battle {
     pub seq: u32
     pub uid: u16
     pub ward: f32
+    pub lead: f32
     pub sandbox: bool
 }
 
@@ -224,6 +225,7 @@ pub fn new_battle(on: bool, sandbox: bool, road_x: Vec<f32>, road_y: Vec<f32>, s
         seq: 0,
         uid: 0,
         ward: 0.0,
+        lead: 0.0,
         sandbox,
     }
 }
@@ -414,7 +416,12 @@ priv fn foe_speed(g: Game, f: Foe) -> f32 {
     if f.stun > 0.0 || f.state != F_WALK { return 0.0 }
     let base = if f.escort { std.f32.min(f.def.speed, foe_def(E_DRAGON).speed * 1.15) } else { f.def.speed }
     let rage = if f.def.boss && f.phase >= 2 { 1.35 } else { 1.0 }
-    let haste = if f.haste > 0.0 { 1.5 } else { 1.0 }
+    let haste: f32 = if f.haste > 0.0 { 1.5 } else { 1.0 }
+    if f.escort && g.b.lead > 0.0 && f.dist > g.b.lead - 55.0 - (f.uid % 6).to_f32() * 22.0 {
+        // close ranks behind the dragon without trampling over it
+        base = foe_def(E_DRAGON).speed * 0.9
+        haste = 1.0
+    }
     base * (1.0 + (diff_speed(g.difficulty) - 1.0) * 0.5) * (1.0 - f.slow) * rage * haste
 }
 
@@ -1212,7 +1219,6 @@ priv fn unleash(mut g: Game, i: u64) {
             for j in 0..g.b.foes.len() {
                 if j != i && g.b.foes[j].alive {
                     g.b.foes[j].haste = 6.0
-                    g.b.foes[j].escort = false
                 }
             }
             let mul = v3_growth(g.wave)
@@ -1287,6 +1293,10 @@ priv fn try_ability(mut g: Game, i: u64, dt: f32) {
 }
 
 priv fn tick_foes(mut g: Game, dt: f32) {
+    g.b.lead = 0.0
+    for f in g.b.foes {
+        if f.alive && f.def.boss { g.b.lead = f.dist }
+    }
     for i in 0..g.b.foes.len() {
         if !g.b.foes[i].alive { continue }
         if g.b.foes[i].flash > 0.0 { g.b.foes[i].flash -= dt }
@@ -1427,7 +1437,7 @@ priv fn tick_wave(mut g: Game, dt: f32) {
         if n >= 0 && boss && g.spawn_i > 0 && !g.b.foes[n.to_u64()].def.fly {
             let leads = false
             for f in g.b.foes {
-                if f.alive && f.def.boss && f.phase == 0 { leads = true }
+                if f.alive && f.def.boss { leads = true }
             }
             g.b.foes[n.to_u64()].escort = leads
         }

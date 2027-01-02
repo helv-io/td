@@ -125,7 +125,7 @@ A future random infinite-run mode will play on maps generated from a seed. Miles
 
 The Red Dragon arrives every fifth wave with an escort, its own music, and a larger health bar marked at two thirds and one third.
 
-- At two thirds it roars, which hastens its escort and calls bats. From then on it breathes fire that silences a tower for five seconds.
+- At two thirds it roars, which hastens its escort up behind it and calls bats. From then on it breathes fire that silences a tower for five seconds.
 - At one third it enrages: it moves faster, breathes more often, and scorches nearby soldiers.
 - No burst of damage skips a phase. The dragon always gets to roar and to try one breath.
 - Every ability winds up for 1.6 seconds with a warning on the ground. Meteor breaks the windup. Guard shields every tower for ten seconds, restores disabled ones, heals soldiers, and mends up to three lives, never past the starting count.
