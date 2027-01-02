@@ -7,9 +7,12 @@ export const ABILITY = { HEAL: 1, RAISE: 2, RAM: 3, ROAR: 4, BREATH: 5, RAGE: 6 
 export const EV = {
   HIT: 1, BLOCK: 2, BLAST: 3, DEATH: 4, ZAP: 5, MELEE: 6, CLAW: 7, HEAL: 8, RAISE: 9, RAM: 10, ROAR: 11,
   BREATH: 12, RAGE: 13, FREEZE: 14, COLLAPSE: 15, RISE: 16, FALLEN: 17, MEND: 18, COIN: 19, INTERRUPT: 20,
-  WARD: 21, FIRE: 22, LEAK: 23,
+  WARD: 21, FIRE: 22, LEAK: 23, CRIT: 24, LOOT: 25, CHEST: 26, CARAVAN: 27, GATE: 28,
 };
-export const ACT = { SPEC: 14, RALLY: 15 };
+export const ACT = { SPEC: 14, RALLY: 15, CHOOSE: 16, CHEST: 17 };
+export const CARAVAN = 13, OFFER_TOWER = 100, GEN_MAP = 100;
+export const SEG = { NONE: 0, STRAIGHT: 1, CURVE: 2, TEE: 3, CROSS: 4, END: 5, BRIDGE: 6 };
+export const TER = { GRASS: 0, DIRT: 1, STONE: 2, WATER: 3, CLIFF: 4, WOODS: 5 };
 
 function reader(bytes, o) {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -22,31 +25,59 @@ function reader(bytes, o) {
   };
 }
 
-const layouts = {};
+const layouts = new Map();
+
+// The static description of a generated map, in core pixels.
+function readGen({ u8, u16 }) {
+  const px = () => (u16() - 16384) / 8;
+  const g = { biome: u8(), depth: u8(), cols: u8(), rows: u8(), road: u8(), river: u8(), cells: [] };
+  for (let i = 0; i < g.cols * g.rows; i++) g.cells.push({ c: i % g.cols, r: (i / g.cols) | 0, road: u8(), river: u8(), seg: u8(), x: px(), y: px() });
+  g.ter = { w: u8(), h: u8(), cell: u8(), oy: px() };
+  g.ter.at = new Uint8Array(g.ter.w * g.ter.h);
+  for (let i = 0; i < g.ter.at.length; i++) g.ter.at[i] = u8();
+  g.stretches = [];
+  for (let n = u8(); n--;) { const s = []; for (let k = u16(); k--;) s.push([px(), px()]); g.stretches.push(s); }
+  g.stream = [];
+  for (let n = u16(); n--;) g.stream.push([px(), px()]);
+  g.props = [];
+  for (let n = u16(); n--;) g.props.push({ kind: u8(), x: px(), y: px(), s: u8() / 100 });
+  return g;
+}
 
 // Reads everything after the legacy sections of a world snapshot.
 export function readWorld3(bytes, offset, world) {
-  const { u8, u16, u32, f32, skip } = reader(bytes, offset);
-  let layout = layouts[world.map];
-  const np = u16();
-  if (layout) skip(np * 8);
-  else {
-    layout = { path: [], plots: [] };
-    for (let i = 0; i < np; i++) layout.path.push([f32(), f32()]);
-  }
+  const R = reader(bytes, offset);
+  const { u8, u16, u32, f32, skip } = R;
+  const seed = u32(), key = `${world.map}:${seed}`;
+  let layout = layouts.get(key);
+  const fresh = !layout;
+  if (fresh) layout = { key, seed, path: [], plots: [], lanes: [], sky: [], gen: null };
+  const line = (out) => {
+    const n = u16();
+    if (!fresh) { skip(n * 8); return out; }
+    for (let i = 0; i < n; i++) out.push([f32(), f32()]);
+    return out;
+  };
+  line(layout.path);
   const nq = u16();
-  if (layout.plots.length) skip(nq * 10);
+  if (!fresh) skip(nq * 10);
   else for (let i = 0; i < nq; i++) layout.plots.push({ col: u8(), row: u8(), x: f32(), y: f32() });
-  layouts[world.map] = world.layout = layout;
+  if (fresh) layout.lanes.push(layout.path);
+  for (let n = u8(); n--;) line(fresh ? (layout.lanes[layout.lanes.length] = []) : null);
+  line(layout.sky);
+  const ng = u32();
+  if (ng) { if (fresh) layout.gen = { ...readGen(R), seed }; else skip(ng); }
+  if (fresh) layouts.set(key, layout);
+  world.layout = layout;
   world.v3 = true;
   world.time = f32();
   world.ward = f32();
   for (const e of world.enemies) {
     e.uid = u16(); e.state = u8(); e.flags = u8(); e.ability = u8(); e.phase = u8();
-    e.aim = u8(); e.blocker = u8(); e.timer = f32();
+    e.aim = u8(); e.blocker = u8(); e.timer = f32(); e.lane = u8(); e.affix = u8();
   }
   for (const t of world.towers) {
-    t.off = f32(); t.cd = f32(); t.rx = f32(); t.ry = f32(); t.buff = f32(); t.range = f32();
+    t.off = f32(); t.cd = f32(); t.rx = f32(); t.ry = f32(); t.buff = f32(); t.range = f32(); t.rank = u8();
   }
   for (const s of world.shots) {
     s.uid = u16(); s.level = u8();
@@ -79,5 +110,14 @@ export function readHud3(bytes, offset, hud) {
   for (let i = 0; i < ne; i++) hud.preview[i] = u8();
   hud.sel.specA = u32(); hud.sel.specB = u32();
   hud.sel.buff = f32(); hud.sel.off = f32();
+  hud.gates = u8(); hud.sel.rank = u8(); hud.maxLives = u32();
+  if (!u8()) { hud.run = null; return hud; }
+  const r = (hud.run ||= {});
+  r.unlocked = u32(); r.specs = !!u8(); r.weather = u8(); r.elites = u8(); r.open = u8(); r.caravan = !!u8();
+  r.score = u32(); r.purse = u32();
+  r.offer = []; for (let n = u8(); n--;) r.offer.push(u8());
+  r.taken = []; for (let n = u8(); n--;) r.taken.push(u8());
+  const on = u8(), x = f32(), y = f32(), t = f32();
+  r.chest = on ? { x, y, t } : null;
   return hud;
 }

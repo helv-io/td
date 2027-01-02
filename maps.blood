@@ -1,7 +1,46 @@
 namespace td
 
+// Map ids from GEN_MAP up are generated runs at depth id - GEN_MAP. Ids from
+// LEGACY_MAP up still build the v2 grid maps for the legacy rules.
+pub const GEN_MAP: u32 = 100
+pub const LEGACY_MAP: u32 = 1000
+
 pub fn map_name_id(map_id: u32) -> u32 {
+    if map_id >= LEGACY_MAP && map_id < LEGACY_MAP + MAP_COUNT { return map_id - LEGACY_MAP }
     if map_id >= MAP_COUNT { 0 } else { map_id }
+}
+
+priv fn painted_id(map_id: u32) -> bool { map_id < LEGACY_MAP && is_painted(map_name_id(map_id)) }
+
+pub fn to_sim(p: [f32]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for v in p { out.push(v * GEN_SCALE) }
+    out
+}
+
+// Binds each plot to the nearest free grid cell, as tools/art/gen_layout.py does.
+pub fn bind_cells(plots: [f32]) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for i in 0..plots.len() / 2 {
+        let fx = plots[i * 2] / TILE - 0.5
+        let fy = plots[i * 2 + 1] / TILE - 0.5
+        let best: f32 = 1.0e9
+        let bc: i32 = 0
+        let br: i32 = 0
+        for r in 0..ROWS.to_i32() {
+            for c in 0..COLS.to_i32() {
+                let d = dist2(c.to_f32(), r.to_f32(), fx, fy)
+                if d < best && plot_at(out, c, r) < 0 {
+                    best = d
+                    bc = c
+                    br = r
+                }
+            }
+        }
+        out.push(bc)
+        out.push(br)
+    }
+    out
 }
 
 priv fn stamp_line(mut tiles: Vec<u8>, x0: i32, y0: i32, x1: i32, y1: i32) {
@@ -94,7 +133,7 @@ pub fn plot_at(cells: Vec<i32>, col: i32, row: i32) -> i32 {
 }
 
 pub fn build_map(map_id: u32, mut rng: std.rand.Rng) -> Vec<u8> {
-    if is_painted(map_name_id(map_id)) {
+    if painted_id(map_id) {
         let grid = Vec.filled<u8>(COLS * ROWS, TILE_ROCK)
         let cells = painted_cells(map_name_id(map_id))
         for i in 0..cells.len() / 2 {
@@ -121,7 +160,7 @@ pub fn tile_buildable(tiles: Vec<u8>, col: i32, row: i32) -> bool {
 }
 
 pub fn path_points(map_id: u32) -> (Vec<f32>, Vec<f32>, f32) {
-    if is_painted(map_name_id(map_id)) {
+    if painted_id(map_id) {
         let px = split_axis(painted_path(map_name_id(map_id)), 0)
         let py = split_axis(painted_path(map_name_id(map_id)), 1)
         let plen = polyline_len(px.clone(), py.clone())

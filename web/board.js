@@ -3,8 +3,9 @@
 import { PAINTED_MAPS, ENEMY_ART, loadAtlas, loadImage, mapUrl, towerIconUrl } from "./art3.js";
 import { drawTower2d, towerBounds } from "./rig3.js";
 import { poses } from "./anim3.js";
+import { GEN_MAP } from "./wire3.js";
 
-export const isPainted = (map) => !!PAINTED_MAPS[map];
+export const isPainted = (map) => !!PAINTED_MAPS[map] || (map >= GEN_MAP && map < 1000);
 
 let legacy = null;
 const loadLegacy = () => (legacy ||= import("./render3d.js"));
@@ -50,6 +51,7 @@ export class Board {
         const { PaintedBoard } = await import("./painted.js");
         this.paintedImpl = new PaintedBoard(this.paintedCanvas);
         this.paintedImpl.onBoss = this._onBoss;
+        this.paintedImpl.onCue = this._onCue;
         if (this.chosenQuality) { this.paintedImpl.userQuality = true; this.paintedImpl.setQuality(this.chosenQuality); }
       }
       impl = this.paintedImpl;
@@ -72,6 +74,7 @@ export class Board {
   }
 
   set rallying(v) { if (this.paintedImpl) this.paintedImpl.rallying = v; }
+  set onCue(fn) { this._onCue = fn; if (this.paintedImpl) this.paintedImpl.onCue = fn; }
   set onBoss(fn) { this._onBoss = fn; if (this.paintedImpl) this.paintedImpl.onBoss = fn; }
 
   setQuality(q) {
@@ -86,6 +89,7 @@ export class Board {
     this.impl.paused = !!hud.paused || hud.phase !== 0;
     this.impl.speed = hud.speed || 1;
     this.impl.setWave(hud.wave);
+    this.impl.setField(hud);
     this.impl.selected = hud.hasSel ? hud.selectedTower : -1;
   }
 }

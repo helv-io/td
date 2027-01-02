@@ -1155,3 +1155,98 @@ body.v3 .book3 .entry.on { border-color: #b98a3e; background: rgba(255,240,200,.
 @media (min-width: 821px) and (max-width: 1000px) and (min-height: 501px) {
   body.v3 .book3 #compendium-body { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
+
+/* v3 endless run: boon picks, weather and relics */
+#runbar { position: absolute; top: calc(56px + var(--safe-top)); left: calc(8px + var(--safe-left)); display: flex; flex-direction: column; align-items: flex-start; gap: 4px; pointer-events: none; }
+#runbar > * { pointer-events: auto; }
+body.v3 #run-weather { display: flex; align-items: center; cursor: pointer; font-family: inherit; font-size: 18px; min-height: 38px; padding: 0 6px 0 0; }
+body.v3 #run-weather img { width: 28px; height: 28px; }
+body.v3 #run-weather[data-weather="moon"] { color: #ffb0a0; }
+#run-relics { display: flex; flex-wrap: wrap; gap: 3px; max-width: 230px; padding-left: 4px; }
+#run-relics:empty { display: none; }
+.relic { position: relative; width: 34px; height: 34px; padding: 3px; border-radius: 50%; border: 1.5px solid #b98a3e; background: radial-gradient(#5a3820, #2a170c); box-shadow: 0 2px 3px rgba(0,0,0,.45); cursor: pointer; }
+.relic img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.relic b { position: absolute; right: -4px; bottom: -4px; min-width: 16px; height: 16px; line-height: 16px; border-radius: 8px; background: #2a170c; color: #ffd970; font: 700 12px/16px Grenze, serif; box-shadow: 0 0 0 1px #b98a3e; }
+.foe-chip.elite b { color: #ffb48a; font-size: 15px; white-space: nowrap; }
+.foe-chip.elite img { width: 22px; height: 22px; }
+
+#boons { font-family: Grenze, Nunito, serif; background: radial-gradient(ellipse at center, rgba(40,24,10,.55), rgba(14,8,4,.82)); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); z-index: 9; }
+body:has(#boons:not([hidden])) #toast, body:has(#boons:not([hidden])) #hint, body:has(#boons:not([hidden])) #place-confirm, body:has(#boons:not([hidden])) #inspect { visibility: hidden; }
+.boons-inner { display: grid; justify-items: center; gap: 22px; }
+#boons-title { margin: 0; width: min(480px, 92vw); aspect-ratio: 720 / 156; background: url("/ui/v3/ribbon.webp") center / 100% 100% no-repeat; display: grid; place-items: center; filter: drop-shadow(0 6px 10px rgba(0,0,0,.5)); }
+#boons-title span { font: 700 clamp(26px, 4vw, 38px)/1 Grenze, serif; color: #ffe7a8; text-shadow: 0 2px 0 #101a40, 0 0 12px rgba(0,0,0,.5); transform: translateY(-14%); }
+.boon-row { display: flex; gap: clamp(12px, 2.4vw, 32px); justify-content: center; }
+.boon {
+  --glow: 255, 196, 90;
+  position: relative; width: min(250px, 27vw, calc((100vh - 190px) * .6875)); aspect-ratio: 385 / 560; padding: 28px 24px 24px; box-sizing: border-box;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 4%;
+  border: 0; background: url("/ui/v3/booncard.webp") center / 100% 100% no-repeat; color: var(--ink); font-family: inherit; text-align: center; cursor: pointer;
+  filter: drop-shadow(0 10px 14px rgba(0,0,0,.55));
+  animation: boon-in 520ms cubic-bezier(.2, 1.3, .4, 1) backwards; animation-delay: calc(var(--i) * 90ms);
+  transition: transform 160ms ease, filter 160ms ease, opacity 300ms ease;
+}
+.boon-tower { --glow: 110, 170, 255; }
+.boon-charter { --glow: 255, 120, 90; }
+@keyframes boon-in { from { opacity: 0; transform: translateY(60px) rotate(calc((var(--i) - 1) * 8deg)) scale(.85); } }
+.boon:hover, .boon:focus-visible { transform: translateY(-8px) scale(1.03); filter: drop-shadow(0 0 16px rgba(var(--glow), .85)); outline: none; }
+#boons.chosen .boon { opacity: 0; transform: scale(.9); pointer-events: none; }
+#boons.chosen .boon.picked { opacity: 1; transform: scale(1.1); filter: drop-shadow(0 0 28px rgba(var(--glow), 1)) brightness(1.15); }
+.boon-art { position: relative; flex: 0 0 auto; width: 68%; aspect-ratio: 1; display: grid; place-items: center; }
+.boon-art::before { content: ""; position: absolute; inset: -12%; border-radius: 50%; background: radial-gradient(circle, rgba(var(--glow), .75), rgba(var(--glow), .28) 45%, transparent 70%); }
+.boon-art::after { content: ""; position: absolute; inset: -18%; border-radius: 50%; background: repeating-conic-gradient(rgba(var(--glow), .35) 0 8deg, transparent 8deg 24deg); -webkit-mask: radial-gradient(circle, #000 25%, transparent 68%); mask: radial-gradient(circle, #000 25%, transparent 68%); animation: boon-spin 24s linear infinite; }
+@keyframes boon-spin { to { transform: rotate(360deg); } }
+.boon-art img { position: relative; z-index: 1; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 5px 4px rgba(60,30,10,.45)); }
+.boon-copy { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.boon-copy em { font-style: normal; font-weight: 700; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: #9a5a14; }
+.boon-tower .boon-copy em { color: #2c4f9e; }
+.boon-charter .boon-copy em { color: #a8321e; }
+.boon-copy strong { font-size: 27px; line-height: 1.02; color: #3a1f0c; text-wrap: balance; }
+.boon-copy > span { font-size: 19px; line-height: 1.18; font-weight: 500; text-wrap: balance; }
+.boon-copy small { font-size: 15px; font-weight: 600; color: #7a5530; }
+#banner-tally { font-size: 21px; font-weight: 600; -webkit-text-stroke: 0; color: #fbe9c0; }
+body.in-run #banner .play { min-height: 52px; font-size: 18px; }
+@media (prefers-reduced-motion: reduce) { .boon, .boon-art::after { animation: none; transition: none; } }
+
+@media (max-width: 820px) and (min-height: 501px) {
+  #runbar { top: calc(104px + var(--safe-top)); left: calc(8px + var(--safe-left)); right: calc(8px + var(--safe-right)); flex-direction: row; align-items: center; justify-content: center; flex-wrap: wrap; }
+  body.v3 #run-weather { font-size: 15px; min-height: 32px; }
+  body.v3 #run-weather img { width: 22px; height: 22px; }
+  #run-relics { max-width: none; justify-content: center; padding: 0; }
+  .relic { width: 28px; height: 28px; padding: 2px; }
+}
+@media (max-width: 640px) and (min-height: 501px) {
+  #boons { padding: 12px; }
+  .boons-inner { gap: 12px; width: 100%; }
+  #boons-title { width: min(340px, 92vw); }
+  .boon-row { flex-direction: column; gap: 10px; width: min(420px, 100%); }
+  .boon {
+    width: 100%; aspect-ratio: auto; min-height: 150px; flex-direction: row; gap: 12px; padding: 4px 8px 4px 0; text-align: left;
+    background: none; border: 18px solid transparent; border-image: url("/ui/v3/booncard.webp") 70 fill / 26px stretch;
+  }
+  .boon:hover, .boon:focus-visible { transform: none; }
+  .boon-art { width: 100px; }
+  .boon-art::after { inset: -8%; }
+  .boon-copy { align-items: flex-start; gap: 2px; }
+  .boon-copy em { font-size: 12px; }
+  .boon-copy strong { font-size: 23px; }
+  .boon-copy > span { font-size: 17px; }
+  .boon-copy small { font-size: 14px; }
+}
+@media (max-height: 500px) {
+  #runbar { top: calc(46px + var(--safe-top)); }
+  body.v3 #run-weather { font-size: 14px; min-height: 30px; }
+  body.v3 #run-weather img { width: 20px; height: 20px; }
+  .relic { width: 26px; height: 26px; padding: 2px; }
+  #boons { padding: 6px; }
+  .boons-inner { gap: 6px; }
+  #boons-title { width: 280px; }
+  #boons-title span { font-size: 22px; }
+  .boon { width: min(200px, 30vw); height: calc(100vh - 90px); justify-content: center; aspect-ratio: auto; padding: 2px 4px; gap: 2px; background: none; border: 16px solid transparent; border-image: url("/ui/v3/booncard.webp") 70 fill / 22px stretch; }
+  .boon-art { width: min(96px, 24vh); }
+  .boon-copy { gap: 1px; }
+  .boon-copy em { font-size: 11px; }
+  .boon-copy strong { font-size: 20px; }
+  .boon-copy > span { font-size: 15px; }
+  .boon-copy small { font-size: 13px; }
+  body.in-run #banner .play { min-height: 40px; }
+}

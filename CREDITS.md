@@ -6,7 +6,9 @@
 | --- | --- | --- | --- |
 | Map paintings, title backdrop | `web/assets/v3/*.webp` | Generated for this project with AI image generation, stitched with `tools/art/stitch.py` | Original to this project |
 | Tower, monster, soldier, prop, and painted effect sprites | `web/assets/v3/atlas.webp`, `web/assets/v3/icons/` | Generated for this project with AI image generation, cut out with `tools/art/cutout.py` | Original to this project |
-| HUD frames and icons | `web/ui/v3/` | Generated for this project with AI image generation | Original to this project |
+| Modular map kit: terrain swatches, props | `web/assets/v3/kit/` | Generated for this project with AI image generation, made tileable and packed with `tools/art/kit.py` | Original to this project |
+| Autotile transitions, road and river strips | `web/assets/v3/kit/auto.png`, `strips.webp` | Procedural, `tools/art/kit.py` | Original to this project |
+| HUD frames, icons, boon cards, relic and weather icons | `web/ui/v3/` | Generated for this project with AI image generation | Original to this project |
 | Simple effect sprites, water masks | Remaining `fx-*` in `web/assets/v3/atlas.webp`, `*-water.png` | Procedural, `tools/art/pack.py` | Original to this project |
 
 ## Fonts

@@ -1,6 +1,6 @@
 // Combat presentation for the painted battlefield: turns v3 simulation state
 // and events into poses, projectiles and effects. Mixed into PaintedBoard.
-import { TOWER_ART, ENEMY_ART, SOLDIER_ART, TINTS } from "./art3.js";
+import { TOWER_ART, AFFIX_ART, foeArt, SOLDIER_ART, TINTS } from "./art3.js";
 import { ROSTER_TOWERS, ROSTER_FOES } from "./roster.js";
 import { FOE, FLAG, ABILITY, EV } from "./wire3.js";
 import { TINT, tint } from "./gl2d.js";
@@ -90,6 +90,8 @@ export const battle = {
         this.burstDust(a.x, a.y, 12);
         if (up) this.burstSparkle(a.x, a.y, a.top, t.tier > 2 ? a.lv.col || GOLD : null);
       }
+      if (t.rank > (a.rank ?? t.rank)) this.burstSparkle(a.x, a.y, a.top, GOLD);
+      a.rank = t.rank;
       a.off = t.off; a.buff = t.buff; a.range = t.range * c;
       a.rx = t.rx * k; a.ry = t.ry * k;
     }
@@ -110,10 +112,15 @@ export const battle = {
       let a = this.enemies.get(e.uid);
       const d = e.dist * c;
       if (!a) {
-        const art = ENEMY_ART[e.kind] || ENEMY_ART[0];
+        let art = foeArt(e.kind);
+        const elite = AFFIX_ART[e.affix] || null;
+        if (elite && !art.boss) art = { ...art, h: art.h * (elite.grow || 1.14) };
         a = this.unit(art, e.x * k, e.y * k);
+        a.elite = elite; a.affix = e.affix;
+        a.track = this.lanes[e.lane] || this.path;
+        if (elite) this.onCue?.("elite", e.affix);
         Object.assign(a, { uid: e.uid, kind: e.kind, d, foe: ROSTER_FOES[e.kind],
-          lane: art.boss || art.h > 68 ? 0 : art.fly ? ((e.uid * 0.618) % 1 - 0.5) * 60 : [-13, 12, 0, 7, -7][e.uid % 5] * (art.h > 58 ? 0.6 : 1) });
+          lane: art.boss || art.loot || art.h > 68 ? 0 : art.fly ? ((e.uid * 0.618) % 1 - 0.5) * 60 : [-13, 12, 0, 7, -7][e.uid % 5] * (art.h > 58 ? 0.6 : 1) });
         a.laneK = 1;
         this.enemies.set(e.uid, a);
       }
@@ -128,17 +135,17 @@ export const battle = {
       if (simDt > 0) a.moving += ((walking ? 1 : 0) - a.moving) * Math.min(1, simDt * 10);
       a.laneK += ((e.state === FOE.FIGHT ? 0 : 1) - a.laneK) * Math.min(1, dt * 6);
       if (!a.art.fly) {
-        const p = this.along(d), q = this.along(d + 14), r = this.along(d - 14);
+        const R = a.track, p = this.along(d, R), q = this.along(d + 14, R), r = this.along(d - 14, R);
         let tx = q.x - r.x, ty = q.y - r.y; const n = Math.hypot(tx, ty) || 1; tx /= n; ty /= n;
-        const spread = clamp(Math.min(d, this.pathLen - d) / 80, 0, 1);
-        // keep formation tight over the bridge
-        const br = this.def.bridge;
-        const narrow = br && Math.abs(p.x - br[0]) < br[2] && Math.abs(p.y - br[1]) < br[3] ? 0.35 : 1;
+        const spread = clamp(Math.min(d, R.len - d) / 80, 0, 1);
+        // keep formation tight over bridges
+        let narrow = 1;
+        for (const br of this.def.bridges || []) if (Math.abs(p.x - br[0]) < br[2] && Math.abs(p.y - br[1]) < br[3]) narrow = 0.35;
         a.narrow = lerp(a.narrow ?? narrow, narrow, 0.08);
         const off = a.lane * spread * a.narrow * a.laneK;
         x += -ty * off; y += tx * off;
         dx = tx;
-        a.left = this.pathLen - d;
+        a.left = R.len - d;
       } else {
         const end = this.path[this.path.length - 1];
         a.left = Math.hypot(end.x - x, end.y - y);
@@ -229,7 +236,8 @@ export const battle = {
       const gold = f.kind === 1;
       const x = f.x * k, y = f.y * k;
       const crowded = this.floats.some((o) => o.age < (gold ? 0.45 : 0.7) && Math.abs(o.x - x) < 70 && Math.abs(o.y - y) < 64);
-      if (!crowded && this.floats.length < (gold ? 5 : 3)) {
+      if (crowded) continue;
+      if (this.floats.length < (gold ? 5 : 3)) {
         let h = 50;
         for (const e of this.enemies.values()) if (Math.abs(e.x - x) < 24 && Math.abs(e.y - y) < 24) h = Math.max(h, (e.art.fly || 0) + e.art.h);
         this.floats.push({ x: x + rand(-8, 8), y, h: h + 24, text: (gold ? "+" : "") + f.value, gold, age: 0 });
@@ -401,6 +409,7 @@ export const battle = {
       case EV.WARD:
         for (const t of this.towers.values()) { this.pillar(t.x, t.y, HOLY, 90, 0.8); this.ring(t.x, t.y, HOLY, 120, 0.6); }
         break;
+      default: this.onFieldEvent(e, x, y);
     }
   },
 
@@ -411,6 +420,13 @@ export const battle = {
   },
 
   kill(a, dtype) {
+    if (a.art.loot) {
+      this.corpses.push({ ...a, die: 0, span: 0.5, cause: dtype, act: 0, hit: 0, flash: 0 });
+      this.burstDust(a.x, a.y, 12);
+      for (let i = 0; i < 8; i++) this.debris("p-plank", a.x, a.y, 30, 11);
+      return;
+    }
+    if (a.elite) { this.ring(a.x, a.y, a.elite.col, 110, 0.5, 0.8); this.glow(a.x, a.y, 30, a.elite.col, 90, 0.4); }
     const m = a.art.move, big = a.art.h > 68;
     const span = a.art.boss ? 2.2 : m === "roll" ? 2.4 : a.art.bones ? 0.25 : big ? 1.0 : 0.65;
     this.corpses.push({ ...a, die: 0, span, cause: dtype, act: 0, hit: 0, flash: 0 });
@@ -649,6 +665,8 @@ export const battle = {
       if (a.state === FOE.BONES) { if (chance(6)) this.mote(a.x + rand(-10, 10), a.y, 4, NECRO); continue; }
       if (a.state === FOE.RISE && !a.rose) { a.rose = true; this.ring(a.x, a.y, art.fly ? RAGE : NECRO, 70, 0.6, 0.7); this.glow(a.x, a.y, L + 16, art.fly ? RAGE : NECRO, 60, 0.5); }
       if (a.state !== FOE.RISE) a.rose = false;
+      if (a.elite && chance(8)) this.mote(a.x + rand(-16, 16), a.y + rand(-6, 6), L + rand(5, H * 0.8), a.elite.col, 8);
+      if (art.loot && chance(10)) this.add({ s: "fx-star", x: a.x + rand(-20, 20), y: a.y, h: rand(20, 50), vh: 14, life: 0.7, size: rand(8, 14), grow: 0.2, col: GOLD, add: 1 });
       if (art.aura && chance(7)) this.mote(a.x + rand(-14, 14), a.y + rand(-6, 6), rand(5, 40), art.aura);
       if (f & FLAG.BURN && chance(9)) this.flame(a.x + rand(-H, H) * 0.22, a.y + 2, L + rand(0.05, 0.5) * H, clamp(H * 0.22, 9, 18), 0.4);
       if (f & FLAG.VENOM && chance(7)) this.mote(a.x + rand(-10, 10), a.y, L + rand(0.3, 0.9) * H, VENOM, 8);
@@ -820,6 +838,10 @@ export const battle = {
       }
       return;
     }
+    if (t.rank > 0) for (let i = 0; i < Math.min(5, t.rank); i++) {
+      const n = Math.min(5, t.rank);
+      this.air("p-star", t.x + (i - (n - 1) / 2) * 11, t.y + 22, 0, 11, 11, this.style());
+    }
     if (!lv.col) return;
     const [r, g, b] = lv.col;
     const pulse = 0.75 + Math.sin(T * 3 + t.ph) * 0.15 + t.kick * 0.6;
@@ -895,7 +917,9 @@ export const battle = {
     const u = c.die / c.span, m = c.art.move;
     const burnt = c.cause === D_FIRE, tn = burnt ? tint(TINT.ASH, 0.6) : c.cause === D_POISON ? tint(TINT.VENOM, 0.5) : 0;
     const st = (a, fl = Math.max(0, 0.6 - u * 3)) => this.style(1 - u * 0.4, 1 - u * 0.5, 1 - u * 0.5, a, 0, fl, tn);
-    if (m === "roll") {
+    if (c.art.loot) {
+      drawCreature(this, c, st(1 - u), { still: true, sy: 1 - u * 0.6 });
+    } else if (m === "roll") {
       if (u < 0.12) drawCreature(this, c, st(1, 0.5), { still: true, sy: 1 - u * 4 });
       const s = this.S["p-wreck"];
       this.stand(s, c.x, c.y, 0, 80 / s.w, this.style(1, 1, 1, Math.min(1, (1 - u) * 3)), { flip: c.face });
@@ -942,6 +966,11 @@ export const battle = {
         this.flat("fx-glow", a.x, a.y, s * 1.3, s, this.style(r, g, b, 0.35, 1));
         this.flatRot("fx-sigil", a.x, a.y, s, T * 0.8, this.style(r, g, b, 0.4, 1));
       }
+      if (a.elite || a.art.loot) {
+        const [r, g, b] = a.elite ? a.elite.col : GOLD, s = Math.max(54, a.art.h * 1.15) + Math.sin(T * 4 + a.ph) * 5;
+        this.flat("fx-glow", a.x, a.y, s * 1.5, s * 1.1, this.style(r, g, b, 0.55, 1));
+        this.flat("fx-ring", a.x, a.y, s, s * 0.7, this.style(r, g, b, 0.85, 1));
+      }
       if (a.rage) this.flat("fx-glow", a.x, a.y, 220, 150, this.style(1, 0.3, 0.1, 0.45 + Math.sin(T * 6) * 0.1, 1));
       if (a.state === FOE.WINDUP) {
         const u = clamp(1 - a.timer / (WINDUP[a.ability] || 1), 0, 1);
@@ -963,9 +992,11 @@ export const battle = {
     const sel = this.towers.get(this.selected);
     if (sel && sel.kind === BARRACKS) {
       this.flat("fx-ring", sel.rx, sel.ry, 70, 50, this.style(0.5, 0.75, 1, 0.9, 1));
-      if (this.rallying) for (let d = 0; d < this.pathLen; d += 22) {
-        const p = this.along(d);
+      if (this.rallying) for (const [li, R] of this.lanes.entries()) for (let d = 0; d < R.len; d += 22) {
+        const p = this.along(d, R);
         if (Math.hypot(p.x - sel.x, p.y - sel.y) >= sel.range) continue;
+        // shared stretches are marked once
+        if (li > 0 && this.lanes.slice(0, li).some((O) => O.some((o) => Math.abs(o.x - p.x) < 16 && Math.abs(o.y - p.y) < 16))) continue;
         const g = 0.75 + Math.sin(T * 6 - d * 0.05) * 0.25;
         this.flat("fx-dot", p.x, p.y, 17, 13, this.style(0.1, 0.2, 0.5, 0.7 * g));
         this.flat("fx-dot", p.x, p.y, 12, 9, this.style(0.6, 0.85, 1, g, 0.3));
@@ -1117,6 +1148,8 @@ export const battle = {
       if (a.slow > 0 || f & FLAG.FROZEN) marks.push("p-chill");
       if (marks.length) this.marksLeft--;
     }
+    if (a.elite) marks.unshift(a.elite.mark);
+    if (a.art.loot) marks.push("p-coins");
     if (f & FLAG.SHRED) marks.push("p-broken");
     if (f & FLAG.HASTE) marks.push("p-haste");
     if (f & FLAG.STUN) marks.push("p-star");
@@ -1124,18 +1157,19 @@ export const battle = {
       const s = this.S["p-alert"], k = (1 + Math.sin(this.time * 14) * 0.15) * (boss ? 30 : 22) * z;
       this.blit(s, this.sx(a.x), this.sy(a.y, top) - 22 * z, (k * s.w) / s.h, k, 0, this.style());
     } else if (marks.length) (marks.length > 3 ? marks.slice(-3) : marks).forEach((mk, i, all) => {
-      const s = this.S[mk], k = 10 * z;
-      this.blit(s, this.sx(a.x) + (i - (all.length - 1) / 2) * 11 * z, this.sy(a.y, top) - 8 * z, (k * s.w) / s.h, k, 0, this.style());
+      const s = this.S[mk], k = (a.elite && i === 0 ? 15 : a.art.loot ? 16 : 10) * z;
+      this.blit(s, this.sx(a.x) + (i - (all.length - 1) / 2) * (a.elite ? 14 : 11) * z, this.sy(a.y, top) - (a.elite || a.art.loot ? 11 : 8) * z, (k * s.w) / s.h, k, 0, this.style());
     });
-    if (a.hp >= 0.999 && !boss) return;
+    if (a.hp >= 0.999 && !boss && !a.elite && !a.art.loot) return;
     const w = (boss ? 110 : a.ally ? 20 : clamp(a.art.h * 0.55, 22, 52)) * z, h = (boss ? 9 : a.ally ? 3 : 4) * z;
     const X = Math.round(this.sx(a.x) - w / 2), Y = Math.round(this.sy(a.y, top));
     const b = Math.max(1, (boss ? 2 : 1.3) * z);
     if (boss) this.rect(X - b * 2, Y - b * 2, w + 4 * b, h + 4 * b, this.style(0.8, 0.6, 0.25, 1));
+    else if (a.elite) this.rect(X - b * 2, Y - b * 2, w + 4 * b, h + 4 * b, this.style(a.elite.col[0], a.elite.col[1], a.elite.col[2], 1));
     this.rect(X - b, Y - b, w + 2 * b, h + 2 * b, this.style(0.13, 0.08, 0.05, 0.9));
     this.rect(X, Y, w, h, this.style(0.3, 0.1, 0.08, 1));
     this.rect(X, Y, w * a.lag, h, this.style(1, 0.9, 0.6, 1));
-    const c = a.ally ? [0.4, 0.85, 0.35] : boss ? (a.rage ? [1, 0.25, 0.1] : [0.9, 0.3, 0.15]) : [0.93, 0.3 + (1 - a.hp) * 0.25, 0.18];
+    const c = a.ally ? [0.4, 0.85, 0.35] : a.art.loot ? [1, 0.8, 0.25] : boss ? (a.rage ? [1, 0.25, 0.1] : [0.9, 0.3, 0.15]) : [0.93, 0.3 + (1 - a.hp) * 0.25, 0.18];
     this.rect(X, Y, w * a.hp, h, this.style(c[0], c[1], c[2], 1));
     this.rect(X, Y, w * a.hp, h * 0.4, this.style(1, 1, 1, 0.25));
     if (boss) {

@@ -1,7 +1,8 @@
 import { Board, portrait, towerIcon, isPainted } from "./board.js";
 import { Previews } from "./preview3.js";
 import { ROSTER_FOES, ROSTER_TOWERS } from "./roster.js";
-import { readWorld3, readHud3, ACT, FOE, ABILITY } from "./wire3.js";
+import { readWorld3, readHud3, ACT, FOE, ABILITY, GEN_MAP } from "./wire3.js";
+import { runFromQuery, newSeed, runUrl, locked, buildRunUi, resetRunUi, hideRunUi, runCue, nextCue, paintRunUi, recordRun } from "./run3.js";
 import { ui3Ready, towers3, foes3, towerName, stats3, buildDock, buildInspect, paintInspect3, paintPreview3, resetPreview3, fillBook3, clearBook3 } from "./ui3.js";
 import { unlockAudioBus, playSfxBus, playMusicTrack, playStinger, setSfxGain, setMusicGain } from "./audio.js";
 
@@ -212,7 +213,7 @@ function parseWorld(bytes) {
     const enemy = slot(worldScratch.enemies, i, () => ({ id: 0, kind: 0, x: 0, y: 0, dist: 0, hp: 0, max: 0, flash: 0, slow: 0 }));
     enemy.id = u8(); enemy.kind = u8(); enemy.x = f32(); enemy.y = f32(); enemy.dist = f32();
     enemy.hp = f32(); enemy.max = f32(); enemy.flash = f32(); enemy.slow = f32();
-    if (!book.enemies.includes(enemy.kind)) {
+    if (!book.enemies.includes(enemy.kind) && (book !== seen3 || enemy.kind < ROSTER_FOES.length)) {
       book.enemies.push(enemy.kind); seenDirty = true;
       if (book === seen3 && enemy.kind !== 0) debuts.push(enemy.kind);
     }
@@ -288,6 +289,7 @@ function parseHud(bytes) {
   }
   for (let i = 0; i < 5; i++) hud.costs[i] = u32();
   hud.v3 = false;
+  if (o >= bytes.byteLength) hud.run = null;
   if (o < bytes.byteLength) return readHud3(bytes, o, hud);
   hud.costs.length = 5; hud.preview.length = 6;
   return hud;
@@ -338,10 +340,12 @@ function refreshHud() {
     previewEl.hidden = false;
     previewEl.textContent = hud.waveActive ? "Wave underway" : `Next ${hud.preview.filter((n) => n).join(" · ") || "0"}`;
   }
+  paintRunUi(hud, running);
   document.getElementById("fps").hidden = !new URLSearchParams(location.search).has("debug");
   document.querySelectorAll(".dock .tower-card").forEach((btn) => {
     const i = +btn.dataset.kind;
     if (i >= hud.costs.length) return;
+    btn.hidden = locked(hud, i);
     btn.classList.toggle("active", hud.selectedKind === i);
     const price = btn.querySelector(".btn-cost");
     if (price) {
@@ -372,7 +376,7 @@ function refreshHud() {
     tier.innerHTML = (hud.v3 ? [0, 1, 2, 3] : [0, 1, 2]).map((i) => `<i class="${i <= hud.sel.tier ? "on" : ""}${i === 3 ? " spec" : ""}"></i>`).join("");
     paintInspect3(hud, armed, rallying);
     const modes = ["First", "Last", "Strong", "Close", "Weak"];
-    document.getElementById("inspect-stats").textContent = hud.v3 ? stats3(hud.sel) : inspectStats(hud.sel);
+    document.getElementById("inspect-stats").textContent = hud.v3 ? stats3(hud.sel, hud.run) : inspectStats(hud.sel);
     const aim = document.getElementById("btn-aim");
     if (aim) {
       aim.querySelector(".btn-label").textContent = modes[hud.sel.mode] || "First";
@@ -396,7 +400,7 @@ function refreshHud() {
       num.textContent = maxed ? "" : `${hud.sel.upgrade}`;
       upgradeCost.append(num);
     }
-    upgradeBtn.querySelector(".btn-label").textContent = maxed ? "Max" : armed === "upgrade" ? "OK" : "Upgrade";
+    upgradeBtn.querySelector(".btn-label").textContent = maxed ? (hud.run && hud.sel.tier === 2 ? "Locked" : "Max") : armed === "upgrade" ? "OK" : hud.run && hud.sel.tier > 2 ? "Train" : "Upgrade";
     if (sellCost) {
       if (armed !== "sell") {
         [...sellCost.childNodes].forEach((node) => { if (node.nodeName !== "IMG") node.remove(); });
@@ -423,9 +427,10 @@ function refreshHud() {
     banner.hidden = false;
     sheet.hidden = true;
     lastInspectHud = null;
-    document.getElementById("banner-title").textContent = hud.phase === 1 ? (paintedTheme ? "The realm holds." : "The island holds.") : "The gate fell.";
+    if (!hud.run) document.getElementById("banner-title").textContent = hud.phase === 1 ? (paintedTheme ? "The realm holds." : "The island holds.") : "The gate fell.";
     if (!stingerPlayed) {
       stingerPlayed = true;
+      if (hud.run) recordRun(hud);
       playStinger(hud.phase === 1 ? "victory" : "defeat").catch(() => {});
       if (hud.phase === 1) recordWin(hud);
     }
@@ -439,6 +444,7 @@ function refreshHud() {
 }
 
 let lastSelected = -1;
+let runInfo = null;
 const debuts = [];
 let bossCue = "";
 function announce3() {
@@ -449,7 +455,10 @@ function announce3() {
     showToast({ [ABILITY.ROAR]: "The dragon draws breath to roar. Strike it with Meteor!", [ABILITY.BREATH]: "The dragon eyes a tower. Meteor or Guard!", [ABILITY.RAGE]: "The dragon is enraged!" }[boss.ability] || "");
   }
   bossCue = cue;
-  if (debuts.length && document.getElementById("toast").hidden) {
+  if (!document.getElementById("boons").hidden || !document.getElementById("toast").hidden) return;
+  const next = nextCue();
+  if (next) showToast(next, 4200);
+  else if (debuts.length) {
     const e = ROSTER_FOES[debuts.shift()];
     showToast(`${e.name}: ${e.threat} Counter: ${e.counter}`, 4200);
   }
@@ -515,7 +524,18 @@ async function frame(ts) {
     world = parseWorld(bytes);
     if (world && world.map !== builtMap) {
       builtMap = world.map;
-      await board.buildMap(world.tiles.slice(), world.map, world.layout);
+      const layout = world.layout;
+      if (layout?.gen) {
+        // let the loading notice paint before the map is composed
+        showToast("Scouting the land...", 20000);
+        await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+      }
+      await board.buildMap(world.tiles.slice(), world.map, layout);
+      if (layout?.gen) {
+        document.getElementById("toast").hidden = true;
+        if (localStorage.getItem("td.hint.v1")) showToast(`Endless run. Seed ${layout.seed}`, 2600);
+        last = performance.now();
+      }
     }
     const alpha = Math.max(0, Math.min(1, simAccum / SIM_STEP));
     if (world) await board.sync(lerpWorld(world, alpha), dt);
@@ -531,7 +551,7 @@ async function frame(ts) {
   requestAnimationFrame(frame);
 }
 
-async function startGame(map, diff) {
+async function startGame(map, diff, seed) {
   unlockAudio();
   stingerPlayed = false;
   playMusic(biomeOf(map), 1);
@@ -541,7 +561,15 @@ async function startGame(map, diff) {
   else localStorage.setItem("td.endless", "0");
   const query = new URLSearchParams(location.search);
   const sandbox = query.has("test") && query.has("sandbox") ? 8 : 0;
-  handle = wasm.td_create(map, diff | endless | sandbox, (Date.now() & 0xffffffff) >>> 0);
+  handle = wasm.td_create(map, diff | endless | sandbox, seed ?? (Date.now() & 0xffffffff) >>> 0);
+  resetRunUi();
+  runInfo = map >= GEN_MAP ? { map, diff, seed } : null;
+  const url = new URL(location.href);
+  if (url.searchParams.has("seed")) {
+    if (runInfo) url.searchParams.set("seed", seed);
+    else for (const k of ["seed", "depth", "diff"]) url.searchParams.delete(k);
+    history.replaceState(null, "", url);
+  }
   window.__tdBoard = board;
   if (query.has("test")) window.__td = { act: (a, v = 0) => wasm.td_action(handle, a, v), point: (x, y, k = 0) => wasm.td_pointer(handle, x, y, k), tick: (ms) => wasm.td_tick(handle, ms), world: () => world, hud: () => hudScratch, read: () => parseWorld(copyOut(wasm.td_world_len, wasm.td_world_copy, "world")), readHud: () => parseHud(copyOut(wasm.td_hud_len, wasm.td_hud_copy, "hud")) };
   applyTheme(isPainted(map)).catch(() => {});
@@ -717,7 +745,7 @@ function bindCamera() {
     if (!moved && !multi && was === 1 && handle) {
       const now = performance.now();
       const hit = board.groundHit(ev.clientX, ev.clientY);
-      if (now - lastTap < 280 && hit && !(board.painted && (hit.plot || aimingMeteor || rallying))) {
+      if (now - lastTap < 280 && hit && !(board.painted && (hit.plot || hit.chest || aimingMeteor || rallying))) {
         board.userZoomed = true;
         board.goal.tx = hit.x * 1.02;
         board.goal.tz = hit.z * 1.02;
@@ -745,6 +773,9 @@ function bindCamera() {
           endRally();
           if (after && (after.rx !== rx || after.ry !== ry)) buzz(12);
           else showToast("Rally cancelled. Pick a marked stretch of road.");
+        } else if (hit.chest) {
+          wasm.td_action(handle, ACT.CHEST, 0);
+          buzz(16);
         } else onBoardTap(hit);
       }
       lastTap = now;
@@ -1283,7 +1314,7 @@ function bindUi() {
       if (after.gold >= gold) { showToast(world?.ward > 0 ? "Guard is already holding." : "Guard costs 35 gold."); return; }
       buzz(16);
       unlockAch("guard");
-      showToast(after.lives > lives ? "Guard restored lives and shields your towers" : "Guard shields your towers for 10 seconds");
+      showToast(after.lives > lives ? "Guard restored lives and shields your towers" : after.lives < after.maxLives ? "Guard shields your towers. Lives mend once every five waves." : "Guard shields your towers for 10 seconds");
       return;
     }
     wasm.td_action(handle, 13, 0);
@@ -1302,6 +1333,13 @@ function bindUi() {
   buildDock((card, attr) => (attr === "kind" ? bindCard(card) : bindSim(card)));
   buildInspect({ spec: pickSpec, rally: toggleRally });
   board.onBoss = () => showToast("Interrupted!");
+  board.onCue = runCue;
+  buildRunUi({
+    choose: (i) => { wasm.td_action(handle, ACT.CHOOSE, i); buzz(16); refreshHud(); },
+    toast: showToast,
+    opened: () => { clearGhost(); endRally(); if (aimingMeteor) document.getElementById("btn-meteor").click(); document.getElementById("toast").hidden = true; },
+    again: () => { document.getElementById("banner").hidden = true; startGame(runInfo.map, runInfo.diff, newSeed()); },
+  });
   document.getElementById("btn-pause").onclick = () => wasm.td_action(handle, 7, 0);
   document.getElementById("btn-speed").onclick = () => {
     const hud = refreshHud();
@@ -1309,7 +1347,9 @@ function bindUi() {
   };
   document.getElementById("btn-wave").onclick = () => { wasm.td_action(handle, 5, 0); noteTutorial("wave"); };
   document.getElementById("btn-upgrade").onclick = () => {
-    if (document.getElementById("btn-upgrade").querySelector(".btn-label").textContent === "Max") return;
+    const upLabel = document.getElementById("btn-upgrade").querySelector(".btn-label").textContent;
+    if (upLabel === "Locked") { showToast("Find a Royal Charter among your boons to specialize."); return; }
+    if (upLabel === "Max") return;
     if (armed !== "upgrade") {
       armed = "upgrade";
       document.getElementById("btn-upgrade").querySelector(".btn-label").textContent = "OK";
@@ -1347,6 +1387,7 @@ function bindUi() {
   };
   document.getElementById("btn-menu").onclick = () => {
     running = false;
+    hideRunUi();
     if (paintedTheme) { clearGhost(); endRally(); document.getElementById("hint").hidden = true; }
     document.getElementById("hud").hidden = true;
     openMaps();
@@ -1631,6 +1672,10 @@ async function shareGame() {
     text: paintedTheme ? (wave ? `I held the realm through wave ${wave}.` : "Hold the realm in a medieval tower defense.") : wave ? `I held the island through wave ${wave}.` : "Tower defense on a floating island.",
     url: location.origin + "/",
   };
+  if (runInfo && !document.getElementById("hud").hidden) {
+    data.text = `I reached wave ${wave} on seed ${runInfo.seed}. Can you hold longer?`;
+    data.url = runUrl(runInfo.seed, runInfo.map, runInfo.diff);
+  }
   try {
     if (navigator.share) await navigator.share(data);
     else await navigator.clipboard.writeText(`${data.text} ${data.url}`);
@@ -1664,7 +1709,9 @@ function placeToast() {
   const topbar = document.querySelector(".topbar")?.getBoundingClientRect();
   const preview = document.getElementById("preview")?.getBoundingClientRect();
   const sys = paintedTheme && (window.innerHeight <= 500 || window.innerWidth <= 820) ? document.getElementById("sysbar").getBoundingClientRect().bottom : 0;
-  const top = Math.max(topbar ? topbar.bottom : 0, sys, preview && !paintedTheme ? preview.bottom : 0) + 8;
+  const bar = document.getElementById("runbar");
+  const runTop = bar && !bar.hidden && window.innerWidth <= 820 && window.innerHeight > 500 ? bar.getBoundingClientRect().bottom : 0;
+  const top = Math.max(topbar ? topbar.bottom : 0, sys, runTop, preview && !paintedTheme ? preview.bottom : 0) + 8;
   toast.style.top = `${Math.round(top)}px`;
   if (lastInspectHud) placeInspect(lastInspectHud);
 }
@@ -1756,7 +1803,11 @@ async function boot() {
   }
   await loadWasm();
   const mapParam = new URLSearchParams(location.search).get("map");
-  if (mapParam != null && ["0", "1", "2"].includes(mapParam)) {
+  const run = runFromQuery(new URLSearchParams(location.search));
+  if (run) {
+    document.getElementById("title").hidden = true;
+    await startGame(run.map, run.diff, run.seed);
+  } else if (mapParam != null && ["0", "1", "2"].includes(mapParam)) {
     document.getElementById("title").hidden = true;
     await startGame(+mapParam, +document.getElementById("diff").value);
   }

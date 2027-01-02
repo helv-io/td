@@ -1,4 +1,4 @@
-const VERSION = "td-v3.0.0-m2";
+const VERSION = "td-v3.0.0-m3";
 const CACHE = `td-cache-${VERSION}`;
 const PRECACHE = [
   "/",
@@ -50,6 +50,42 @@ const PRECACHE = [
   "/ui/v3/icon-wave.webp",
   "/ui/v3/plaque.webp",
   "/ui/v3/round.webp",
+  "/field3.js",
+  "/kit3.js",
+  "/run3.js",
+  "/assets/v3/frostmere-lo.webp",
+  "/assets/v3/frostmere-water.png",
+  "/assets/v3/frostmere.webp",
+  "/assets/v3/ironridge-lo.webp",
+  "/assets/v3/ironridge-water.png",
+  "/assets/v3/ironridge.webp",
+  "/assets/v3/kit/auto.png",
+  "/assets/v3/kit/kit.json",
+  "/assets/v3/kit/props.webp",
+  "/assets/v3/kit/strips.webp",
+  "/assets/v3/kit/terrain.webp",
+  "/ui/v3/booncard.webp",
+  "/ui/v3/boons/anvil.webp",
+  "/ui/v3/boons/arrows.webp",
+  "/ui/v3/boons/chalice.webp",
+  "/ui/v3/boons/clover.webp",
+  "/ui/v3/boons/crystal.webp",
+  "/ui/v3/boons/hammer.webp",
+  "/ui/v3/boons/horn.webp",
+  "/ui/v3/boons/hourglass.webp",
+  "/ui/v3/boons/lantern.webp",
+  "/ui/v3/boons/purse.webp",
+  "/ui/v3/boons/scale.webp",
+  "/ui/v3/boons/scroll.webp",
+  "/ui/v3/boons/shield.webp",
+  "/ui/v3/boons/spyglass.webp",
+  "/ui/v3/boons/sword.webp",
+  "/ui/v3/boons/vial.webp",
+  "/ui/v3/ribbon.webp",
+  "/ui/v3/weather-fog.webp",
+  "/ui/v3/weather-gale.webp",
+  "/ui/v3/weather-moon.webp",
+  "/ui/v3/weather-rain.webp",
   "/audio.js",
   "/preview.js",
   "/road.js",
@@ -465,7 +501,7 @@ self.addEventListener("fetch", (event) => {
           caches.open(CACHE).then((cache) => cache.put(req, copy));
         }
         return res;
-      }).catch(() => hit);
+      }).catch(() => hit || (req.mode === "navigate" ? caches.match("/") : undefined));
       return hit || fetched;
     })
   );

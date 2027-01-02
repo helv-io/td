@@ -4,6 +4,7 @@
 Layout coordinates are pixels of the 1280x720 core of each painting. `scale`
 converts them to simulation units. Each build plot is bound to the nearest
 free cell of the 16x10 grid so the existing col/row protocol keeps working.
+`paths` lists extra entrances; each runs all the way to the same castle.
 """
 import glob, json, math, os
 
@@ -49,6 +50,10 @@ def render():
     cond = " || ".join(f"map_id == {d['map']}" for d in L) or "false"
     parts.append(f"pub fn is_painted(map_id: u32) -> bool {{\n    {cond}\n}}\n")
     parts.append(fn("painted_path", "f32", [(d["map"], flat(d["path"], d["scale"])) for d in L]))
+    arms = "".join(f"        {d['map']} => {1 + len(d.get('paths', []))},\n" for d in L)
+    parts.append(f"pub fn painted_lanes(map_id: u32) -> u32 {{\n    match map_id {{\n{arms}        _ => 1,\n    }}\n}}\n")
+    arms = "".join(f"        {d['map'] * 4 + i + 1} => [{flat(p, d['scale'])}],\n" for d in L for i, p in enumerate(d.get("paths", [])))
+    parts.append(f"// lane 0 is painted_path; further lanes start at other entrances\npub fn painted_lane(map_id: u32, lane: u32) -> Vec<f32> {{\n    if lane == 0 {{ return painted_path(map_id) }}\n    match map_id * 4 + lane {{\n{arms}        _ => [],\n    }}\n}}\n")
     parts.append(fn("painted_flight", "f32", [(d["map"], flat(smooth(d["flight"]), d["scale"])) for d in L]))
     parts.append(fn("painted_plots", "f32", [(d["map"], flat(d["plots"], d["scale"])) for d in L]))
     parts.append(fn("painted_cells", "i32", [(d["map"], ", ".join(f"{c}, {r}" for c, r in cells(d["plots"], d["scale"]))) for d in L]))

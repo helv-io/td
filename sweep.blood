@@ -1,0 +1,242 @@
+namespace td
+
+// Balance sweep: plays every campaign on every difficulty with a fixed set of
+// reasonable mixed builds and prints win rates and lives left.
+//
+//   blood run --release main                      all maps, all builds
+//   blood run --release main -- 1                 only map 1
+//   blood run --release main -- all 12            the first 12 builds per cell
+//   blood run --release main -- all 36 waves      also lives lost per wave
+//   blood run --release main -- runs 12           endless runs, 12 seeds per depth
+
+priv const SWEEP_BUILDS: u64 = 36
+
+// Build orders, one digit per tower: 0 archer, 1 catapult, 2 mage,
+// 3 ballista, 4 war banner, 5 barracks, 6 alchemist.
+priv fn sweep_mix(i: u64) -> Vec<u8> {
+    let code: str = match i % SWEEP_BUILDS {
+        0 => "052136042315",
+        1 => "025310624310",
+        2 => "501263021356",
+        3 => "352061342013",
+        4 => "205613034210",
+        5 => "015230263410",
+        6 => "052313613250",
+        7 => "025234123531",
+        8 => "502031226435",
+        9 => "012635634310",
+        10 => "250534162630",
+        11 => "051123621323",
+        12 => "201350622303",
+        13 => "023015602452",
+        14 => "523012463026",
+        15 => "102035631312",
+        16 => "205034123301",
+        17 => "035021611303",
+        18 => "503621362210",
+        19 => "062031503216",
+        20 => "251032056021",
+        21 => "302014560232",
+        22 => "052031650321",
+        23 => "502231135300",
+        24 => "250132334521",
+        25 => "051231645002",
+        26 => "201635003321",
+        27 => "352304162015",
+        28 => "023215665032",
+        29 => "102035622451",
+        30 => "035621260121",
+        31 => "062135002316",
+        32 => "251033626512",
+        33 => "302210104156",
+        34 => "052310642236",
+        35 => "025031634622",
+        _ => "0521360423",
+    }
+    let out: Vec<u8> = []
+    for j in 0..code.len() { out.push(code.byte(j) - 48) }
+    out
+}
+
+priv fn sweep_bias(i: u64) -> f32 {
+    let all: Vec<f32> = [1.0, 0.85, 1.2, 1.0, 0.9, 1.1, 1.25, 0.8, 1.0, 0.85, 1.2, 1.0, 0.9, 1.1, 1.25, 0.8, 1.0, 0.85, 1.2, 1.0, 0.9, 1.1, 1.25, 0.8, 1.0, 0.85, 1.2, 1.0, 0.9, 1.1, 1.25, 0.8, 1.0, 0.85, 1.2, 1.0]
+    all[i % SWEEP_BUILDS]
+}
+
+@derive(Copy)
+priv struct SweepJob {
+    map: u32 = 0
+    diff: u32 = 1
+    build: u64 = 0
+    // 0 mixed build, 1 one tower kind only, 2 five towers, 3 endless run
+    kind: u8 = 0
+    seed: u64 = 5
+}
+
+priv struct SweepEnd {
+    won: bool
+    lives: u32
+    wave: u32
+    gold: u32
+    towers: u32
+    specs: u32
+    lost: Vec<u32>
+}
+
+priv fn sweep_play(j: SweepJob) -> SweepEnd {
+    let g = new_game(j.map, j.diff, j.seed)
+    let mix: Vec<u8> = if j.kind == 0 { sweep_mix(j.build) } else if j.kind == 1 { [j.build.to_u8()] } else { mixed_plan() }
+    let c = commander(g, move mix, if j.kind == 2 { 5 } else if j.kind == 3 { 16 } else { 18 })
+    if j.kind == 0 {
+        c.bias = sweep_bias(j.build)
+        c.branch = (j.build % 3).to_u8()
+    }
+    let last: u32 = if j.kind == 3 { 60 } else { V3_WAVES }
+    let lost = Vec.filled<u32>(last.to_u64(), 0)
+    for w in 1..=last {
+        let before = g.lives
+        play_out(mut g, mut c, w)
+        if g.lives < before { lost[(w - 1).to_u64()] = before - g.lives }
+        if g.phase != PHASE_PLAY { break }
+    }
+    let towers: u32 = 0
+    let specs: u32 = 0
+    for k in g.b.keeps {
+        if !k.alive { continue }
+        towers += 1
+        if k.level >= 3 { specs += 1 }
+    }
+    SweepEnd { won: g.phase == PHASE_WIN, lives: g.lives, wave: g.wave, gold: g.gold, towers, specs, lost }
+}
+
+priv fn sweep_pad(s: str, n: u64) -> str {
+    let out = s.clone()
+    while out.len() < n { out.push(" ") }
+    out
+}
+
+// One decimal place.
+priv fn sweep_avg(total: u32, n: u32) -> str {
+    if n == 0 { return "-" }
+    let t = (total * 10 + n / 2) / n
+    "${t / 10}.${t % 10}"
+}
+
+priv fn sweep_map(m: u32) -> str {
+    match m {
+        0 => "Greenvale",
+        1 => "Ironridge",
+        _ => "Frostmere",
+    }
+}
+
+priv fn sweep_diff(d: u32) -> str {
+    match d {
+        0 => "easy",
+        1 => "normal",
+        _ => "hard",
+    }
+}
+
+priv fn sweep_tower(k: u64) -> str {
+    match k {
+        0 => "archer",
+        1 => "catapult",
+        2 => "mage",
+        3 => "ballista",
+        5 => "barracks",
+        _ => "alchemist",
+    }
+}
+
+priv fn sweep_arg(a: Vec<str>, i: u64, fallback: u64) -> u64 {
+    if a.len() > i { std.num.parse_u64(a[i]) ?? fallback } else { fallback }
+}
+
+priv fn sweep_runs(ends: Vec<SweepEnd>, n: u64) -> str {
+    let out: str = "endless runs, wave of defeat\n"
+    for d in 0..4u64 {
+        let waves: Vec<u64> = []
+        for i in 0..n { waves.push(ends[d * n + i].wave.to_u64()) }
+        waves.sort()
+        out.push("depth ${d * 2}  median ${waves[n / 2]}  ${waves}\n")
+    }
+    out
+}
+
+priv fn sweep_table(jobs: Vec<SweepJob>, ends: Vec<SweepEnd>, per_wave: bool) -> str {
+    let out: str = "map        difficulty  wins      rate   lives  lives(won)  gold left  towers  specs\n"
+    for m in 0..MAP_COUNT {
+        let any = false
+        for d in 0..3u32 {
+            let n: u32 = 0
+            let wins: u32 = 0
+            let lives: u32 = 0
+            let gold: u32 = 0
+            let towers: u32 = 0
+            let specs: u32 = 0
+            let lost = Vec.filled<u32>(V3_WAVES.to_u64(), 0)
+            for i in 0..jobs.len() {
+                if jobs[i].kind != 0 || jobs[i].map != m || jobs[i].diff != d { continue }
+                n += 1
+                for w in 0..V3_WAVES.to_u64() { lost[w] += ends[i].lost[w] }
+                if !ends[i].won { continue }
+                wins += 1
+                lives += ends[i].lives
+                gold += ends[i].gold
+                towers += ends[i].towers
+                specs += ends[i].specs
+            }
+            if n == 0 { continue }
+            any = true
+            let rate = "${(wins * 100 + n / 2) / n}%"
+            let left = if wins > 0 { "${gold / wins}" } else { "-" }
+            out.push("${sweep_pad(sweep_map(m), 11)}${sweep_pad(sweep_diff(d), 12)}${sweep_pad("${wins}/${n}", 10)}${sweep_pad(rate, 7)}${sweep_pad(sweep_avg(lives, n), 7)}${sweep_pad(sweep_avg(lives, wins), 12)}${sweep_pad(left, 11)}${sweep_pad(sweep_avg(towers, wins), 8)}${sweep_avg(specs, wins)}\n")
+            if per_wave {
+                out.push("   lost per wave:")
+                for w in 0..V3_WAVES.to_u64() {
+                    if lost[w] > 0 { out.push(" ${w + 1}=${sweep_avg(lost[w], n)}") }
+                }
+                out.push("\n")
+            }
+        }
+        if !any { continue }
+        out.push("   careless on normal:")
+        for i in 0..jobs.len() {
+            if jobs[i].map != m || (jobs[i].kind != 1 && jobs[i].kind != 2) { continue }
+            let name = if jobs[i].kind == 1 { sweep_tower(jobs[i].build) } else { "five towers" }
+            let res = if ends[i].won { "WON" } else { "lost w${ends[i].wave}" }
+            out.push(" ${name} ${res};")
+        }
+        out.push("\n")
+    }
+    out.push("lives counts a defeat as 0. gold left, towers and specs average the wins.\n")
+    out
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let a = std.os.args()
+        let jobs: Vec<SweepJob> = []
+        let runs = a.len() > 0 && a[0] == "runs"
+        let n = std.num.max(1, sweep_arg(a, 1, if runs { 12 } else { SWEEP_BUILDS }))
+        if runs {
+            for d in 0..4u32 {
+                for s in 0..n { jobs.push(SweepJob { map: GEN_MAP + d * 2, kind: 3, seed: s * 7 + 1 }) }
+            }
+        } else {
+            let only = sweep_arg(a, 0, 99)
+            for m in 0..MAP_COUNT {
+                if only < 99 && only != m.to_u64() { continue }
+                for d in 0..3u32 {
+                    for b in 0..std.num.min(n, SWEEP_BUILDS) { jobs.push(SweepJob { map: m, diff: d, build: b }) }
+                }
+                for k in [0u64, 1, 2, 3, 5, 6] { jobs.push(SweepJob { map: m, build: k, kind: 1 }) }
+                jobs.push(SweepJob { map: m, kind: 2 })
+            }
+        }
+        let ends = std.tasks.par_map_dynamic(jobs, 1, sweep_play)
+        let out = if runs { sweep_runs(ends, n) } else { sweep_table(jobs, ends, a.len() > 2 && a[2] == "waves") }
+        std.sys.Stdio.write_out(std.bytes.of_str(out))?
+    }
+}

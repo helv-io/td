@@ -163,21 +163,30 @@ pub fn make_wave(wave: u32, difficulty: u32) -> Vec<Spawn> {
 }
 
 pub fn new_game(map_id: u32, difficulty: u32, seed: u64) -> Game {
+    if map_id >= GEN_MAP && map_id < LEGACY_MAP {
+        let depth = map_id - GEN_MAP
+        return new_run_game(generate(seed, gen_opts(depth)), difficulty)
+    }
     let rng = std.rand.seeded(if seed == 0 { 1 } else { seed })
     let tiles = build_map(map_id, mut rng)
     let path = path_points(map_id)
-    let fly0 = point_on_path(path.0.clone(), path.1.clone(), 0.0)
+    let fly0 = point_on_path(path.0.clone(), path.1.clone(), path.2)
     let fly1 = point_on_path(path.0.clone(), path.1.clone(), path.2)
     let id = map_name_id(map_id)
+    let legacy = map_id >= LEGACY_MAP
     let air_x = split_axis(painted_flight(id), 0)
     let air_y = split_axis(painted_flight(id), 1)
     let air_len = polyline_len(air_x.clone(), air_y.clone())
     let endless = (difficulty & 4) != 0
     let diff = difficulty & 3
-    let painted = is_painted(id)
+    let painted = is_painted(id) && !legacy
     let b = new_battle(painted, (difficulty & 8) != 0, path.0, path.1, air_x, air_y)
+    if painted {
+        b.camp = id
+        for l in 1..painted_lanes(id) { add_lane(mut b, painted_lane(id, l)) }
+    }
     let g = Game {
-        map_id: map_name_id(map_id),
+        map_id: if legacy { map_id } else { id },
         difficulty: if diff > 2 { 2 } else { diff },
         gold: diff_gold(difficulty),
         lives: diff_lives(difficulty),
@@ -199,7 +208,7 @@ pub fn new_game(map_id: u32, difficulty: u32, seed: u64) -> Game {
         path_x: path.0,
         path_y: path.1,
         path_len: path.2,
-        painted: is_painted(id),
+        painted,
         air_x,
         air_y,
         air_len,
@@ -228,11 +237,44 @@ pub fn new_game(map_id: u32, difficulty: u32, seed: u64) -> Game {
         b,
     }
     if painted {
-        g.gold = v3_gold(g.difficulty)
+        g.gold = v3_gold(g.difficulty) + campaign_def(id).gold
         g.lives = v3_lives(g.difficulty)
+        g.b.max_lives = g.lives
         g.countdown = 0.0
         v3_refresh_preview(mut g)
     }
+    g
+}
+
+// An endless run on a generated map.
+pub fn new_run_game(move m: GenMap, difficulty: u32) -> Game {
+    let g = new_game(0, (difficulty & 11) | 4, m.seed)
+    let road = to_sim(m.path_a)
+    let skies = m.sky.len() > 0
+    let air = if skies { to_sim(m.sky) } else { road.clone() }
+    g.map_id = GEN_MAP + m.opts.depth
+    g.path_x = split_axis(road, 0)
+    g.path_y = split_axis(road, 1)
+    g.path_len = polyline_len(g.path_x, g.path_y)
+    g.air_x = split_axis(air, 0)
+    g.air_y = split_axis(air, 1)
+    g.air_len = polyline_len(g.air_x, g.air_y)
+    g.plots = to_sim(m.plots)
+    g.cells = bind_cells(g.plots)
+    g.tiles = Vec.filled<u8>(COLS * ROWS, TILE_ROCK)
+    for i in 0..g.cells.len() / 2 { g.tiles[idx(g.cells[i * 2].to_u64(), g.cells[i * 2 + 1].to_u64())] = TILE_GRASS }
+    let b = new_battle(true, (difficulty & 8) != 0, g.path_x, g.path_y, g.air_x, g.air_y)
+    for l in 1..gen_lanes(m) { add_lane(mut b, to_sim(gen_path(m, l))) }
+    b.skies = skies
+    b.run = new_run(true, m.seed, m.opts.depth)
+    b.run.caches = to_sim(m.caches)
+    b.layout = gen_wire(m)
+    g.b = b
+    g.gold = v3_gold(g.difficulty) + 30
+    g.lives = v3_lives(g.difficulty)
+    g.b.max_lives = g.lives
+    run_start(mut g)
+    v3_refresh_preview(mut g)
     g
 }
 
@@ -694,7 +736,7 @@ pub fn action_game(mut g: Game, act: u32, arg: i32) {
         8 => {
             let map_id = g.map_id
             let difficulty = (if g.endless { g.difficulty | 4 } else { g.difficulty }) | (if g.b.sandbox { 8 } else { 0 })
-            g = new_game(map_id, difficulty, 11)
+            g = new_game(map_id, difficulty, if g.b.run.on { g.b.run.seed } else { 11 })
         },
         9 => {
             g.selected_kind = -1

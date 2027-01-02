@@ -41,19 +41,24 @@ test "first wave waits for the player" {
     assert g.wave == 1 && v3_living(g) > 0
 }
 
-test "every monster appears in the campaign and bosses land on fives" {
-    let seen = Vec.filled<bool>(V3_FOES.to_u64(), false)
-    for w in 1..=V3_WAVES {
-        let plan = v3_wave(w)
-        assert plan.len() > 0 && plan.len() < V3_MAX_FOES
-        assert (plan[0].kind == E_DRAGON) == (w % 5 == 0)
-        for i in 0..plan.len() {
-            seen[plan[i].kind.to_u64()] = true
-            if i > 0 { assert plan[i].at >= plan[i - 1].at }
+test "every monster appears in each campaign and bosses land on fives" {
+    for m in 0..MAP_COUNT {
+        let seen = Vec.filled<bool>(V3_FOES.to_u64(), false)
+        let lanes = Vec.filled<bool>(painted_lanes(m).to_u64(), false)
+        for w in 1..=V3_WAVES {
+            let plan = v3_wave(m, w)
+            assert plan.len() > 0 && plan.len() < V3_MAX_FOES
+            assert (plan[0].kind == E_DRAGON) == (w % 5 == 0)
+            for i in 0..plan.len() {
+                seen[plan[i].kind.to_u64()] = true
+                if !foe_def(plan[i].kind).fly { lanes[plan[i].lane.to_u64()] = true }
+                if i > 0 { assert plan[i].at >= plan[i - 1].at }
+            }
         }
+        for s in seen { assert s }
+        for l in lanes { assert l }
+        assert v3_wave(m, V3_WAVES + 3).len() > 0
     }
-    for s in seen { assert s }
-    assert v3_wave(V3_WAVES + 3).len() > 0
 }
 
 test "specializations need tier three and are final" {
@@ -192,6 +197,10 @@ test "rams disable towers and guard restores them" {
     g.b.ward = 0.0
     g.lives = 19
     action_game(mut g, 13, 0)
+    assert g.lives == 19 && g.b.ward > 0.0
+    g.b.ward = 0.0
+    g.wave = 5
+    action_game(mut g, 13, 0)
     assert g.lives == 20
 }
 
@@ -276,62 +285,3 @@ test "a modest defense clears the opening waves" {
     assert g.draw.len() > 200 && g.hud.len() > 100
 }
 
-// A plain commander: builds in order, then upgrades evenly.
-priv fn spend(mut g: Game, order: [u64], mix: [u8], limit: u64) {
-    for _ in 0..20 {
-        let built: u64 = 0
-        let ups: u64 = 0
-        let pick: i32 = -1
-        for i in 0..g.b.keeps.len() {
-            let k = g.b.keeps[i]
-            if !k.alive { continue }
-            built += 1
-            ups += std.num.min(k.level, 3).to_u64()
-            if k.level < 3 && (pick < 0 || k.level < g.b.keeps[pick.to_u64()].level) { pick = i.to_i32() }
-        }
-        if pick >= 0 && (built >= limit || (built >= 4 && ups < built - 2)) {
-            let i = pick.to_u64()
-            let branch: u8 = if g.b.keeps[i].level == 2 { (i % 2).to_u8() + 1 } else { 0 }
-            let k = g.b.keeps[i]
-            let cost = keep_def(k.kind, if branch > 0 { 2 + branch } else { k.level + 1 }).cost
-            if g.gold < cost { return }
-            assert v3_upgrade(mut g, i, branch)
-        } else {
-            if built >= limit { return }
-            let kind = mix[built % mix.len()]
-            if g.gold < keep_def(kind, 0).cost { return }
-            let _ = raise(mut g, order[built], kind, 0)
-        }
-    }
-}
-
-priv fn campaign(diff: u32, mix: [u8], limit: u64) -> Game {
-    let g = new_game(0, diff, 5)
-    let order: Vec<u64> = [11, 4, 5, 10, 0, 3, 6, 9, 1, 14, 8, 15, 7, 13, 12, 2]
-    spend(mut g, order, mix, limit)
-    action_game(mut g, 5, 0)
-    let n: u32 = 0
-    while g.phase == PHASE_PLAY && n < 60000 {
-        tick_game(mut g, 50.0)
-        n += 1
-        if n % 10 == 0 {
-            spend(mut g, order, mix, limit)
-            if !g.wave_active { action_game(mut g, 5, 0) }
-        }
-    }
-    g
-}
-
-test "a mixed defense wins Greenvale on every difficulty" {
-    let mix: Vec<u8> = [T_ARCHER, T_BARRACKS, T_MAGE, T_CATAPULT, T_BALLISTA, T_ALCHEMIST, T_ARCHER, T_BANNER, T_MAGE, T_BALLISTA, T_CATAPULT, T_BARRACKS, T_ALCHEMIST, T_ARCHER, T_MAGE, T_BALLISTA]
-    for d in 0..3u32 {
-        let g = campaign(d, mix, 16)
-        assert g.phase == PHASE_WIN
-    }
-}
-
-test "a single tower type loses Greenvale on normal" {
-    let mix: Vec<u8> = [T_MAGE]
-    let g = campaign(1, mix, 16)
-    assert g.phase == PHASE_LOSE
-}

@@ -20,13 +20,13 @@ test "three maps have distinct lengths" {
 }
 
 test "path tiles block building" {
-    let g = new_game(1, 1, 3)
+    let g = new_game(LEGACY_MAP + 1, 1, 3)
     assert !can_place(g, 0, 1)
     assert !tile_buildable(g.tiles.clone(), 3, 1)
 }
 
 test "grass away from path is buildable" {
-    let g = new_game(1, 1, 3)
+    let g = new_game(LEGACY_MAP + 1, 1, 3)
     let n: u32 = 0
     for row in 0..ROWS {
         for col in 0..COLS {
@@ -144,7 +144,7 @@ test "upgrade raises damage and costs gold" {
 }
 
 test "tick advances enemies along the path" {
-    let g = new_game(1, 1, 9)
+    let g = new_game(LEGACY_MAP + 1, 1, 9)
     action_game(mut g, 5, 0)
     for _ in 0..40 {
         tick_game(mut g, 50.0)
@@ -182,7 +182,7 @@ test "weakest targeting prefers the hurt enemy" {
 }
 
 test "meteor spends gold and guard restores lives" {
-    let g = new_game(1, 1, 2)
+    let g = new_game(LEGACY_MAP + 1, 1, 2)
     let gold = g.gold
     let lives = g.lives
     action_game(mut g, 12, 0)

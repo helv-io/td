@@ -26,13 +26,18 @@ export class Previews {
     const def = PAINTED_MAPS[map];
     const [atlas, img] = await Promise.all([loadAtlas(), loadImage(mapUrl(map, true))]);
     const k = 64 / def.scale;
-    let d = 0;
-    const path = layout.path.map(([x, y], i, arr) => {
-      if (i) d += Math.hypot(x - arr[i - 1][0], y - arr[i - 1][1]) * k;
-      return { x: x * k, y: y * k, d };
+    const lanes = (layout.lanes || [layout.path]).map((pts) => {
+      let d = 0;
+      const P = pts.map(([x, y], i, arr) => {
+        if (i) d += Math.hypot(x - arr[i - 1][0], y - arr[i - 1][1]) * k;
+        return { x: x * k, y: y * k, d };
+      });
+      P.len = d;
+      return P;
     });
+    const path = lanes[0], d = path.len;
     const plots = layout.plots.map((p) => ({ col: p.col, row: p.row, x: p.x * k, y: p.y * k }));
-    this.maps[map] = { painted: true, def, atlas, img, path, len: d, plots, yaw: 0, pitch: 0.8, dist: 18.5, t: 0, sims: [], draft: null, walkers: [] };
+    this.maps[map] = { painted: true, def, atlas, img, path, lanes, len: d, plots, yaw: 0, pitch: 0.8, dist: 18.5, t: 0, sims: [], draft: null, walkers: [] };
     return this.maps[map];
   }
 
@@ -60,8 +65,7 @@ export class Previews {
     ctx.restore();
   }
 
-  at(v, d) {
-    const P = v.path;
+  at(P, d) {
     let i = 1;
     while (i < P.length - 1 && P[i].d < d) i++;
     const a = P[i - 1], b = P[i], t = Math.max(0, Math.min(1, (d - a.d) / (b.d - a.d || 1)));
@@ -96,8 +100,9 @@ export class Previews {
     }
     const items = sims.map((s) => ({ p: this.plot(v, s.col, s.row), s }));
     for (let i = 0; i < PARADE.length; i++) {
-      const d = (v.t * 60 + i * (v.len / PARADE.length)) % v.len;
-      items.push({ p: this.at(v, d), i, d });
+      const P = v.lanes[i % v.lanes.length];
+      const d = (v.t * 60 + i * (P.len / PARADE.length)) % P.len;
+      items.push({ p: this.at(P, d), i, d, len: P.len });
     }
     items.sort((a, b) => a.p.y - b.p.y);
     for (const it of items) {
@@ -110,7 +115,7 @@ export class Previews {
       } else {
         const art = ENEMY_ART[PARADE[it.i]], key = art.key;
         const hh = art.h * c.zoom;
-        ctx.globalAlpha = Math.max(0, Math.min(1, it.d / 50, (v.len - it.d) / 40));
+        ctx.globalAlpha = Math.max(0, Math.min(1, it.d / 50, (it.len - it.d) / 40));
         ctx.beginPath(); ctx.ellipse(X, Y, hh * 0.35, hh * 0.16, 0, 0, 7); ctx.fill();
         const bob = this.still ? 0 : Math.abs(Math.sin(v.t * 9 + it.i)) * hh * 0.07;
         this.sprite(ctx, v, key, X, Y - bob, hh / S[key].h, it.p.f);

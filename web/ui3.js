@@ -53,7 +53,7 @@ function traits(kind, d) {
   return out;
 }
 
-export function stats3(sel) {
+export function stats3(sel, run) {
   const d = ROSTER_TOWERS[sel.kind].tiers[sel.tier];
   const lines = [];
   if (sel.kind === BANNER) lines.push(...[traits(sel.kind, d).slice(0, 2).join(", "), traits(sel.kind, d).slice(2).join(", ")].filter(Boolean), `Range ${Math.round(sel.range)}`);
@@ -64,6 +64,8 @@ export function stats3(sel) {
   }
   if (sel.off > 0) lines.push("Out of action");
   else if (sel.buff > 0) lines.push(`Banner +${pct(sel.buff)}`);
+  if (run && sel.tier === 2 && !run.specs) lines.push("Needs Royal Charter");
+  if (run && sel.tier > 2 && sel.kind !== BANNER) lines.push(sel.rank ? `Veteran ${sel.rank}: +${sel.rank * 12}% power` : "Train for +12% power");
   return lines.join("\n");
 }
 
@@ -111,7 +113,7 @@ export function paintInspect3(hud, armed, rallying) {
   rally.hidden = !(on && sel.kind === BARRACKS);
   rally.classList.toggle("active", !!rallying);
   $("inspect").classList.toggle("rallying", on && !!rallying);
-  const open = on && sel.tier === 2;
+  const open = on && sel.tier === 2 && sel.specA > 0;
   $("btn-upgrade").hidden = open;
   fork.hidden = !open;
   $("inspect").classList.toggle("forking", open);
@@ -119,7 +121,7 @@ export function paintInspect3(hud, armed, rallying) {
   const t = ROSTER_TOWERS[sel.kind];
   fork.querySelectorAll(".fork-pick").forEach((btn, i) => {
     const cost = i ? sel.specB : sel.specA, isArmed = armed === `spec${i + 1}`;
-    if (shownFork !== t.key || !btn.querySelector(".fork-art").getAttribute("src")) {
+    if (shownFork !== `${t.key}${sel.specA}` || !btn.querySelector(".fork-art").getAttribute("src")) {
       btn.querySelector(".fork-art").src = pic(`${t.key}-${3 + i}`, 128);
       btn.querySelector("strong").textContent = t.specs[i].name;
       btn.querySelector(".btn-cost b").textContent = cost;
@@ -131,19 +133,22 @@ export function paintInspect3(hud, armed, rallying) {
     btn.classList.toggle("armed", isArmed);
     btn.classList.toggle("poor", cost > hud.gold);
   });
-  if (atlas) shownFork = t.key;
+  if (atlas) shownFork = `${t.key}${sel.specA}`;
 }
 
 // ---------- wave preview ----------
 let shownPreview = "";
 export function paintPreview3(el, hud) {
-  const key = hud.waveActive ? "" : `${hud.wave}:${hud.preview.join(",")}:${!!atlas}`;
+  const r = hud.run;
+  const key = hud.waveActive ? "" : `${hud.map}:${hud.wave}:${hud.preview.join(",")}:${!!atlas}:${r ? r.elites + "" + r.caravan : ""}`;
   el.hidden = hud.waveActive || !hud.preview.some(Boolean);
   if (key === shownPreview) return;
   shownPreview = key;
   if (!key) return;
   const items = hud.preview.map((n, i) => ({ n, i })).filter((o) => o.n).sort((a, b) => ROSTER_FOES[b.i].hp - ROSTER_FOES[a.i].hp);
-  el.innerHTML = items.map(({ n, i }) => `<span class="foe-chip${ROSTER_FOES[i].boss ? " boss" : ""}" title="${ROSTER_FOES[i].name}: ${ROSTER_FOES[i].counter}"><img src="${pic(ENEMY_ART[i].key, 72)}" alt="${ROSTER_FOES[i].name}"><b>${n}</b></span>`).join("");
+  el.innerHTML = items.map(({ n, i }) => `<span class="foe-chip${ROSTER_FOES[i].boss ? " boss" : ""}" title="${ROSTER_FOES[i].name}: ${ROSTER_FOES[i].counter}"><img src="${pic(ENEMY_ART[i].key, 72)}" alt="${ROSTER_FOES[i].name}"><b>${n}</b></span>`).join("")
+    + (r?.caravan ? `<span class="foe-chip loot" title="Treasure caravan"><img src="${pic("caravan", 72)}" alt="Treasure caravan"></span>` : "")
+    + (r?.elites ? `<span class="foe-chip elite" title="Elite foes"><img src="${pic("p-skull", 48)}" alt="Elites"><b>${r.elites} elite</b></span>` : "");
   el.setAttribute("aria-label", `Next wave: ${items.map(({ n, i }) => `${n} ${ROSTER_FOES[i].name}`).join(", ")}`);
 }
 export function resetPreview3(el) { shownPreview = ""; el.removeAttribute("aria-label"); }

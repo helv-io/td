@@ -169,6 +169,8 @@ pub struct Spawn {
     pub at: f32
     pub kind: u8
     pub hp_mul: f32
+    pub lane: u8 = 0
+    pub affix: u8 = 0
 }
 
 pub struct Game {

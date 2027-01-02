@@ -3,6 +3,7 @@
 
 usage: pack.py sprite_dir out.webp out.json [icon_dir]
        pack.py --unpack atlas.webp atlas.json sprite_dir
+       pack.py --append sprite_dir atlas.webp atlas.json
 Writes an RGBA atlas and a manifest {name: [x, y, w, h, ax, ay, bw]} where
 (ax, ay) is the ground anchor in 0..1 and bw the footprint width in px.
 
@@ -136,7 +137,7 @@ def effects():
     return E
 
 
-GROUNDED = {"p-bones", "p-ice", "p-wreck", "p-flag"}
+GROUNDED = {"p-bones", "p-ice", "p-wreck", "p-flag", "p-chest", "p-chestopen"}
 FLYERS = {"bat", "wyvern"}
 RIGGED = {"catapult", "ballista"}
 # creatures whose poses are registered on the body core only
@@ -285,6 +286,46 @@ def main(src, out, manifest, icon_dir=None):
     print(out, W, H, f"used {used}", os.path.getsize(out))
 
 
+def append(src, out, manifest, pad=8):
+    """Add cutouts to a packed atlas, using free gaps and growing it downward
+    only when none fit. Sprites already packed keep their place."""
+    man = json.load(open(manifest))
+    atlas = Image.open(out).convert("RGBA")
+    W, H = man["size"]
+    S = {os.path.basename(f).rsplit(".", 1)[0]: Image.open(f).convert("RGBA") for f in sorted(glob.glob(os.path.join(src, "*")))}
+    units = unit_anchors(S)
+    q = 8
+    used = np.zeros((4096 // q, W // q), bool)
+
+    def take(x, y, w, h):
+        used[max(0, (y - pad) // q):(y + h + pad) // q + 1, max(0, (x - pad) // q):(x + w + pad) // q + 1] = True
+
+    for k in S: man["sprites"].pop(k, None)
+    for x, y, w, h, *_ in man["sprites"].values(): take(x, y, w, h)
+    placed = []
+    for k in sorted(S, key=lambda k: -S[k].height):
+        w, h = S[k].size
+        cw, ch = -(-(w + 1) // q), -(-(h + 1) // q)
+        sat = np.pad(used.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+        free = (sat[ch:, cw:] - sat[:-ch, cw:] - sat[ch:, :-cw] + sat[:-ch, :-cw]) == 0
+        free[0, :] = free[:, 0] = False
+        ys, xs = np.nonzero(free)
+        if not len(ys): sys.exit("atlas is full")
+        x, y = int(xs[0]) * q, int(ys[0]) * q
+        take(x, y, w, h)
+        ax, ay, bw = units.get(k) or anchor(k, S[k])
+        man["sprites"][k] = [x, y, w, h, round(float(ax), 3), round(float(ay), 3), int(bw)]
+        placed.append((k, x, y))
+        H = max(H, -(-(y + h + pad) // 64) * 64)
+    grown = Image.new("RGBA", (W, H)); grown.paste(atlas, (0, 0))
+    for k, x, y in placed: grown.paste(S[k], (x, y))
+    man["size"] = [W, H]
+    grown.save(out, quality=92, method=6)
+    json.dump(man, open(manifest, "w"), separators=(",", ":"))
+    print(out, W, H, os.path.getsize(out))
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--unpack": unpack(*sys.argv[2:])
+    elif sys.argv[1] == "--append": append(*sys.argv[2:])
     else: main(*sys.argv[1:])

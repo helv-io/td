@@ -3,6 +3,7 @@
 import { Batch, program, texture } from "./gl2d.js";
 import { PAINTED_MAPS, loadAtlas, loadImage, mapUrl } from "./art3.js";
 import { battle } from "./battle3.js";
+import { field } from "./field3.js";
 
 const SPAN = 1.02; // legacy camera units per tile, kept for game.js
 const BASE_DIST = 20;
@@ -25,6 +26,8 @@ uniform vec4 uRect;   // x, y, w, h of the painting in core px
 uniform vec4 uField;
 uniform vec4 uFall;
 uniform float uZoom, uK, uTime, uDusk, uDetail;
+uniform vec3 uKey;
+uniform vec4 uSky;    // fog, blood moon, rain, gale
 uniform vec4 uLight[${MAX_LIGHTS}];
 uniform vec4 uLightCol[${MAX_LIGHTS}];
 uniform int uLights;
@@ -76,11 +79,20 @@ void main(){
   col=mix(col,mix(vec3(l),col,0.8)*vec3(0.74,0.78,0.86),out_*0.85);
   // warm key from the upper left
   float key=clamp(1.0-length((w-vec2(-100.0,-250.0))/vec2(1500.0,1100.0)),0.0,1.0);
-  col+=vec3(0.10,0.065,0.01)*key*key*(1.0-uDusk);
+  col+=uKey*key*key*(1.0-uDusk);
   // dusk grade
   vec3 dusk=mix(vec3(l),col,0.75)*vec3(0.40,0.44,0.80)+vec3(0.03,0.025,0.08);
   dusk+=vec3(0.26,0.09,0.03)*key*key;
   col=mix(col,dusk,uDusk);
+  // weather
+  if(uSky.y>0.0) col=mix(col,mix(vec3(l),col,0.55)*vec3(0.98,0.5,0.56)+vec3(0.06,0.0,0.03),uSky.y*0.75);
+  if(uSky.z>0.0) col=mix(col,mix(vec3(l),col,0.65)*vec3(0.7,0.78,0.92),uSky.z);
+  if(uSky.w>0.0) col=mix(col,mix(vec3(l),col,0.85)*vec3(0.9,0.95,1.02),uSky.w);
+  if(uSky.x>0.0){
+    float m=nz(w*0.0009+vec2(t*0.012,t*0.003))*0.6+nz(w*0.0021+vec2(-t*0.008,t*0.01))*0.4;
+    float fog=uSky.x*(0.22+0.5*smoothstep(0.35,0.75,m)+0.2*smoothstep(0.5,1.1,length(e)));
+    col=mix(col,mix(vec3(0.82,0.86,0.9),vec3(0.36,0.4,0.58),uDusk),min(fog,0.75));
+  }
   for(int i=0;i<${MAX_LIGHTS};i++){
     if(i>=uLights) break;
     vec2 d=(w-uLight[i].xy)/vec2(1.0,0.72);
@@ -194,6 +206,7 @@ export class PaintedBoard {
 
   reset() {
     this.resetBattle();
+    this.resetField();
     this.ambient = [];
     this.birds = [];
     this.birdT = 4;
@@ -213,11 +226,23 @@ export class PaintedBoard {
   async buildMap(tiles, map, layout) {
     await this.ready;
     this.reset();
-    this.def = PAINTED_MAPS[map];
-    this.k2c = 64 / this.def.scale;
     const maxTex = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE);
     const lo = maxTex < 4096 || this.quality === "low";
-    const [img, water] = await Promise.all([loadImage(mapUrl(map, lo)), loadImage(`/assets/v3/${this.def.id}-water.png`)]);
+    let img, water;
+    if (layout.gen) {
+      const scale = lo ? 1 : this.quality === "high" ? 1.5 : 1.25;
+      const key = `${layout.key}:${scale}`;
+      if (this.composed?.key !== key) {
+        const { composeMap } = await import("./kit3.js");
+        this.composed = { key, ...(await composeMap(layout.gen, { scale })) };
+      }
+      ({ image: img, water, def: this.def } = this.composed);
+    } else {
+      this.composed = null;
+      this.def = PAINTED_MAPS[map];
+      [img, water] = await Promise.all([loadImage(mapUrl(map, lo)), loadImage(`/assets/v3/${this.def.id}-water.png`)]);
+    }
+    this.k2c = 64 / this.def.scale;
     if (this.mapImg !== img) {
       if (this.mapTex) { this.gl.deleteTexture(this.mapTex); this.gl.deleteTexture(this.waterTex); }
       this.mapTex = texture(this.gl, img);
@@ -225,15 +250,23 @@ export class PaintedBoard {
       this.mapImg = img;
     }
     const k = this.k2c;
-    let d = 0;
-    this.path = layout.path.map(([x, y], i, arr) => {
-      if (i) d += Math.hypot(x - arr[i - 1][0], y - arr[i - 1][1]) * k;
-      return { x: x * k, y: y * k, d };
-    });
-    this.pathLen = d;
+    const track = (pts) => {
+      let d = 0;
+      const P = pts.map(([x, y], i, arr) => {
+        if (i) d += Math.hypot(x - arr[i - 1][0], y - arr[i - 1][1]) * k;
+        return { x: x * k, y: y * k, d };
+      });
+      P.len = d;
+      return P;
+    };
+    this.lanes = (layout.lanes || [layout.path]).map(track);
+    this.sky = track(layout.sky || []);
+    this.path = this.lanes[0];
+    this.pathLen = this.path.len;
+    this.endless = !!layout.gen;
     this.plots = layout.plots.map((p, i) => ({ i, col: p.col, row: p.row, x: p.x * k, y: p.y * k, used: false }));
     for (const p of this.plots) this.plotByCell.set(p.col + p.row * 16, p);
-    for (let i = 0; i < 46; i++) this.ambient.push(this.newMote(true));
+    for (let i = 0; i < (this.def.snow ? 150 : 46); i++) this.ambient.push(this.newMote(true));
     this.dusk = this.duskGoal = this.duskLock ?? 0;
     this.userZoomed = false;
     this.resize();
@@ -244,14 +277,13 @@ export class PaintedBoard {
   newMote(anywhere) {
     return {
       x: rand(0, 1280), y: rand(-100, 820), h: rand(10, 90),
-      ph: rand(0, 6.28), sp: rand(0.5, 1.4), leaf: Math.random() < 0.3, life: anywhere ? rand(0, 8) : 0,
+      ph: rand(0, 6.28), sp: rand(0.5, 1.4), leaf: Math.random() < (this.def.leaves ?? 0.3), life: anywhere ? rand(0, 8) : 0,
     };
   }
 
-  along(d) {
-    const P = this.path;
+  along(d, P = this.path) {
     if (!P.length) return { x: 0, y: 0, dx: 1, dy: 0 };
-    d = clamp(d, 0, this.pathLen);
+    d = clamp(d, 0, P.len);
     let lo = 0, hi = P.length - 1;
     while (hi - lo > 1) { const m = (lo + hi) >> 1; if (P[m].d <= d) lo = m; else hi = m; }
     const a = P[lo], b = P[hi], seg = Math.max(1e-3, b.d - a.d), t = (d - a.d) / seg;
@@ -374,6 +406,7 @@ export class PaintedBoard {
   groundHit(cx, cy) {
     const p = this.toCore(cx, cy);
     const reach = Math.max(50, 26 / this._z);
+    if (this.chestAt(p)) return { x: p.x / this.k2c, z: p.y / this.k2c, col: -1, row: -1, plot: false, chest: true };
     let best = null, bd = Infinity;
     for (const pl of this.plots) {
       let d = Math.hypot(pl.x - p.x, (pl.y - p.y) * 1.25);
@@ -421,7 +454,8 @@ export class PaintedBoard {
   }
   setWave(wave) {
     if (this.duskLock != null) return;
-    const t = clamp((wave - 9) / 8, 0, 1);
+    // endless runs pass through dusk and back to dawn every thirty waves
+    const t = this.endless ? clamp(1.25 - Math.abs(((wave + 4) % 30) - 21) / 8, 0, 1) : clamp((wave - 9) / 8, 0, 1);
     this.duskGoal = t * t * (3 - 2 * t) * 0.85;
   }
 
@@ -432,6 +466,7 @@ export class PaintedBoard {
     this.buildFade += ((this.buildOn ? 1 : 0) - this.buildFade) * Math.min(1, dt * 10);
 
     this.updateBattle(dt);
+    this.updateField(dt);
 
     // ambience
     const amb = this.reduced ? 0.3 : this.quality === "low" ? 0.4 : 1;
@@ -439,7 +474,7 @@ export class PaintedBoard {
     while (this.emitT > 0.08) {
       this.emitT -= 0.08;
       for (const [x, y] of this.def.torches) if (Math.random() < 0.35) this.add({ s: "fx-glow", x: x + rand(-2, 2), y, h: 4, vx: rand(-4, 10), vh: rand(15, 35), life: rand(0.6, 1.4), size: rand(3, 5), grow: 0.2, col: [1, 0.6, 0.2], add: 1 });
-      for (const [x, y] of this.def.chimneys) if (Math.random() < 0.22) this.add({ s: "fx-smoke" + ((Math.random() * 3) | 0), x, y: y + 60, h: 60, vx: rand(6, 12), vh: rand(10, 16), life: rand(3, 4.5), size: 9, grow: 4, col: [0.92, 0.9, 0.9], a: 0.32, rot: rand(0, 6), vr: 0.3, fadeIn: 0.15 });
+      for (const [x, y] of this.def.chimneys) if (Math.random() < 0.22) this.add({ s: "fx-smoke" + ((Math.random() * 3) | 0), x, y: y + 60, h: 60, vx: rand(6, 12), vh: rand(10, 16), life: rand(3, 4.5), size: 9, grow: 4, col: this.def.smoke || [0.92, 0.9, 0.9], a: 0.32, rot: rand(0, 6), vr: 0.3, fadeIn: 0.15 });
       for (const [x, y] of this.def.mist) if (Math.random() < 0.4) this.add({ s: "fx-smoke" + ((Math.random() * 3) | 0), x: x + rand(-22, 22), y: y + rand(-4, 6), h: 2, vx: rand(-8, 8), vy: rand(2, 10), vh: rand(4, 12), life: rand(1.2, 2.2), size: rand(12, 20), grow: 2.4, col: [0.95, 0.98, 1], a: 0.28, rot: rand(0, 6), fadeIn: 0.3 });
     }
     if (!this.reduced) {
@@ -535,6 +570,8 @@ export class PaintedBoard {
     gl.uniform1f(u.uTime, this.reduced ? this.time * 0.25 : this.time);
     gl.uniform1f(u.uDusk, this.dusk);
     gl.uniform1f(u.uDetail, this.quality === "low" ? 0 : 1);
+    gl.uniform3f(u.uKey, ...(d.key || [0.1, 0.065, 0.01]));
+    gl.uniform4f(u.uSky, ...this.weather);
     let n = 0;
     const L = (x, y, r, i, c) => {
       if (n >= MAX_LIGHTS || i <= 0.01) return;
@@ -545,9 +582,12 @@ export class PaintedBoard {
     const fl = 0.9 + Math.sin(this.time * 11) * 0.06 + Math.sin(this.time * 17.3) * 0.05;
     const [gx, gy] = d.windows[0];
     L(gx, gy + 28, 190, (0.12 + dk * 0.9) * fl, [1, 0.6, 0.25]);
+    for (const [x, y, s] of d.forges || []) L(x, y + 30, 150 * s + 30, (0.22 + dk * 0.8) * fl, [1, 0.5, 0.18]);
+    if (this.chest) L(this.chest.x, this.chest.y, 90, 0.3 + dk * 0.6, [1, 0.8, 0.35]);
     if (dk > 0.05) {
-      for (const [x, y] of d.hearths) L(x, y, 115, dk * 0.75 * fl, [1, 0.62, 0.28]);
-      L(d.lair[0], d.lair[1], 110, dk * 0.6, [0.9, 0.25, 0.15]);
+      if (!d.forges) for (const [x, y] of d.hearths) L(x, y, 115, dk * 0.75 * fl, [1, 0.62, 0.28]);
+      for (const [x, y] of d.lairs) L(x, y, 110, dk * 0.6, [0.9, 0.25, 0.15]);
+      for (const [x, y, s] of d.glows || []) L(x, y, 120 * s, dk * 0.7, [0.35, 0.7, 1]);
     }
     for (const z of this.zones.slice(-2)) L(z.x, z.y, z.r * 2.4, (0.4 + dk * 0.6) * Math.min(1, z.t), z.kind === 1 ? [1, 0.5, 0.15] : [0.4, 0.9, 0.2]);
     for (const e of this.enemies.values()) if (e.art.boss && (e.rage || dk > 0.05)) L(e.x, e.y, 170, 0.3 + dk * 0.5, [1, 0.4, 0.15]);
@@ -572,7 +612,8 @@ export class PaintedBoard {
     const hov = this.hover === p || this.marked === p ? 1 : 0;
     const lit = Math.max(this.buildFade, hov);
     this.flat("fx-shadow", p.x + 4, p.y + 6, w * 1.3, w * 0.85, this.style(0.16, 0.14, 0.05, 0.28));
-    this.flat(s, p.x, cy, s.w * sc, h, p.used ? this.style(0.95, 0.92, 0.86, 0.85) : this.style(lerp(0.93, 1.05, lit), lerp(0.93, 1.03, lit), lerp(0.84, 0.95, lit), lerp(0.82, 1, lit)));
+    const [tr, tg, tb] = this.def.plot || [1, 1, 1];
+    this.flat(s, p.x, cy, s.w * sc, h, p.used ? this.style(0.95 * tr, 0.92 * tg, 0.86 * tb, 0.85) : this.style(lerp(0.93, 1.05, lit) * tr, lerp(0.93, 1.03, lit) * tg, lerp(0.84, 0.95, lit) * tb, lerp(0.82, 1, lit)));
     if (p.used) return;
     const pulse = this.reduced ? 0.7 : 0.6 + Math.sin(this.time * 4 + p.i) * 0.25;
     const g = Math.max(this.buildFade * pulse, hov * 0.9);
@@ -607,11 +648,11 @@ export class PaintedBoard {
     const u = f.age / 0.9;
     const z = clamp(this._z, 0.8, 1.5);
     const pop = u < 0.15 ? 0.6 + (u / 0.15) * 0.6 : u < 0.25 ? 1.2 - (u - 0.15) * 2 : 1;
-    const size = (f.gold ? 17 : 14) * z * pop;
+    const size = (f.big ? 24 : f.crit ? 20 : f.gold ? 17 : 14) * z * pop;
     const adv = size * 0.5;
     const a = u > 0.65 ? 1 - (u - 0.65) / 0.35 : 1;
     const X = this.sx(f.x) - (adv * f.text.length) / 2, Y = this.sy(f.y, f.h + u * 26);
-    const st = f.gold ? this.style(1, 0.84, 0.3, a) : this.style(1, 0.95, 0.88, a);
+    const st = f.gold ? this.style(1, 0.84, 0.3, a) : f.crit ? this.style(1, 0.55, 0.25, a) : this.style(1, 0.95, 0.88, a);
     [...f.text].forEach((ch, i) => {
       const g = GLYPHS.indexOf(ch); if (g < 0) return;
       const cx = X + adv * (i + 0.5), hw = size * 0.5, hh = size * 0.62;
@@ -635,7 +676,8 @@ export class PaintedBoard {
     B.use(this.atlasTex);
     const dk = this.dusk;
     // sprites keep more light than the ground at dusk so they stay readable
-    B.grade = [lerp(1, 0.74, dk), lerp(1, 0.7, dk), lerp(1, 0.88, dk)];
+    const [, moon, rain] = this.weather;
+    B.grade = [lerp(1, 0.74, dk) * (1 - rain * 0.12), lerp(1, 0.7, dk) * (1 - moon * 0.16 - rain * 0.08), lerp(1, 0.88, dk) * (1 - moon * 0.16)];
     const T = this.time;
 
     for (const p of this.plots) this.drawPlot(p);
@@ -646,6 +688,7 @@ export class PaintedBoard {
       this.flat(d.s, d.x, d.y, sz, sz * 0.72, this.style(d.col[0], d.col[1], d.col[2], a, d.add || 0));
     }
     this.drawGroundFx();
+    this.drawFieldGround();
     if (this.range) {
       const r = this.range, g = this.reduced ? 1 : Math.min(1, (T - r.born) / 0.2);
       const R = r.r * 2 * (0.85 + 0.15 * g);
@@ -677,6 +720,7 @@ export class PaintedBoard {
       list.push({ y: a.y, a, v: 1 });
     }
     for (const c of this.corpses) list.push({ y: c.y - 2, c });
+    if (this.chest || this.opened) list.push({ y: (this.chest || this.opened).y, chest: true });
     for (const b of this.beams) if (b.type === "spike" && b.age > 0) list.push({ y: b.y, b });
     const sel = this.towers.get(this.selected);
     if (sel && sel.kind === 5) list.push({ y: sel.ry - 6, flag: sel });
@@ -687,6 +731,7 @@ export class PaintedBoard {
       if (it.t) this.drawTower(it.t, it.t.fade);
       else if (it.a) this.drawUnit(it.a, it.v);
       else if (it.c) this.drawCorpse(it.c);
+      else if (it.chest) this.drawChest();
       else if (it.b) {
         const b = it.b, s = this.S["p-ice"], u = b.age / b.life;
         this.stand(s, b.x, b.y, 0, b.size / s.w, this.style(1, 1, 1, Math.min(1, (1 - u) * 3) * 0.9), { fy: Math.min(1, b.age * 8), flip: b.flip });
@@ -706,6 +751,7 @@ export class PaintedBoard {
       this.air("fx-flame", x, y, 3, 7, 13 * f, this.style(1, 1, 1, 0.95, 0.6));
     });
     if (dk > 0.05) for (const [x, y, s] of this.def.windows) this.air("fx-glow", x, y, 0, 50 * s, 50 * s, this.style(1, 0.65, 0.3, dk * 0.7, 1));
+    this.drawFieldGlow();
 
     for (const p of this.parts) if (!p.add) this.drawPart(p);
     for (const a of this.enemies.values()) if (a.art.fly) this.drawUnit(a, vis(a));
@@ -714,16 +760,28 @@ export class PaintedBoard {
     for (const p of this.parts) if (p.add) this.drawPart(p);
 
     // motes, leaves, fireflies
-    const nM = this.quality === "low" || this.reduced ? 14 : this.ambient.length;
+    const nM = this.quality === "low" || this.reduced ? (this.def.snow ? 40 : 14) : this.ambient.length;
+    const leaf = this.def.leaf || [0.95, 0.75, 0.3];
     for (let i = 0; i < nM; i++) {
       const m = this.ambient[i];
       const sp = this.reduced ? 0.2 : 1;
+      if (this.def.snow) {
+        m.life += dt * sp;
+        m.x += (14 + Math.sin(m.life * 0.9 + m.ph) * 12) * m.sp * dt * sp;
+        m.y += 34 * m.sp * dt * sp;
+        if (m.y > 900) { m.y = -150; m.x = rand(-60, 1280); }
+        if (m.x > 1320) m.x = -30;
+        const r = 2.5 + m.sp * 3.2;
+        this.air("fx-glow", m.x, m.y, m.h, r * 1.8, r * 1.8, this.style(1, 1, 1, 0.9));
+        this.air("fx-dot", m.x, m.y, m.h, r * 0.7, r * 0.7, this.style(1, 1, 1, 0.8));
+        continue;
+      }
       m.life += dt * sp;
       m.x += (m.leaf ? 22 : 6) * m.sp * dt * sp;
       m.y += Math.sin(m.life * 0.7 + m.ph) * 6 * dt * sp + (m.leaf ? 8 * dt * sp : 0);
       if (m.x > 1320 || m.y > 860) { m.x = m.leaf ? rand(-40, 600) : -20; m.y = rand(-100, 700); }
       const tw = 0.5 + 0.5 * Math.sin(m.life * 2 * m.sp + m.ph);
-      if (m.leaf && dk < 0.6) this.air("fx-leaf", m.x, m.y, m.h, 7, 7 * (0.4 + Math.abs(Math.sin(m.life * 3 + m.ph))), this.style(0.95, 0.75, 0.3, 0.85), m.life * 2 + m.ph);
+      if (m.leaf && dk < 0.6) this.air("fx-leaf", m.x, m.y, m.h, 7, 7 * (0.4 + Math.abs(Math.sin(m.life * 3 + m.ph))), this.style(leaf[0], leaf[1], leaf[2], 0.85), m.life * 2 + m.ph);
       else if (dk > 0.3) this.air("fx-glow", m.x, m.y, m.h * 0.5, 12, 12, this.style(0.85, 1, 0.4, tw * dk, 1));
       else this.air("fx-glow", m.x, m.y, m.h, 6, 6, this.style(1, 0.92, 0.65, tw * 0.55, 1));
     }
@@ -732,10 +790,13 @@ export class PaintedBoard {
       this.air(Math.sin(b.ph) > 0 ? "fx-bird0" : "fx-bird1", b.x, b.y, 160, 18, 11, this.style(1, 1, 1, 0.85));
     }
     // sun shafts
-    if (this.quality !== "low" && dk < 0.9) {
+    this.drawWeather();
+    const clear = 1 - Math.max(...this.weather);
+    if (this.quality !== "low" && dk < 0.9 && clear > 0.05) {
+      const sun = this.def.sun || [1, 0.85, 0.55];
       for (let i = 0; i < 4; i++) {
-        const a = (0.05 + 0.025 * Math.sin(T * 0.4 + i * 1.7)) * (1 - dk);
-        this.air("fx-glow", 120 + i * 230, 180 + (i % 2) * 80, 0, 900, 120 + i * 20, this.style(1, 0.85, 0.55, a, 1), 0.75);
+        const a = (0.05 + 0.025 * Math.sin(T * 0.4 + i * 1.7)) * (1 - dk) * clear;
+        this.air("fx-glow", 120 + i * 230, 180 + (i % 2) * 80, 0, 900, 120 + i * 20, this.style(sun[0], sun[1], sun[2], a, 1), 0.75);
       }
     }
 
@@ -762,4 +823,4 @@ export class PaintedBoard {
   }
 }
 
-Object.assign(PaintedBoard.prototype, battle);
+Object.assign(PaintedBoard.prototype, battle, field);

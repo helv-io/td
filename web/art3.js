@@ -16,11 +16,60 @@ export const PAINTED_MAPS = {
     mills: [[352, 85, 112]],
     falls: [[760, 85, 26, 40]],
     mist: [[762, 124]],
-    bridge: [750, 345, 95, 45],
-    lair: [90, 230],
+    bridges: [[750, 345, 95, 45]],
+    lairs: [[90, 230]],
     hearths: [[470, 120], [350, 150]],
     // playfield ellipse used to settle the surround into shade
     field: [640, 370, 640, 360],
+  },
+  1: {
+    id: "ironridge",
+    scale: 0.8,
+    core: [1280, 720],
+    top: 400,
+    bottom: 400,
+    focus: [640, 372],
+    portraitFocus: [360, 372],
+    torches: [[1009, 207], [1048, 224], [252, 113], [288, 118], [110, 320], [148, 325]],
+    windows: [[1032, 214, 1.1], [1033, 182, 0.5], [885, 124, 1.6], [462, 164, 1.0]],
+    chimneys: [[886, 8], [472, 104]],
+    mills: [],
+    falls: [],
+    mist: [],
+    // open forges that throw embers and light by day
+    forges: [[885, 126, 1.0], [462, 166, 0.7]],
+    bridges: [[630, 392, 100, 45]],
+    lairs: [[270, 120], [135, 330]],
+    hearths: [[885, 160], [462, 190]],
+    field: [640, 370, 660, 370],
+    leaf: [1.0, 0.45, 0.18],
+    leaves: 0.6,
+    smoke: [0.62, 0.58, 0.58],
+  },
+  2: {
+    id: "frostmere",
+    scale: 0.8,
+    core: [1280, 720],
+    top: 400,
+    bottom: 400,
+    focus: [640, 372],
+    portraitFocus: [930, 372],
+    torches: [[254, 196], [293, 215]],
+    windows: [[276, 208, 1.1], [277, 173, 0.5], [1086, 192, 0.7], [1126, 170, 0.5], [1150, 565, 0.7], [1184, 538, 0.5]],
+    chimneys: [[1112, 122], [1169, 488]],
+    mills: [],
+    falls: [[525, 70, 44, 48]],
+    mist: [[525, 122]],
+    // cold crystal light
+    glows: [[45, 205, 0.9], [65, 515, 1.0], [1250, 450, 1.0], [1090, 675, 1.0]],
+    bridges: [[505, 322, 85, 45]],
+    lairs: [[1210, 340]],
+    hearths: [[1105, 215], [1165, 590]],
+    field: [640, 370, 660, 370],
+    snow: true,
+    sun: [0.85, 0.92, 1.0],
+    key: [0.05, 0.05, 0.04],
+    plot: [0.86, 0.92, 1.08],
   },
 };
 
@@ -107,6 +156,19 @@ export const ENEMY_ART = [
   { key: "necro", h: 70, gait: 3, bob: 2.5, move: "glide", aura: [0.75, 0.4, 1.0] },
   { key: "skeleton", h: 53, gait: 6, bob: 2.6, move: "walk", bones: true },
   { key: "troll", h: 92, gait: 3, bob: 3.4, move: "stomp", runes: [0.35, 0.85, 1.0] },
+];
+// Endless run extras, numbered after the roster.
+export const LOOT_ART = [{ key: "caravan", h: 66, gait: 6, bob: 1.4, move: "roll", loot: true }];
+export const foeArt = (kind) => ENEMY_ART[kind] || LOOT_ART[kind - ENEMY_ART.length] || ENEMY_ART[0];
+
+// One colour and mark per elite affix, in AFFIXES order.
+export const AFFIX_ART = [null,
+  { col: [0.75, 0.85, 1.0], mark: "p-guard" },
+  { col: [1.0, 0.85, 0.3], mark: "p-haste" },
+  { col: [1.0, 0.45, 0.25], mark: "p-skull", grow: 1.3 },
+  { col: [0.75, 0.45, 1.0], mark: "p-chill" },
+  { col: [0.45, 1.0, 0.5], mark: "p-heal" },
+  { col: [1.0, 0.65, 0.4], mark: "p-sun" },
 ];
 
 // Barracks soldiers by barracks level.

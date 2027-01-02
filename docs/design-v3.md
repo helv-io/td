@@ -1,6 +1,6 @@
 # TD v3 design
 
-TD v3 turns the game into a hand-painted medieval fantasy tower defense. This doc records what the best-loved games in the genre do well and how v3 applies it. `docs/DESIGN.md` describes v2, which still runs on the maps that have not been repainted.
+TD v3 turns the game into a hand-painted medieval fantasy tower defense. This doc records what the best-loved games in the genre do well and how v3 applies it. `docs/DESIGN.md` describes v2, whose rules and renderer remain in the tree until the release milestone removes them.
 
 ## Rollout
 
@@ -8,10 +8,14 @@ TD v3 turns the game into a hand-painted medieval fantasy tower defense. This do
 | --- | --- |
 | 1 | Research, art direction, painted renderer, first art pass on Greenvale |
 | 2 | Full tower and monster roster, art, animation, and the v3 battle rules |
-| 3 | Remaining maps, boundaries, balance rework, headless balance simulation, modular terrain kit and seeded map generator |
-| 4 | Audio, UI polish, v3.0.0 release |
+| 3 | Ironridge and Frostmere, boundaries, balance rework, headless balance simulation, modular map kit, seeded map generator, endless wave director, and a playable seeded run |
+| 4 | Mode select, Run mode entry, the Campaign overworld with stages, stars, and challenges, permanent unlocks, and Legendary mode tuned with the simulation |
+| 5 | Sign in with Google, the progress store in the container, and sync across devices |
+| 6 | Audio, UI polish, removal of the v2 rules and renderer, v3.0.0 release |
 
-Greenvale runs the v3 roster and battle rules in `battle.blood`. The other maps keep the v2 rules in `sim.blood` until they are repainted in milestone 3.
+Each report closes with desktop and phone screenshots. Milestone 3 shows every map, generated maps, and a boon pick. Milestone 4 shows mode select, the overworld, a stage intro, an unlock reveal, and the upgrade screen. Milestone 5 shows the Google sign-in state.
+
+All three maps run the v3 roster and battle rules in `battle.blood`.
 
 ## What the best games do well
 
@@ -77,15 +81,15 @@ The compendium is open from the start so players can look up a counter before th
 ### Pacing and wave curves
 
 - Waves are authored per map as groups with their own entrance, count, spacing, and delay.
-- A baseline threat curve tracks expected player spending. Each wave has a stress value, so the campaign climbs in a sawtooth: build up, spike, breather.
+- A baseline threat curve tracks expected player spending. Each wave has a stress value, so the campaign climbs in a sawtooth: build up, spike, breather. `tools/gen_roster.py` pulls each authored wave toward that curve and keeps small per-wave corrections found by the simulation.
 - A new monster debuts alone or in a small group, then returns mixed with others two or three waves later.
-- The next wave's makeup is shown as portraits before it arrives.
+- The next wave's makeup is shown as portraits before it arrives. Arrows mark each entrance it will use, and chevrons trace the flight path when flyers are coming.
 - The first wave waits for the player. Later waves can be called early for bonus gold.
 
 ### Economy
 
-- Income is fixed per kill and per cleared wave, so expected gold at any wave is known.
-- Starting gold buys two or three towers. Total income on a map covers a strong defense on most plots and never every plot at full upgrade. v2 leaves thousands of gold unspent late in a run, and v3 removes that.
+- Income is fixed per wave, so expected gold at any wave is known. Bounties pay 80 gold on wave 1 and 17 more each wave, shared among that wave's monsters, and clearing a wave pays 40 plus 4 per wave. Every campaign pays about 6,400 gold.
+- Starting gold buys two or three towers. Total gold on a map covers 70 to 80 percent of a fully upgraded board, about 14 towers with 12 of them specialized. Winning simulations end with around 100 gold unspent, where v2 left thousands.
 - Cost follows power: damage per second, range, and expected value of splash and support.
 - Upgrades cost more per point of power than new towers, which pays off because plots are scarce.
 - Selling refunds 70 percent.
@@ -93,22 +97,85 @@ The compendium is open from the start so players can look up a counter before th
 ### Maps and boundaries
 
 - Towers go only on authored build plots. The best plots sit inside bends and cover two stretches of road.
-- Each map has one central idea: a river bridge, a crossroads, two entrances that merge, a mountain pass, a haunted causeway.
+- Each map has one central idea.
 - Flyers take their own shorter route, and at least a few plots cover it.
 - Forests, cliffs, palisades, and stone walls frame the playfield. Land outside it is shaded and desaturated.
 - Roads are traced from the painting, and tests assert that every plot is off the road and in reach of it.
 
+| Map | Setting | Idea | Horde |
+| --- | --- | --- | --- |
+| Greenvale | Summer valley with a windmill and a river | One winding road over a bridge | The full roster in teaching order |
+| Ironridge | Autumn highland pass with mines and forges | Two mine entrances merge at a gorge bridge, so the bridge is the chokepoint and the opening is split | Armor and siege arrive early |
+| Frostmere | Winter crossroads beside a frozen lake | One long road crosses itself, and flyers come in over the lake | Fast packs, the restless dead, and flyers |
+
+Each entrance is its own full route to the castle. Targeting compares how far each monster still has to go, and soldiers can rally to either road.
+
 ### Generated maps
 
-A future random infinite-run mode will play on maps generated from a seed. Milestone 3 builds the groundwork alongside the hand-painted hero maps, because both need the same things: several entrances, clear boundaries, and a balance simulation that can judge any layout.
+Run mode plays on maps generated from a seed and composed from a painted kit in the same style as the hero maps.
 
-- **Terrain kit.** A modular, seamlessly tiling painted kit in the same style as Greenvale: grass, dirt, stone, water, and cliffs, with transitions and autotiling between them.
-- **Roads and rivers.** Modular straight, curved, T, and crossroads segments, river pieces, bridges where a road crosses a river, and build plots.
-- **Props.** Trees, rocks, houses, a windmill, castle gates and walls, fences, banners, and torches. Each prop carries its own shadow and light so any arrangement composes cleanly under the shared upper-left key light and the dusk grade.
-- **Generator.** The same seed always produces the same map. Every map has one or more entrances joined to a castle, optional flyer routes, build plots along the roads, and clear boundaries. Props never cover the road or hide enemies. Difficulty scaling hooks let a later mode raise the challenge from map to map.
-- **Validation.** A headless validator and a test generate many seeds and check that paths are valid, that each map has the right number of plots, and that the balance simulation can win.
-- **Access.** A debug entry such as `?seed=123` opens a generated map for play. The infinite-run interface comes later.
-- **Review.** The milestone 3 report includes screenshots of two or three generated maps.
+**Kit.** `tools/art/kit.py` builds `web/assets/v3/kit/`.
+
+- Terrain: seamlessly tiling grass, meadow, dirt, stone, water, cliff, and forest floor, plus 16 corner autotile transitions. Dirt, stone, and cliffs blend through those tiles. Forest edges and ponds take a rounder edge from the same corners.
+- Roads and rivers: cross-section strips that tile along their length, a painted stone bridge, and cobbled junctions.
+- Props: 37 pieces listed in `tools/kitdefs.py`, among them the castle, two lairs, trees, rocks, houses, a windmill, a farm, walls, a gate, palisades, fences, banners, and torches. Each casts its own shadow, and lit props carry torches, windows, and chimney smoke into the dusk lighting.
+
+**Generator.** `genmap.blood` builds the same map from the same seed and depth.
+
+1. A castle, an entrance, and usually a river are placed on a 7 by 4 lattice. A search tries many routes and keeps the one that sweeps across the field in a few broad bends. A route may cross itself at a crossroads.
+2. Up to two more entrances join the main road at T junctions.
+3. Every occupied cell is one modular piece: straight, curve, T, crossroads, end, or bridge. Junctions, bridges, and ends pin the road. Between them the pieces flow into one smooth stretch, so the lattice does not show.
+4. The river runs in its own pieces and passes square under each bridge.
+5. Flyers get their own route on most maps.
+6. Terrain is laid on a finer lattice: woods and cliffs around the rim, a paved forecourt, bare earth at lairs, ponds in open ground.
+7. Plots are spread along every road, favoring bends, and kept off water and out from under the controls.
+8. Props dress what is left: a hamlet, banks, copses, then palisades, walls, and dense woods on the rim. Any prop whose body would cover a road is refused.
+
+**Depth.** `gen_opts(depth)` fills `GenOpts`, the scaling hooks: the chance of a second and third entrance, crossroads, rivers, and flyers, the plot count, and road length. Deeper maps have more entrances, more crossroads, fewer plots, and shorter roads. A mode may set any hook directly.
+
+**Validation.** `validate` checks that every route is connected and reaches the castle, that lengths are in range, that road and water share a cell only at a bridge, that the plot count is exact and every plot is well placed, that most of each road is covered, that the flight path is guarded, and that no prop hides a road. The generator retries until a map passes. `run_tests.blood` generates many seeds across depths, and `balance_tests.blood` plays generated maps with the simulation.
+
+**Composition.** `web/kit3.js` paints the result into one image that runs through the same ground shader as the hero maps. Three color grades vary the shared kit.
+
+**Access.** `?seed=123` opens an endless run on that map. `&depth=0..20` and `&diff=0..2` are optional. Words work as seeds, and an empty `?seed=` picks one.
+
+### Endless director
+
+`director.blood` writes every wave of a run from the seed and the wave number.
+
+- **Budget.** Each wave spends a threat budget. A monster's cost comes from its health, armor, resistance, speed, and abilities, the same measure used to tune the campaigns. The budget grows quickly to wave 22 and slowly after, and whatever the roster cannot fill evens out in health.
+- **Rhythm.** Waves come in acts of five: breather, build, build, spike, boss.
+- **Scaling.** Health follows the campaign curve to wave 16 and then compounds 13 percent per wave without limit. Monsters gain armor from wave 9, up to 20 points, and speed from wave 7, up to 25 percent.
+- **Roster.** Each monster has an earliest wave, shuffled per seed. Waves draw from eight themed warbands, and a debuting monster arrives in a smaller group without elites. Maps without a flight path send no flyers.
+- **Entrances.** The second entrance opens after wave 5, or after wave 2 from depth 2, and the third after wave 10.
+- **Bosses.** The dragon leads every fifth wave, growing to full strength by wave 25. From wave 15 each dragon carries a trait of its own.
+- **Fit.** Shorter roads and extra entrances get a gentler curve. Each level of depth adds 4 percent health, up to depth 10.
+- **Economy.** Bounty per wave follows a fixed curve, so income stays predictable whatever the mix.
+
+From wave 6 some monsters are elites. They have 30 percent more health, pay double, and wear a colored ring and mark.
+
+| Elite | Effect | Counter |
+| --- | --- | --- |
+| Ironclad | Heavy plating turns aside arrows. | Mage, Alchemist |
+| Swift | Moves much faster. | Barracks, Frost Spire |
+| Hulking | Far more health. | Ballista |
+| Warded | Shrugs off magic. | Archer, Ballista, Catapult |
+| Mending | Regenerates health. | Fire stops its healing |
+| Stalwart | Resists slows and ignores stuns. | Raw damage |
+
+**Luck.** Every roll has its own stream of the run seed, so the same seed and the same choices replay the same run.
+
+- A treasure caravan crosses about one wave in six from wave 4. Breaking it pays 120 gold plus 12 per wave. Letting it pass costs nothing.
+- A gold chest appears beside the road about one wave in five and waits 20 seconds for a tap.
+- 4 percent of shots strike twice as hard, and 2.5 percent of kills drop extra gold.
+- Weather holds for one act. The first act is fair unless the run starts at depth 2 or more.
+
+| Weather | Effect | Counterplay |
+| --- | --- | --- |
+| Fog | Towers see 15% less far. | Mages and towers beside a War Banner see through it. |
+| Blood Moon | Foes move 15% faster and carry 10% more health. | Kills pay 30% more and soldiers hold twice as long. |
+| Rain | Mud slows foes by 15%. Fire is 30% weaker. | Magic hits 20% harder. |
+| Gale | Flyers move 20% faster. | Archers and Ballistas gain 15% range. |
 
 ### Juice and feedback
 
@@ -118,7 +185,7 @@ A future random infinite-run mode will play on maps generated from a seed. Miles
 - Projectiles arc and trail. Impacts throw sparks, embers, ice shards, smoke, and debris, and leave brief scorch or frost marks.
 - Hits flash and nudge the target. Health bars show a trailing chip of recent damage, with small marks for burning, poison, and chill on sturdier foes and for cracked armor. Deaths topple in a puff of dust, flyers drop, skeletons scatter, and rams leave a wreck.
 - The world stays alive between waves: flowing water, waterfall mist, chimney smoke, turning sails, torches, drifting leaves, birds, and cloud shadows.
-- Daylight sinks toward dusk as the campaign advances, and torches, windows, and towers light the ground.
+- Daylight sinks toward dusk as the campaign advances, and torches, windows, forges, and towers light the ground. Ironridge sheds autumn leaves and Frostmere snows. Endless runs pass through dusk and back to dawn every thirty waves.
 - Screen shake is short and can be turned off. Reduced motion stills ambient animation and removes shake and overshoot.
 
 ### Boss waves
@@ -128,16 +195,88 @@ The Red Dragon arrives every fifth wave with an escort, its own music, and a lar
 - At two thirds it roars, which hastens its escort up behind it and calls bats. From then on it breathes fire that silences a tower for five seconds.
 - At one third it enrages: it moves faster, breathes more often, and scorches nearby soldiers.
 - No burst of damage skips a phase. The dragon always gets to roar and to try one breath.
-- Every ability winds up for 1.6 seconds with a warning on the ground. Meteor breaks the windup. Guard shields every tower for ten seconds, restores disabled ones, heals soldiers, and mends up to three lives, never past the starting count.
+- Every ability winds up for 1.6 seconds with a warning on the ground. Meteor breaks the windup. Guard shields every tower for ten seconds, restores disabled ones, and heals soldiers. Once every five waves it also mends up to three lives, never past the starting count. A dragon that reaches the castle costs six lives.
 
 ### Difficulty
 
-- **Squire** (easy): more gold and lives, weaker enemies. Most sensible builds win.
-- **Knight** (normal): a mixed defense wins with a few lives lost.
-- **Warlord** (hard): demands counters and good plots. v2 hard mode is close to unwinnable, and v3 fixes that.
-- **Endless** continues past the final wave.
+| Difficulty | Gold | Lives | Monster health | Monster speed |
+| --- | --- | --- | --- | --- |
+| Easy | 320 | 25 | 85% | 96% |
+| Normal | 270 | 20 | 100% | 100% |
+| Hard | 250 | 18 | 110% | 102% |
 
-A headless simulation plays every map on every difficulty in CI. A reasonable mixed build must win, and a careless build, such as one tower type or too few towers, must lose on normal and above. `battle_tests.blood` already runs this for Greenvale. Milestone 3 extends it to every map and tunes the curves.
+Ironridge adds 40 starting gold to cover its split opening. Endless continues past wave 20 by replaying the second half of the campaign with growing health.
+
+The commander in `balance.blood` plays like a capable player. It balances building against upgrading, picks specializations for the waves ahead, guards the flight path, rallies soldiers inside its kill zone, and takes about a third of each early call bonus. It never casts Meteor or Guard. `sweep.blood` has it play 36 varied mixed builds on every map and difficulty:
+
+| Map | Easy | Normal | Hard |
+| --- | --- | --- | --- |
+| Greenvale | 100%, 24.1 lives | 94%, 16.0 lives | 50%, 9.6 lives |
+| Ironridge | 100%, 24.2 lives | 89%, 14.5 lives | 44%, 9.1 lives |
+| Frostmere | 100%, 24.1 lives | 94%, 14.2 lives | 47%, 8.2 lives |
+
+Each cell is the win rate and the average lives left in wins. On normal, a defense of any single tower type and a defense of only five towers lose on every map. Across 96 endless runs every run ended between waves 20 and 31, with medians of 27, 24, 23, and 22 at depths 0, 2, 4, and 6.
+
+`balance_tests.blood` guards this in CI. A mixed build wins each map on each difficulty, single tower and five tower builds lose on normal, and seven generated runs get through wave 10 without a spike, three of which play on to a defeat between waves 16 and 34.
+
+## Game modes
+
+v3 has two modes, chosen on a mode select screen. Run mode is a pure roguelike. Campaign is a roguelite that builds toward Legendary. Nothing earned in one affects the other.
+
+### Run mode
+
+The rules below are playable now through `?seed=`. Milestone 4 adds the entry on the mode select screen.
+
+- Every run starts on a fresh generated map with Archer, Barracks, and Mage, which together cover air, blocking, and armor.
+- After waves 2, 5, 8, and every third wave after, the player picks one of three boons. The next wave waits for the choice.
+- The first two picks each offer two new towers and the next three offer one. The Royal Charter, which unlocks specializations, is offered by wave 8 at the latest.
+- Specialized towers can train as veterans for 12 percent more power per rank at a rising price, so late gold still matters.
+- Guard mends two lives once per act.
+- A run ends in defeat. The best wave, best score, and number of runs are kept as statistics and grant nothing.
+
+| Boon | Effect | Stacks |
+| --- | --- | --- |
+| Whetstone | All towers deal 15% more damage. | 5 |
+| Fletcher's Quiver | Archers fire 25% faster. | 3 |
+| Arcane Prism | Mages deal 30% more damage. | 3 |
+| Siege Anvil | Catapults and Ballistas deal 25% more damage. | 3 |
+| Merchant's Purse | Gain a purse of gold at once. | Any |
+| Grail of Dawn | Gain 5 lives and raise your limit by 5. | 3 |
+| Spyglass | Towers gain 10% range. | 3 |
+| Hourglass | Foes move 8% slower. | 3 |
+| Lucky Clover | +8% chance for a shot to strike twice as hard. | 4 |
+| Mason's Hammer | Towers and upgrades cost 10% less. | 3 |
+| Royal Charter | Unlocks specializations for every tower. | 1 |
+| Ember Vial | Alchemists deal 35% more damage. | 3 |
+| Dragon Scale | Deal 30% more damage to bosses and elites. | 3 |
+| Wayfarer's Lantern | Weather no longer hinders you. Its gifts remain. | 1 |
+| War Horn | Kills pay 20% more gold. | 3 |
+| Oath Shield | Soldiers gain 40% health and damage. | 3 |
+
+### Campaign and Legendary mode
+
+Planned for milestone 4.
+
+- **Overworld.** A hand-painted realm map with a path of stages that unlock in order. The three hero maps anchor three regions, and fixed seeds from the generator fill the stages between them, so every player walks the same road. Each region ends in a boss stage.
+- **Stages.** A short intro names the stage and its twist. Clearing a stage earns one to three stars by lives kept. Each cleared stage opens two optional challenges: Heroic, with fewer and harder waves, and Iron, with a restricted set of towers.
+- **Unlocks.** The campaign starts with two or three towers. Clearing key stages unlocks the rest, each with a painted reveal. The compendium marks locked and new entries.
+- **Permanent upgrades.** Stars and renown earned on every play, wins and losses alike, buy upgrades in an armory: each specialization on its own, and perks that change how a tower or spell plays. Examples are a fourth soldier, a second meteor charge, or archers whose volleys mark a target. Every purchase is large enough to see on the field, and none is a one percent stat.
+- **Pacing.** Early unlocks come every play or two. Later tiers take several plays each, and a maxed roster takes many hours.
+- **Legendary.** Opens after the campaign. It is a fixed-length gauntlet of seeded waves with elites and weather, tuned so that a fully upgraded roster played well wins about 25 to 30 percent of attempts and partial rosters win far less often.
+- **Quick Play.** Any hero map reached in the campaign stays available for free play.
+- **Progress.** Stored locally and usable offline, with a reset option. Milestone 5 syncs it.
+
+**Tuning.** The headless simulation will play whole careers to measure plays needed per unlock tier, and will measure Legendary win rates at several upgrade levels, from the starting roster through partial unlocks to a maxed roster. The measured numbers go here in milestone 4.
+
+### Accounts and sync
+
+Planned for milestone 5.
+
+- Sign in with Google uses Google Identity Services in popup mode. The browser posts the ID token to the server, which checks its signature against Google's published keys, its issuer, its audience, and its expiry, then issues its own session cookie.
+- Progress is stored in SQLite on a Docker volume, keyed by the token's `sub`. It holds campaign progress, unlocks, statistics, and settings.
+- The game always writes locally first and works offline. On sign-in and on reconnect the two copies merge: stars and bests keep the higher value, unlocks are unioned, and settings take the newer change. A reset raises a generation counter so an old device cannot bring erased progress back.
+- Signed-out play is unchanged and stays on the device.
+- The backend is a small service behind nginx in the same image, under `/api/`. The service worker never caches `/api/`. Without `GOOGLE_CLIENT_ID` the sign-in button stays hidden.
 
 ## Art direction
 
@@ -169,7 +308,8 @@ Storybook gouache with chunky, slightly exaggerated proportions, seen from a ste
 4. Sprites are generated on a flat chroma background and glowing effects on black. `tools/art/cutout.py` cuts them, and `tools/art/pack.py` registers each creature's poses to one another and packs everything with procedural effects into one atlas.
 5. `tools/gen_roster.py` holds every stat, description, and wave. It writes `roster.blood` for the simulation and `web/roster.js` for the interface.
 6. `battle.blood` simulates combat and reports hits, casts, and deaths as events. `wire3.blood` and `web/wire3.js` carry them to the browser.
-7. `web/painted.js` draws everything in a few WebGL2 batches. `web/battle3.js` stages combat, `web/anim3.js` animates creatures, `web/rig3.js` assembles siege engines, and `web/art3.js` holds sizes, anchors, and light positions. `web/ui3.js` builds the dock, specialization choices, wave preview, and compendium.
+7. `web/painted.js` draws everything in a few WebGL2 batches. `web/battle3.js` stages combat, `web/field3.js` draws route markers, weather, and treasure, `web/anim3.js` animates creatures, `web/rig3.js` assembles siege engines, and `web/art3.js` holds sizes, anchors, and light positions. `web/ui3.js` builds the dock, specialization choices, wave preview, and compendium. `web/run3.js` builds the boon picks and the run interface.
+8. `balance.blood` holds the commander that plays maps headlessly. `sweep.blood` measures win rates with `blood run --release main`.
 
 ## Sources
 

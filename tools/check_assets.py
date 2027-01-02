@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools", "art"))
 sys.dont_write_bytecode = True
 import gen_layout  # noqa: E402
 import gen_roster  # noqa: E402
+import kitdefs  # noqa: E402
 
 
 def read(path):
@@ -23,7 +24,7 @@ def main():
     for url in listed:
         if url not in ("/", "/td.wasm") and not os.path.isfile(WEB + url):
             errors.append(f"sw.js precaches missing file {url}")
-    for pattern in ("assets/v3/**/*.*", "ui/v3/*", "*.js"):
+    for pattern in ("assets/v3/**/*.*", "ui/v3/**/*.*", "*.js"):
         for path in glob.glob(os.path.join(WEB, pattern), recursive=True):
             url = "/" + os.path.relpath(path, WEB)
             if url not in listed:
@@ -31,14 +32,14 @@ def main():
 
     sprites = json.loads(read("web/assets/v3/atlas.json"))["sprites"]
     art = read("web/art3.js")
-    towers, units = art.split("ENEMY_ART")
+    towers, units = art.split("ENEMY_ART", 1)
     tower_keys = re.findall(r'key: "(\w+)"', towers)
     foe_keys = re.findall(r'key: "(\w+)"', units.split("];")[0])
     if tower_keys != [t["key"] for t in gen_roster.TOWERS] or foe_keys != [e["key"] for e in gen_roster.ENEMIES]:
         errors.append("web/art3.js and tools/gen_roster.py list different rosters")
     need = [f"{k}-{t}" for k in tower_keys for t in range(5)]
     need += re.findall(r'key: "(\w+)"', units)
-    code = "".join(read(f"web/{n}.js") for n in ("art3", "painted", "battle3", "rig3"))
+    code = "".join(read(f"web/{n}.js") for n in ("art3", "painted", "battle3", "field3", "rig3"))
     need += re.findall(r'"((?:fx|p|r)-[a-z]+[0-9]?)"(?! \+)', code)
     errors += [f"missing icon for {k}" for k in tower_keys if not os.path.isfile(f"{WEB}/assets/v3/icons/{k}.webp")]
     errors += [f"atlas lacks sprite {k}" for k in sorted(set(need)) if k not in sprites]
@@ -46,6 +47,12 @@ def main():
         for suffix in (".webp", "-lo.webp", "-water.png"):
             if not os.path.isfile(f"{WEB}/assets/v3/{map_id}{suffix}"):
                 errors.append(f"missing map art {map_id}{suffix}")
+
+    kit = json.loads(read("web/assets/v3/kit/kit.json"))
+    errors += [f"kit lacks prop {p['key']}" for p in kitdefs.PROPS if p["key"] not in kit["props"]]
+    errors += [f"kit lacks terrain {t}" for t in ("grass", "dirt", "stone", "water", "cliff") if t not in kit["terrain"]]
+    errors += [f"missing boon icon {b[1]}" for b in kitdefs.BOONS if not os.path.isfile(f"{WEB}/ui/v3/boons/{b[1]}.webp")]
+    errors += [f"missing weather icon {w[0]}" for w in kitdefs.WEATHER[1:] if not os.path.isfile(f"{WEB}/ui/v3/weather-{w[0]}.webp")]
 
     if gen_layout.render() != read("layouts.blood"):
         errors.append("layouts.blood is stale: run python3 tools/art/gen_layout.py")
