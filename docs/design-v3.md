@@ -116,7 +116,7 @@ A future random infinite-run mode will play on maps generated from a seed. Miles
 - Catapult and trebuchet arms swing and reload. Ballistas and bombards turn toward their target and recoil. Banners wave, crystals orbit, and vats bubble.
 - Creatures blend painted key poses for windups and strikes with a deformable mesh that carries each gait: a goblin's hop, an orc's stomp, a warg's gallop, a necromancer's glide, and wingbeats for flyers.
 - Projectiles arc and trail. Impacts throw sparks, embers, ice shards, smoke, and debris, and leave brief scorch or frost marks.
-- Hits flash and nudge the target. Health bars show a trailing chip of recent damage, with small marks for burning, poison, chill, and cracked armor. Deaths topple in a puff of dust, flyers drop, skeletons scatter, and rams leave a wreck.
+- Hits flash and nudge the target. Health bars show a trailing chip of recent damage, with small marks for burning, poison, and chill on sturdier foes and for cracked armor. Deaths topple in a puff of dust, flyers drop, skeletons scatter, and rams leave a wreck.
 - The world stays alive between waves: flowing water, waterfall mist, chimney smoke, turning sails, torches, drifting leaves, birds, and cloud shadows.
 - Daylight sinks toward dusk as the campaign advances, and torches, windows, and towers light the ground.
 - Screen shake is short and can be turned off. Reduced motion stills ambient animation and removes shake and overshoot.
@@ -127,6 +127,7 @@ The Red Dragon arrives every fifth wave with an escort, its own music, and a lar
 
 - At two thirds it roars, which hastens its escort and calls bats. From then on it breathes fire that silences a tower for five seconds.
 - At one third it enrages: it moves faster, breathes more often, and scorches nearby soldiers.
+- No burst of damage skips a phase. The dragon always gets to roar and to try one breath.
 - Every ability winds up for 1.6 seconds with a warning on the ground. Meteor breaks the windup. Guard shields every tower for ten seconds, restores disabled ones, heals soldiers, and mends up to three lives, never past the starting count.
 
 ### Difficulty

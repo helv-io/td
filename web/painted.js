@@ -741,8 +741,7 @@ export class PaintedBoard {
 
     B.flush();
     B.grade = [1, 1, 1];
-    for (const a of this.soldiers.values()) this.drawBar(a);
-    for (const a of this.enemies.values()) if (vis(a) > 0.5) this.drawBar(a);
+    this.drawBars(vis);
     B.flush();
     if (this.floats.length) {
       B.use(this.glyphTex);

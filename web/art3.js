@@ -58,7 +58,7 @@ export const TOWER_ART = [
     { size: 74, at: [0.52, 0.1], col: ARCANE, glow: [[0.52, 0.11, 24], [0.33, 0.68, 18]], orbit: 2 },
     { size: 82, at: [0.5, 0.2], col: ARCANE, glow: [[0.5, 0.2, 36], [0.41, 0.66, 16]], orbit: 3 },
     { size: 88, at: [0.5, 0.25], col: FROST, glow: [[0.5, 0.25, 44]], orbit: 4, mist: true },
-    { size: 82, at: [0.5, 0.35], col: STORM, glow: [[0.5, 0.35, 44]], arcs: true },
+    { size: 82, at: [0.5, 0.35], col: STORM, glow: [[0.5, 0.35, 32]], arcs: true },
   ] },
   { key: "ballista", levels: [
     { size: 74, rig: { type: "gun", at: [0.5, 0.33], body: "r-bal0", pivot: [0.42, 0.9], tip: [0.95, 0.7], w: 0.85 } },
@@ -99,7 +99,7 @@ export const ENEMY_ART = [
   { key: "bat", h: 42, gait: 9, bob: 4, fly: 46, move: "flap" },
   { key: "knight", h: 68, gait: 4, bob: 2.2, move: "stomp", metal: true },
   { key: "shaman", h: 62, gait: 5, bob: 2.2, move: "walk", aura: [0.55, 1.0, 0.45] },
-  { key: "dragon", h: 141, gait: 2.4, bob: 4, move: "dragon", boss: true, mouth: [[0.78, 0.42], [0.72, 0.22], [0.82, 0.45], [0.76, 0.45]] },
+  { key: "dragon", h: 141, gait: 2.4, bob: 4, move: "dragon", boss: true, mouth: [[0.78, 0.4], [0.66, 0.2], [0.84, 0.43], [0.77, 0.4]] },
   { key: "warg", h: 44, gait: 5, bob: 4, move: "gallop" },
   { key: "shield", h: 62, gait: 4.5, bob: 2, move: "walk" },
   { key: "wyvern", h: 77, gait: 5, bob: 6, fly: 62, move: "soar" },

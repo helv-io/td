@@ -85,6 +85,7 @@ pub struct Foe {
     pub swing: f32 = 0.0
     pub blocker: i32 = -1
     pub phase: u8 = 0
+    pub breathed: bool = false
     pub risen: bool = false
     pub summoned: bool = false
     pub escort: bool = false
@@ -417,10 +418,22 @@ priv fn foe_speed(g: Game, f: Foe) -> f32 {
     base * (1.0 + (diff_speed(g.difficulty) - 1.0) * 0.5) * (1.0 - f.slow) * rage * haste
 }
 
+// Lowest share of health the dragon can reach in its current phase.
+priv fn boss_floor(f: Foe) -> f32 {
+    if f.phase == 0 { return 0.6 }
+    if f.phase == 1 { return if f.breathed { 0.28 } else { 0.4 } }
+    0.0
+}
+
 // Applies damage that has already been scaled by resistances.
 priv fn wound(mut g: Game, i: u64, dmg: f32, dtype: u8, quiet: bool) {
     if !targetable(g.b.foes[i]) || dmg <= 0.0 { return }
     g.b.foes[i].hp -= dmg
+    if g.b.foes[i].def.boss {
+        // each phase plays out before the next, however hard the dragon is hit
+        let floor = boss_floor(g.b.foes[i]) * g.b.foes[i].max_hp
+        if g.b.foes[i].hp < floor { g.b.foes[i].hp = floor }
+    }
     if !quiet {
         g.b.foes[i].flash = 0.12
         if dmg >= 140.0 { push_float(mut g, g.b.foes[i].x, g.b.foes[i].y - 10.0, dmg.to_i32(), 0) }
@@ -1194,7 +1207,7 @@ priv fn unleash(mut g: Game, i: u64) {
         4 => {
             g.b.foes[i].phase = 1
             g.b.foes[i].state_t = 1.2
-            g.b.foes[i].ability_cd = 2.5
+            g.b.foes[i].ability_cd = 1.5
             emit(mut g, EV_ROAR, 0, f.x, f.y, 0.0, 0.0, 260.0)
             for j in 0..g.b.foes.len() {
                 if j != i && g.b.foes[j].alive {
@@ -1210,6 +1223,7 @@ priv fn unleash(mut g: Game, i: u64) {
         },
         5 => {
             g.b.foes[i].state_t = 1.1
+            g.b.foes[i].breathed = true
             if f.phase >= 2 { g.b.foes[i].ability_cd = f.def.ability * 0.65 }
             if f.aim >= 0 {
                 let k = g.b.keeps[f.aim.to_u64()]
@@ -1224,7 +1238,7 @@ priv fn unleash(mut g: Game, i: u64) {
         6 => {
             g.b.foes[i].phase = 2
             g.b.foes[i].state_t = 1.2
-            g.b.foes[i].ability_cd = 2.5
+            g.b.foes[i].ability_cd = 1.5
             emit(mut g, EV_RAGE, 0, f.x, f.y, 0.0, 0.0, 200.0)
             for si in 0..g.b.squad.len() {
                 if g.b.squad[si].alive && within(f.x, f.y, g.b.squad[si].x, g.b.squad[si].y, 90.0) { hurt_soldier(mut g, si, 120.0 * f.mul) }
@@ -1245,7 +1259,7 @@ priv fn try_ability(mut g: Game, i: u64, dt: f32) {
             begin(mut g, i, A_ROAR, 1.6, -1)
             return
         }
-        if f.phase == 1 && pct < 0.33 {
+        if f.phase == 1 && pct < 0.33 && f.breathed {
             begin(mut g, i, A_RAGE, 1.6, -1)
             return
         }
@@ -1268,7 +1282,7 @@ priv fn try_ability(mut g: Game, i: u64, dt: f32) {
         if k >= 0 { begin(mut g, i, A_RAM, 1.0, k) }
     } else if f.def.boss {
         let k = nearest_keep(g, f.x, f.y, 190.0, true)
-        if k >= 0 { begin(mut g, i, A_BREATH, 1.6, k) }
+        if k >= 0 { begin(mut g, i, A_BREATH, 1.6, k) } else { g.b.foes[i].breathed = true }
     }
 }
 
@@ -1479,10 +1493,12 @@ pub fn v3_meteor(mut g: Game) {
         if f.state == F_WINDUP {
             if f.ability == A_ROAR { g.b.foes[i].phase = 1 }
             if f.ability == A_RAGE { g.b.foes[i].phase = 2 }
+            if f.ability == A_BREATH { g.b.foes[i].breathed = true }
             g.b.foes[i].state = F_WALK
             g.b.foes[i].ability = A_NONE
             g.b.foes[i].aim = -1
-            g.b.foes[i].ability_cd = f.def.ability
+            // a broken roar still leads into the first breath soon after
+            g.b.foes[i].ability_cd = if f.ability == A_ROAR { 3.0 } else { f.def.ability }
             emit(mut g, EV_INTERRUPT, f.kind, f.x, f.y, 0.0, 0.0, 0.0)
         }
         g.b.foes[i].burn = std.f32.max(if f.burn_t > 0.0 { f.burn } else { 0.0 }, 12.0 * v3_growth(g.wave))

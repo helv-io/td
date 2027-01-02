@@ -292,15 +292,15 @@ export const battle = {
         let fx = x, fy = y, fh = this.zapH || 22;
         if (e.arg === 0) {
           const t = [...this.towers.values()].find((t) => Math.abs(t.x - x) < 1 && Math.abs(t.y - y) < 1);
-          if (t) { const m = this.muzzleOf(t); fx = m.x; fh = m.h; this.glow(fx, fy, fh, STORM, 90, 0.3); }
+          if (t) { const m = this.muzzleOf(t); fx = m.x; fh = m.h; this.glow(fx, fy, fh, STORM, 56, 0.25, 0.5); }
         }
         const th = e.v ? 66 : 22;
         this.zapH = th;
-        this.beams.push({ type: "zap", x: fx, y: fy, h: fh, x2, y2, h2: th, age: 0, life: 0.32, seed: rand(0, 100), w: e.arg ? 0.8 : 1.2 });
-        this.burst(x2, y2, th, STORM, 46, 0.22);
-        this.glow(x2, y2, th, STORM, 56, 0.25, 0.7);
-        for (let i = 0; i < 5; i++) this.spark(x2, y2, th, STORM, 100, 6);
-        if (e.arg === 0) this.lights.push({ x: x2, y: y2, r: 170, i: 1.2, col: [1, 0.9, 0.55], life: 0.35, age: 0 });
+        this.beams.push({ type: "zap", x: fx, y: fy, h: fh, x2, y2, h2: th, age: 0, life: 0.32, seed: rand(0, 100), w: e.arg ? 0.75 : 1 });
+        this.burst(x2, y2, th, STORM, e.arg ? 24 : 32, 0.18);
+        if (!e.arg) this.glow(x2, y2, th, STORM, 40, 0.2, 0.4);
+        for (let i = 0; i < 3; i++) this.spark(x2, y2, th, STORM, 100, 6);
+        if (e.arg === 0) this.lights.push({ x: x2, y: y2, r: 130, i: 0.45, col: [1, 0.85, 0.5], life: 0.35, age: 0 });
         break;
       }
       case EV.MELEE: {
@@ -369,7 +369,7 @@ export const battle = {
         const a = this.nearest(this.enemies, x, y, (a) => a.art.boss);
         const face = x2 > x ? 1 : -1;
         let mx = x, mh = 70;
-        if (a) { a.face = face; const p = posePoint(a, 2, ...a.art.mouth[2]); mx = a.x + p.x; mh = p.h; }
+        if (a) { a.face = face; const p = posePoint(a, 2, ...a.art.mouth[2], a.rage ? 1.11 : 1.05, face * 0.05); mx = a.x + p.x; mh = p.h; }
         this.beams.push({ type: "breath", x: mx, y, h: mh, x2, y2, h2: 34, age: 0, life: 1.15, emit: 0 });
         this.lights.push({ x: lerp(x, x2, 0.6), y: lerp(y, y2, 0.6), r: 220, i: 1.0, col: [1, 0.5, 0.15], life: 1.2, age: 0 });
         const t = this.towers.get(e.v); if (t) t.jolt = 1;
@@ -823,7 +823,7 @@ export const battle = {
     if (!lv.col) return;
     const [r, g, b] = lv.col;
     const pulse = 0.75 + Math.sin(T * 3 + t.ph) * 0.15 + t.kick * 0.6;
-    const soft = t.kind === BANNER || lv.rays ? 0.22 : 0.42;
+    const soft = t.kind === BANNER || lv.rays ? 0.22 : lv.mist || lv.arcs ? 0.28 : 0.4;
     for (const [u, v, s] of lv.glow || []) {
       const p = this.on(t, u, v), sz = s * 1.7 * (1 + t.kick * 0.3);
       this.air("fx-glow", p.x, t.y, p.h, sz, sz, this.style(r, g, b, Math.min(1, soft * pulse * (0.8 + dk * 0.6)), 1));
@@ -992,9 +992,11 @@ export const battle = {
 
   // a sprite stretched from one screen point to another; `slice` samples only
   // its middle column, which turns a round glow into an even beam
-  seg(name, x0, y0, x1, y1, w, st, slice) {
+  // `root` is the height in the sprite, 0 to 1, that sits on the line.
+  seg(name, x0, y0, x1, y1, w, st, slice, root = 0.5) {
     const s = this.S[name], dx = x1 - x0, dy = y1 - y0, n = Math.hypot(dx, dy) || 1;
     const ox = (dy / n) * w / 2, oy = (-dx / n) * w / 2;
+    if (root !== 0.5) { const k = (root - 0.5) * 2; x0 += ox * k; x1 += ox * k; y0 += oy * k; y1 += oy * k; }
     const u0 = slice ? (s.u0 + s.u1) / 2 : s.u0, u1 = slice ? u0 : s.u1;
     this.batch.quad(x0 + ox, y0 + oy, x1 + ox, y1 + oy, x1 - ox, y1 - oy, x0 - ox, y0 - oy, u0, s.v0, u1, s.v1, st);
   },
@@ -1016,7 +1018,7 @@ export const battle = {
           const q = i / n, j = i === n ? 0 : Math.sin(b.seed * 7.1 + i * 12.9898 + flick * 78.233) * 11 * z * b.w;
           pts.push([lerp(X0, X1, q) + nx * j, lerp(Y0, Y1, q) + ny * j]);
         }
-        for (const [w, col, al] of [[16, STORM, 0.35], [7, [1, 0.95, 0.6], 0.8], [2.6, [1, 1, 1], 1]]) {
+        for (const [w, col, al] of [[12, [1, 0.7, 0.2], 0.16], [5, [1, 0.85, 0.4], 0.45], [2.2, [1, 1, 0.9], 0.9]]) {
           const st = this.style(col[0], col[1], col[2], a * al, 1);
           for (let i = 1; i < pts.length; i++) {
             [px, py] = pts[i - 1];
@@ -1024,15 +1026,17 @@ export const battle = {
             this.seg(w > 3 ? "fx-glow" : "fx-dot", px - ex, py - ey, pts[i][0] + ex, pts[i][1] + ey, w * z * b.w * (w > 3 ? 1.6 : 1), st, true);
           }
         }
-        if (b.w > 0.6) this.seg("fx-zap", X0, Y0, X1, Y1, Math.min(len * 0.6, 70 * z), this.style(1, 0.9, 0.5, a * 0.6, 1));
+        if (b.w > 0.6) this.seg("fx-zap", X0, Y0, X1, Y1, Math.min(len * 0.6, 60 * z), this.style(1, 0.85, 0.45, a * 0.35, 1));
       } else if (b.type === "breath") {
         const a = Math.min(1, u * 6, (1 - u) * 4), reach = Math.min(1, u * 5);
         const ex = lerp(X0, X1, reach), ey = lerp(Y0, Y1, reach);
         const wob = 1 + Math.sin(this.time * 40) * 0.08;
         const wide = clamp(len * 0.62, 50 * z, 100 * z);
-        this.seg("fx-breath", X0, Y0, ex + (X1 - X0) * 0.12, ey + (Y1 - Y0) * 0.12, wide * wob, this.style(1, 0.95, 0.9, a, 0.25));
-        this.seg("fx-breath", X0, Y0, ex, ey, -wide * 0.7 / wob, this.style(1, 0.85, 0.6, a * 0.55, 0.9));
-        this.blit("fx-glow", X0, Y0, 44 * z, 44 * z, 0, this.style(1, 0.7, 0.3, a * 0.8, 1));
+        // the painted jet leaves from 59% down the sprite; keep its flames rising
+        const up = X1 < X0 ? -1 : 1;
+        this.seg("fx-breath", X0, Y0, ex + (X1 - X0) * 0.12, ey + (Y1 - Y0) * 0.12, up * wide * wob, this.style(1, 0.95, 0.9, a, 0.25), false, 0.59);
+        this.seg("fx-breath", X0, Y0, ex, ey, -up * wide * 0.7 / wob, this.style(1, 0.85, 0.6, a * 0.55, 0.9), false, 0.59);
+        this.blit("fx-glow", X0, Y0, 36 * z, 36 * z, 0, this.style(1, 0.7, 0.3, a * 0.7, 1));
         if (reach >= 1) {
           this.blit("fx-glow", X1, Y1, 130 * z, 130 * z, 0, this.style(1, 0.5, 0.15, a * 0.6, 1));
           this.blit("fx-blast", X1, Y1, 74 * z * wob, 70 * z * wob, this.time * 2, this.style(1, 1, 1, a * 0.85, 0.35));
@@ -1082,6 +1086,23 @@ export const battle = {
     }
   },
 
+  drawBars(vis) {
+    let boss = null;
+    for (const a of this.enemies.values()) if (a.art.boss) boss = a;
+    this.marksLeft = 8;
+    const bar = (a) => {
+      // keep the dragon's face clear of its escort's bars
+      if (boss && !a.art.fly) {
+        const up = (boss.y - a.y) * this._k + (a.art.h + 8);
+        if (Math.abs(a.x - boss.x) < 62 && up > 10 && up < 135) return;
+      }
+      this.drawBar(a);
+    };
+    for (const a of this.soldiers.values()) bar(a);
+    for (const a of this.enemies.values()) if (a !== boss && vis(a) > 0.5) bar(a);
+    if (boss && vis(boss) > 0.5) this.drawBar(boss);
+  },
+
   drawBar(a) {
     if (!a.ally && (a.state === FOE.BONES)) return;
     const boss = a.art.boss, f = a.flags || 0;
@@ -1089,10 +1110,12 @@ export const battle = {
     const top = (a.art.fly || 0) + a.art.h + (boss ? 26 : 8);
     // status marks ride above the bar
     const marks = [];
-    if (!boss) {
+    // crowds would drown in marks, so only sturdier foes carry the common ones
+    if (a.foe && a.foe.hp >= 160 && !boss && this.marksLeft > 0) {
       if (f & FLAG.BURN) marks.push("p-burn");
       if (f & FLAG.VENOM) marks.push("p-poison");
       if (a.slow > 0 || f & FLAG.FROZEN) marks.push("p-chill");
+      if (marks.length) this.marksLeft--;
     }
     if (f & FLAG.SHRED) marks.push("p-broken");
     if (f & FLAG.HASTE) marks.push("p-haste");

@@ -9,7 +9,7 @@ priv fn foe_flags(f: Foe) -> u8 {
     if f.burn_t > 0.0 { m = m | 1 }
     if f.venom_t > 0.0 { m = m | 2 }
     if f.stun > 0.0 { m = m | (if f.frozen { 4 } else { 8 }) }
-    if f.shred_t > 0.0 { m = m | 16 }
+    if f.shred_t > 0.0 && f.def.armor >= 0.2 { m = m | 16 }
     if f.haste > 0.0 { m = m | 32 }
     if f.swing > 0.0 { m = m | 64 }
     if f.def.regen > 0.0 && f.burn_t <= 0.0 && f.hp < f.max_hp { m = m | 128 }

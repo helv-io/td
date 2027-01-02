@@ -121,7 +121,7 @@ ENEMIES = [
     foe("shaman", "Shaman", "Heals the allies around it.", "Ballista set to Strong",
         hp=120, speed=38, resist=0.3, gold=15, atk=5, heal=0.12, ability=3.0),
     foe("dragon", "Red Dragon", "Roars to rally its horde and burns towers silent.", "Mixed defense. Meteor breaks its windup, Guard shields towers.",
-        hp=2500, speed=25, armor=0.35, resist=0.35, fire=0.5, venom=0.7, gold=200, leak=10, atk=60, atk_cd=1.6, ability=9.0, heavy=True, boss=True),
+        hp=2300, speed=25, armor=0.35, resist=0.35, fire=0.5, venom=0.7, gold=200, leak=10, atk=60, atk_cd=1.6, ability=9.0, heavy=True, boss=True),
     foe("warg", "Warg", "Outruns slow towers.", "Barracks, Frost Spire",
         hp=70, speed=92, gold=10, atk=8, atk_cd=0.9),
     foe("shield", "Shield-bearer", "Blocks arrows from the front.", "Catapult, Alchemist, Barracks",

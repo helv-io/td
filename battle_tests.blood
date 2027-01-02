@@ -206,7 +206,9 @@ test "the dragon changes phase and meteors break its windup" {
     run(mut g, 3.0)
     assert g.b.foes[f].phase == 1
     assert v3_living(g) > 1
-    run(mut g, 3.0)
+    wound(mut g, f, 100000.0, D_PHYS, false)
+    assert g.b.foes[f].alive
+    run(mut g, 2.0)
     assert g.b.foes[f].state == F_WINDUP && g.b.foes[f].ability == A_BREATH
     pointer_game(mut g, g.b.foes[f].x, g.b.foes[f].y, 0)
     action_game(mut g, 12, 0)
@@ -214,6 +216,24 @@ test "the dragon changes phase and meteors break its windup" {
     g.b.foes[f].hp = g.b.foes[f].max_hp * 0.3
     run(mut g, 3.5)
     assert g.b.foes[f].phase == 2
+    wound(mut g, f, 100000.0, D_PHYS, false)
+    assert !g.b.foes[f].alive
+}
+
+test "a broken roar does not stall the dragon's phases" {
+    let g = arena()
+    let i = raise(mut g, 4, T_ARCHER, 0)
+    g.wave = 10
+    let f = v3_spawn(mut g, E_DRAGON, 10.0, near(g, i)).to_u64()
+    wound(mut g, f, 1000000.0, D_PHYS, false)
+    run(mut g, 0.2)
+    assert g.b.foes[f].ability == A_ROAR
+    pointer_game(mut g, g.b.foes[f].x, g.b.foes[f].y, 0)
+    action_game(mut g, 12, 0)
+    assert g.b.foes[f].phase == 1
+    wound(mut g, f, 1000000.0, D_PHYS, false)
+    run(mut g, 3.5)
+    assert g.b.foes[f].state == F_WINDUP && g.b.foes[f].ability == A_BREATH
 }
 
 test "banners empower neighbours and treasuries pay" {

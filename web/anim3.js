@@ -126,7 +126,7 @@ export function drawCreature(B, a, st, o = {}) {
         py += Math.sin(a.ph * 0.8 - tu * 6) * tail * hh * 0.08;
       } else if (m === "dragon") {
         const beat = Math.sin(a.wing ?? t * 2.6) * (a.beat || 1);
-        const wing = clamp(1 - tu * 2.2, 0, 1) * clamp(1 - v * 1.7, 0, 1) + clamp((tu - 0.82) * 5, 0, 1) * clamp(1 - Math.abs(v - 0.45) * 4, 0, 1) * 0.6;
+        const wing = clamp(1 - tu * 2.2, 0, 1) * clamp(1 - v * 1.7, 0, 1) + clamp((tu - 0.9) * 10, 0, 1) * clamp(1 - Math.abs(v - 0.45) * 4, 0, 1) * 0.6;
         py += beat * wing * hh * 0.07;
         const tail = clamp(1 - tu * 4, 0, 1) * clamp((v - 0.6) * 4, 0, 1);
         py += Math.sin(t * 2.2) * tail * hh * 0.04;
@@ -148,7 +148,9 @@ export function drawCreature(B, a, st, o = {}) {
 }
 
 // Screen-independent offset of a point on the current pose, in core pixels.
-export function posePoint(a, pi, u, v) {
-  const s = a.poses[pi], sc = a.art.h / s.bw;
-  return { x: (u - s.ax) * s.w * sc * a.face, h: (s.ay - v) * s.h * sc + (a.art.fly || 0) };
+// `scale` and `lean` match the options given to drawCreature.
+export function posePoint(a, pi, u, v, scale = 1, lean = 0) {
+  const s = a.poses[pi], sc = (a.art.h / s.bw) * scale, up = 1 - v;
+  const bend = lean * a.art.h * scale * (up * up * 1.2 + up * 0.3);
+  return { x: (u - s.ax) * s.w * sc * a.face + bend, h: (s.ay - v) * s.h * sc + (a.art.fly || 0) };
 }
