@@ -215,6 +215,8 @@ body.v3 #inspect .fork-pick .btn-cost img { width: 13px; height: 13px; }
   #inspect[data-side="bottom-center"] #btn-more img { transform: rotate(-90deg); }
   #inspect.open[data-side="bottom-center"] #btn-more img { transform: rotate(90deg); }
   #inspect-more { max-height: min(300px, 36vh); }
+  /* what the upgrade does comes first */
+  #inspect-more > section[data-for="up"] { order: -1; }
   body.v3 #toast { text-align: center; font-size: 16px; }
   body.v3 #hint { width: min(340px, calc(100vw - 32px)); font-size: 16px; padding: 0 8px; }
   #hint .hint-actions { margin-top: 4px; }
@@ -235,10 +237,9 @@ body.v3 #inspect .fork-pick .btn-cost img { width: 13px; height: 13px; }
   #inspect.forking #inspect-stats img { width: 16px; height: 16px; }
   #inspect.forking.peeking #inspect-stats { gap: 5px; }
 }
-/* short upright phones: what the upgrade does comes first */
+/* short upright phones */
 @media (max-width: 820px) and (min-height: 501px) and (max-height: 700px) {
   #inspect-more { gap: 4px; padding: 4px 2px 2px; font-size: 15px; }
-  #inspect-more > section[data-for="up"] { order: -1; }
   #inspect-more section { padding: 4px 8px; gap: 2px; }
   #inspect-more .rows li { font-size: 14px; padding: 0; }
 }

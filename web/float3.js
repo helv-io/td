@@ -348,6 +348,12 @@ function makeRoom(ctx, f, r) {
   if (f.roomed === key) return;
   f.roomed = key;
   const b = f.box, gap = PAD * 3;
+  // unfolded details squeezed under their tower ask for the room they lack
+  if (view.upright && f.tight && f.size && r.top >= b.bottom - 1) {
+    const need = f.size.height - heightOf(r) + gap, room = b.top - ceiling(ctx) - gap;
+    if (need > gap && room > gap) H.board?.shift?.(0, -Math.min(need, room));
+    return;
+  }
   if (!overlaps(r, b)) return;
   if (view.upright) {
     const top = ceiling(ctx) + gap;
