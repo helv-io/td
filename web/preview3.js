@@ -4,6 +4,23 @@ import { drawTower2d } from "./rig3.js";
 
 const PARADE = [0, 6, 1, 7, 3, 12, 4, 11];
 
+// The parade is drawn from the same 3D models as the battle, on a small
+// offscreen sheet. Until they arrive, or without WebGL, stills stand in.
+let herd = null;
+function loadHerd() {
+  if (herd) return;
+  herd = { ready: false };
+  import("./foes3.js").then(async (F) => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 1;
+    const gl = c.getContext("webgl2", { antialias: true, premultipliedAlpha: true, preserveDrawingBuffer: true });
+    if (!gl) return;
+    const models = await Promise.all(PARADE.map((k) => F.loadModel(ENEMY_ART[k].key).then((m) => F.frameOf(m))));
+    Object.assign(herd, { F, c, gl, skin: new F.Skinner(gl), models, ready: true });
+    c.addEventListener("webglcontextlost", () => { herd.ready = false; });
+  }).catch(() => {});
+}
+
 export class Previews {
   constructor() {
     this.maps = [];
@@ -14,6 +31,7 @@ export class Previews {
   async load(map, layout) {
     if (this.maps[map]) return this.maps[map];
     const def = PAINTED_MAPS[map];
+    loadHerd();
     const [atlas, img] = await Promise.all([loadAtlas(), loadImage(mapUrl(map, true))]);
     const k = 64 / def.scale;
     const lanes = (layout.lanes || [layout.path]).map((pts) => {
@@ -91,8 +109,10 @@ export class Previews {
     for (let i = 0; i < PARADE.length; i++) {
       const P = v.lanes[i % v.lanes.length];
       const d = (v.t * 60 + i * (P.len / PARADE.length)) % P.len;
-      items.push({ p: this.at(P, d), i, d, len: P.len });
+      const p0 = this.at(P, Math.max(0, d - 12)), p1 = this.at(P, Math.min(P.len, d + 16));
+      items.push({ p: this.at(P, d), i, d, len: P.len, yaw: Math.atan2(p1.x - p0.x, (p1.y - p0.y) / 0.72) });
     }
+    const live = herd?.ready ? this.pose(items, c.zoom) : null;
     items.sort((a, b) => a.p.y - b.p.y);
     for (const it of items) {
       const X = c.X(it.p.x), Y = c.Y(it.p.y);
@@ -106,11 +126,40 @@ export class Previews {
         const hh = art.h * c.zoom;
         ctx.globalAlpha = Math.max(0, Math.min(1, it.d / 50, (it.len - it.d) / 40));
         ctx.beginPath(); ctx.ellipse(X, Y, hh * 0.35, hh * 0.16, 0, 0, 7); ctx.fill();
-        const bob = this.still ? 0 : Math.abs(Math.sin(v.t * 9 + it.i)) * hh * 0.07;
-        this.sprite(ctx, v, key, X, Y - bob, hh / S[key].h, it.p.f);
+        if (live) {
+          const q = live[it.i];
+          ctx.drawImage(herd.c, q.x, q.y, q.w, q.h, X + q.F.x0 * q.k, Y - q.F.y1 * q.k, q.F.w * q.k, q.F.h * q.k);
+        } else this.sprite(ctx, v, key, X, Y, hh / S[key].h, it.p.f);
         ctx.globalAlpha = 1;
       }
     }
+  }
+
+  // Draws every walker into its own cell of the sheet.
+  pose(items, zoom) {
+    const { F, c, gl, skin, models } = herd, cells = [];
+    let x = 0;
+    for (const it of items) {
+      if (it.s) continue;
+      const m = models[it.i], art = ENEMY_ART[PARADE[it.i]], k = ((art.size || art.h) / m.height) * zoom;
+      const B = F.boxOf(m, it.yaw, false), ss = Math.min(1.5, 160 / Math.max(B.w * k, B.h * k, 1));
+      const w = Math.max(4, Math.ceil(B.w * k * ss)), h = Math.max(4, Math.ceil(B.h * k * ss));
+      const walk = m.clips.walk, t = it.d / 60;
+      const rate = walk.stride ? Math.min(1.7, Math.max(0.6, (60 * walk.dur) / (walk.stride * (k / zoom)))) : 1;
+      const u = (t * rate) / walk.dur + it.i * 0.37;
+      cells[it.i] = { m, F: B, k, x, y: 0, w, h, yaw: it.yaw, row: F.rowOf(m, "walk", u) };
+      x += w + 2;
+    }
+    const W = x > 1024 ? 2048 : 1024, CH = 256;
+    if (c.width !== W || c.height !== CH) { c.width = W; c.height = CH; }
+    gl.viewport(0, 0, W, CH);
+    gl.clearColor(0, 0, 0, 0); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    for (const q of cells) {
+      const B = q.F, s = 2 / B.h, aspect = B.h / B.w;
+      skin.push(q.m, { cell: [((q.x + q.w / 2) / W) * 2 - 1, 1 - ((q.h / 2) / CH) * 2, q.w / W, q.h / CH], s, aspect, x: -((B.x0 + B.x1) / 2) * s * aspect, y: -((B.y0 + B.y1) / 2) * s, depth: B.r * 1.5, yaw: q.yaw, pitch: F.PITCH, a: q.row });
+    }
+    skin.draw();
+    return cells;
   }
 
   tick(dt) {

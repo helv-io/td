@@ -33,6 +33,7 @@ expect "$(curl -fsS "$url/api/session")" '"clientId":null'
 expect "$(curl -fsS "$url/privacy")" "<h1>Privacy</h1>"
 expect "$(curl -fsS "$url/terms")" "<h1>Terms</h1>"
 expect "$(curl -s -o /dev/null -w '%{http_code}' "$url/assets/missing.ogg")" 404
+expect "$(curl -fsS -o /dev/null -w '%{content_type}' "$url/assets/v3/foes/goblin.glb")" "model/gltf-binary"
 expect "$(curl -fsS -D - -o /dev/null "$url/api/session")" "no-store"
 expect "$(post /api/sync '{}')" 404
 stop

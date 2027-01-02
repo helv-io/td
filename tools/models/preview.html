@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- Contact sheet of built creatures, for checking models while authoring.
+     Serve the repository root and open
+     /tools/models/preview.html?k=orc,goblin&m=turn|clips|one&c=walk&n=6&s=256&y=40&p=20&z=1&dir=/web/assets/v3/foes -->
+<meta charset="utf-8">
+<body style="margin:0;background:#6b7454">
+<canvas id="c"></canvas>
+<script type="module">
+import { loadModel, Skinner, rowOf } from "/web/foes3.js";
+const q = new URLSearchParams(location.search), num = (k, d) => +(q.get(k) ?? d);
+const c = document.getElementById("c"), S = num("s", 256), N = num("n", 6), mode = q.get("m") || "turn";
+const dir = q.get("dir") || "/web/assets/v3/foes";
+const pitch = num("p", 22) * Math.PI / 180, yaw0 = num("y", 40) * Math.PI / 180;
+const models = await Promise.all((q.get("k") || "orc").split(",").map((k) => loadModel(k, `${dir}/${k}.glb`)));
+const cells = [];
+for (const m of models) {
+  const clip = q.get("c") || (m.clips.idle ? "idle" : Object.keys(m.clips)[0]);
+  if (mode === "turn") for (let i = 0; i < N; i++) cells.push({ m, clip, u: num("u", 0), yaw: yaw0 + i * 2 * Math.PI / N });
+  else if (mode === "one") cells.push({ m, clip, u: num("u", 0), yaw: yaw0 });
+  else for (const k of q.get("c") ? q.get("c").split(",") : Object.keys(m.clips)) for (let i = 0; i < N; i++) cells.push({ m, clip: k, u: m.clips[k].loop ? i / N : i / (N - 1), yaw: yaw0 });
+}
+const cols = mode === "one" ? Math.min(cells.length, num("cols", 6)) : N, rows = Math.ceil(cells.length / cols);
+c.width = cols * S; c.height = rows * S;
+const gl = c.getContext("webgl2", { antialias: true, preserveDrawingBuffer: true });
+const sk = new Skinner(gl);
+gl.clearColor(0.42, 0.455, 0.33, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+cells.forEach((e, i) => {
+  const m = e.m, [lo, hi] = m.body, ext = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+  const s = (mode === "clips" ? 1.25 : 1.6) / ext * num("z", 1), cy = (lo[1] + hi[1]) / 2 + num("dy", 0) * ext;
+  const col = i % cols, row = (i / cols) | 0;
+  sk.push(m, { cell: [(col + 0.5) / cols * 2 - 1, 1 - (row + 0.5) / rows * 2, 1 / cols, 1 / rows], x: 0, y: -cy * s * Math.cos(pitch), s, depth: ext * 4, yaw: e.yaw, pitch, a: rowOf(m, e.clip, e.u) });
+});
+sk.draw();
+window.done = models.map((m) => ({ key: m.key, tris: m.index.length / 3, bones: m.nb, height: m.height, clips: Object.keys(m.clips) }));
+</script>

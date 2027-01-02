@@ -37,9 +37,9 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /app /app
 COPY nginx.conf /etc/nginx/nginx.conf
 COPY --from=build /src/web /usr/share/nginx/html
-RUN find /usr/share/nginx/html -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.css' -o -name '*.webmanifest' -o -name '*.json' \) \
+RUN find /usr/share/nginx/html -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.css' -o -name '*.webmanifest' -o -name '*.json' -o -name '*.glb' \) \
       -exec gzip -k -9 {} \; \
-    && find /usr/share/nginx/html -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.css' -o -name '*.webmanifest' -o -name '*.json' \) \
+    && find /usr/share/nginx/html -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.css' -o -name '*.webmanifest' -o -name '*.json' -o -name '*.glb' \) \
       -exec sh -c 'command -v brotli >/dev/null && brotli -kf "$1" || true' _ {} \;
 EXPOSE 80
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s CMD curl -fsS http://127.0.0.1/healthz || exit 1

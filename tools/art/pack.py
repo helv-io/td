@@ -4,14 +4,14 @@
 usage: pack.py sprite_dir out.webp out.json [icon_dir]
        pack.py --unpack atlas.webp atlas.json sprite_dir
        pack.py --append sprite_dir atlas.webp atlas.json
+       pack.py --repack sprite_dir atlas.webp atlas.json [drop ...]
 Writes an RGBA atlas and a manifest {name: [x, y, w, h, ax, ay, bw]} where
 (ax, ay) is the ground anchor in 0..1 and bw the footprint width in px.
 
-Names: `<tower>-<n>` towers (0-2 tiers, 3-4 specializations), `<unit>` and
-`<unit>_<n>` creature poses, `r-*` moving tower parts, `p-*` props, `fx-*`
-effects. For creatures bw is
-the height of the base pose, and the other poses are registered to it so they
-share one scale and one ground point. Painted `fx-*` files in sprite_dir
+Names: `<tower>-<n>` towers (0-2 tiers, 3-4 specializations), `<unit>` stills
+of the creatures (tools/models/stills.mjs), `r-*` moving tower parts, `p-*`
+props, `fx-*` effects. `<unit>_<n>` poses of older sheets are registered to
+their base pose. Painted `fx-*` files in sprite_dir
 override the procedural ones. Dev-only tool: needs numpy, scipy, pillow.
 """
 import glob, json, math, os, sys
@@ -325,7 +325,38 @@ def append(src, out, manifest, pad=8):
     print(out, W, H, os.path.getsize(out))
 
 
+def repack(src, out, manifest, *drop, pad=8):
+    """Lay a packed atlas out afresh. Cutouts in src replace or join the
+    packed sprites and `drop` names those to leave out; every other sprite
+    keeps its pixels and its anchor."""
+    man = json.load(open(manifest))
+    atlas = Image.open(out).convert("RGBA")
+    S, A = {}, {}
+    for k, (x, y, w, h, *rest) in man["sprites"].items():
+        if k in drop: continue
+        S[k] = atlas.crop((x, y, x + w, y + h)); A[k] = rest
+    new = {os.path.basename(f).rsplit(".", 1)[0]: Image.open(f).convert("RGBA") for f in sorted(glob.glob(os.path.join(src, "*")))}
+    units = unit_anchors(new)
+    for k, im in new.items():
+        ax, ay, bw = units.get(k) or anchor(k, im)
+        S[k] = im; A[k] = [round(float(ax), 3), round(float(ay), 3), int(bw)]
+    area = sum((im.width + pad) * (im.height + pad) for im in S.values())
+    W = 2048 if area < 3.6e6 else 4096
+    pos, used = skyline(S, W, pad)
+    H = -(-used // 64) * 64
+    if H > 4096: sys.exit(f"atlas too tall ({used}px): shrink the cutouts")
+    sheet = Image.new("RGBA", (W, H))
+    man = {"size": [W, H], "sprites": {}}
+    for k, (px, py) in pos.items():
+        sheet.paste(S[k], (px, py))
+        man["sprites"][k] = [px, py, S[k].width, S[k].height, *A[k]]
+    sheet.save(out, quality=92, method=6)
+    json.dump(man, open(manifest, "w"), separators=(",", ":"))
+    print(out, W, H, os.path.getsize(out))
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--unpack": unpack(*sys.argv[2:])
     elif sys.argv[1] == "--append": append(*sys.argv[2:])
+    elif sys.argv[1] == "--repack": repack(*sys.argv[2:])
     else: main(*sys.argv[1:])

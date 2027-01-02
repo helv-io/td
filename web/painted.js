@@ -1,9 +1,12 @@
 // WebGL2 renderer for the painted battlefield. game.js drives it through
 // board.js.
 import { Batch, program, texture } from "./gl2d.js";
-import { PAINTED_MAPS, loadAtlas, loadImage, mapUrl } from "./art3.js";
+import { PAINTED_MAPS, MODEL_KEYS, loadAtlas, loadImage, mapUrl } from "./art3.js";
+import { Crowd } from "./foes3.js";
+import { shadeCreature, meltOf } from "./anim3.js";
 import { battle } from "./battle3.js";
 import { field } from "./field3.js";
+import { meteor } from "./meteor3.js";
 
 const SPAN = 1.02; // camera units per tile, as game.js measures them
 const BASE_DIST = 20;
@@ -25,7 +28,7 @@ uniform vec2 uView, uCenter, uShake;
 uniform vec4 uRect;   // x, y, w, h of the painting in core px
 uniform vec4 uField;
 uniform vec4 uFall;
-uniform float uZoom, uK, uTime, uDusk, uDetail;
+uniform float uZoom, uK, uTime, uDusk, uDetail, uGloom;
 uniform vec3 uKey;
 uniform vec4 uSky;    // fog, blood moon, rain, gale
 uniform vec4 uLight[${MAX_LIGHTS}];
@@ -93,6 +96,8 @@ void main(){
     float fog=uSky.x*(0.22+0.5*smoothstep(0.35,0.75,m)+0.2*smoothstep(0.5,1.1,length(e)));
     col=mix(col,mix(vec3(0.82,0.86,0.9),vec3(0.36,0.4,0.58),uDusk),min(fog,0.75));
   }
+  // the sky closes over for a falling meteor
+  if(uGloom>0.0) col=mix(col,mix(vec3(l),col,0.6)*vec3(0.42,0.36,0.52)+vec3(0.03,0.01,0.03),uGloom);
   for(int i=0;i<${MAX_LIGHTS};i++){
     if(i>=uLights) break;
     vec2 d=(w-uLight[i].xy)/vec2(1.0,0.72);
@@ -103,6 +108,24 @@ void main(){
   vec2 v=vNdc*vec2(0.85,0.95);
   col*=1.0-0.28*smoothstep(0.55,1.35,length(v));
   o=vec4(col,1.0);
+}`;
+
+// Vignette and flash laid over the whole scene while a meteor falls.
+const VEIL_FS = `#version 300 es
+precision highp float;
+in vec2 vNdc;
+uniform vec4 uVeil; // gloom, glare, focus x, focus y in ndc
+uniform float uAspect;
+out vec4 o;
+void main(){
+  vec2 p=(vNdc-uVeil.zw*0.6)*vec2(uAspect,1.0);
+  float r=length(p)/max(1.0,uAspect*0.8);
+  float v=smoothstep(0.25,1.35,r)*uVeil.x;
+  float top=smoothstep(0.1,1.0,vNdc.y)*0.35*uVeil.x;
+  float a=clamp(v*0.85+top,0.0,0.92);
+  vec3 c=mix(vec3(0.05,0.02,0.07),vec3(0.16,0.04,0.03),top*2.0);
+  float g=uVeil.y*(0.45+0.55*exp(-r*1.6));
+  o=vec4(c*a*(1.0-g)+vec3(1.0,0.86,0.62)*g,a*(1.0-g));
 }`;
 
 const rand = (a = 0, b = 1) => a + Math.random() * (b - a);
@@ -165,6 +188,7 @@ export class PaintedBoard {
     this.gl = gl;
     this.batch = new Batch(gl);
     this.ground = program(gl, GROUND_VS, GROUND_FS);
+    this.veil = program(gl, GROUND_VS, VEIL_FS);
     this.noiseTex = texture(gl, noiseCanvas(), { repeat: true });
     this.glyphTex = texture(gl, glyphCanvas());
     document.fonts?.load("800 64px Grenze").then(() => {
@@ -195,16 +219,21 @@ export class PaintedBoard {
     this.k2c = 64 / this.def.scale; // tiles -> core px
     this.W = 1; this.H = 1;
     this.reset();
-    this.ready = loadAtlas().then((a) => {
+    this.crowd = new Crowd(gl, 2048);
+    this.batch.alt = this.crowd.tex;
+    this.batch.rim = 1.3 / this.crowd.size;
+    this.joltK = 0; this.joltT = 0;
+    this.ready = Promise.all([loadAtlas().then((a) => {
       this.S = a.sprites;
       this.atlasTex = texture(gl, a.image);
-    });
+    }), this.crowd.load(MODEL_KEYS)]);
     this.resize();
   }
 
   reset() {
     this.resetBattle();
     this.resetField();
+    this.resetMeteor();
     this.ambient = [];
     this.birds = [];
     this.birdT = 4;
@@ -373,7 +402,16 @@ export class PaintedBoard {
       const amp = this.shake * 90 * Math.max(0, 1 - this.shakeAge / 0.25);
       this.shakeX = rand(-1, 1) * amp; this.shakeY = rand(-1, 1) * amp * 0.6;
     } else { this.shake = 0; this.shakeAge = 0; }
+    if (this.joltK > 0.01) {
+      this.joltT += dt; this.joltK *= Math.exp(-dt * 5.5);
+      const a = this.joltK * this.joltK * 16 * Math.min(1.3, Math.max(0.7, this.W / 1100));
+      this.shakeX += (Math.sin(this.joltT * 61) + Math.sin(this.joltT * 37.7) * 0.6) * a * 0.6;
+      this.shakeY += (Math.sin(this.joltT * 53 + 1) + Math.sin(this.joltT * 29.3) * 0.6) * a * 0.6;
+    }
   }
+
+  // A rolling quake of the camera, 0 to 1.
+  jolt(k) { if (this.shakeEnabled && !this.reduced) this.joltK = Math.min(1.2, Math.max(this.joltK, k)); }
 
   setShake(amount) {
     if (!this.shakeEnabled) { this.shake = 0; return; }
@@ -385,6 +423,12 @@ export class PaintedBoard {
   prep() {
     this._z = this.zoom; this._k = this.k;
     this._cx = (this.cam.tx / SPAN) * this.k2c; this._cy = (this.cam.tz / SPAN) * this.k2c;
+    // lean in a little toward a falling meteor
+    if (this.push > 0 && this.doom && this.shakeEnabled) {
+      const k = 1 + 0.07 * this.push;
+      this._cx = lerp(this.doom.x, this._cx, 1 / k); this._cy = lerp(this.doom.y, this._cy, 1 / k);
+      this._z *= k;
+    }
   }
   sx(x) { return (x - this._cx) * this._z + this.W / 2 + this.shakeX; }
   sy(y, h = 0) { return ((y - this._cy) * this._k - h) * this._z + this.H / 2 + this.shakeY; }
@@ -470,6 +514,7 @@ export class PaintedBoard {
     this.dusk += (this.duskGoal - this.dusk) * Math.min(1, dt * 0.6);
     this.buildFade += ((this.buildOn ? 1 : 0) - this.buildFade) * Math.min(1, dt * 10);
 
+    this.updateMeteor(dt);
     this.updateBattle(dt);
     this.updateField(dt);
 
@@ -493,7 +538,7 @@ export class PaintedBoard {
       this.birds = this.birds.filter((b) => b.x < 1400);
     }
 
-    const pdt = this.paused ? 0 : dt * Math.min(2, this.speed || 1);
+    const pdt = this.over ? dt * this.pace() : this.paused ? 0 : dt * Math.min(2, this.speed || 1) * this.pace();
     let j = 0;
     for (const p of this.parts) {
       p.age += pdt;
@@ -574,6 +619,7 @@ export class PaintedBoard {
     gl.uniform1f(u.uK, this._k);
     gl.uniform1f(u.uTime, this.reduced ? this.time * 0.25 : this.time);
     gl.uniform1f(u.uDusk, this.dusk);
+    gl.uniform1f(u.uGloom, this.gloom);
     gl.uniform1f(u.uDetail, this.quality === "low" ? 0 : 1);
     gl.uniform3f(u.uKey, ...(d.key || [0.1, 0.065, 0.01]));
     gl.uniform4f(u.uSky, ...this.weather);
@@ -582,7 +628,8 @@ export class PaintedBoard {
       if (n >= MAX_LIGHTS || i <= 0.01) return;
       this.lightBuf.set([x, y, r, i], n * 4); this.lightCol.set([c[0], c[1], c[2], 1], n * 4); n++;
     };
-    const dk = this.dusk;
+    const dk = Math.max(this.dusk, this.gloom * 0.8);
+    this.meteorLights(L);
     for (const l of this.lights.slice(-3)) L(l.x, l.y, l.r, l.i * (1 - l.age / l.life) * (0.5 + dk), l.col);
     const fl = 0.9 + Math.sin(this.time * 11) * 0.06 + Math.sin(this.time * 17.3) * 0.05;
     const [gx, gy] = d.windows[0];
@@ -605,6 +652,16 @@ export class PaintedBoard {
     gl.uniform1i(u.uLights, n);
     if (n) { gl.uniform4fv(u.uLight, this.lightBuf); gl.uniform4fv(u.uLightCol, this.lightCol); }
     gl.disable(gl.BLEND);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  drawVeil(gloom, glare) {
+    const gl = this.gl, u = this.veil.u, d = this.doom;
+    this.batch.flush();
+    gl.useProgram(this.veil.p);
+    const fx = d ? clamp((this.sx(d.x) / this.W) * 2 - 1, -1, 1) : 0, fy = d ? clamp(1 - (this.sy(d.y) / this.H) * 2, -1, 1) : 0;
+    gl.uniform4f(u.uVeil, gloom, glare, fx, fy);
+    gl.uniform1f(u.uAspect, this.W / this.H);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -673,6 +730,8 @@ export class PaintedBoard {
     this.prep();
     for (const e of this.enemies.values()) e.behind = false;
     this.update(dt);
+    this.enlistAll();
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     this.drawGround();
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -681,11 +740,12 @@ export class PaintedBoard {
     B.use(this.atlasTex);
     const dk = this.dusk;
     // sprites keep more light than the ground at dusk so they stay readable
-    const [, moon, rain] = this.weather;
-    B.grade = [lerp(1, 0.74, dk) * (1 - rain * 0.12), lerp(1, 0.7, dk) * (1 - moon * 0.16 - rain * 0.08), lerp(1, 0.88, dk) * (1 - moon * 0.16)];
+    const [, moon, rain] = this.weather, gm = this.gloom;
+    B.grade = [lerp(1, 0.74, dk) * (1 - rain * 0.12) * (1 - gm * 0.38), lerp(1, 0.7, dk) * (1 - moon * 0.16 - rain * 0.08) * (1 - gm * 0.45), lerp(1, 0.88, dk) * (1 - moon * 0.16) * (1 - gm * 0.36)];
     const T = this.time;
 
     for (const p of this.plots) this.drawPlot(p);
+    this.drawMeteorGround();
     for (const d of this.decals) {
       const u = d.age / d.life;
       const sz = d.from ? d.size * lerp(d.from, 1, 1 - (1 - u) ** 3) : d.size;
@@ -711,20 +771,28 @@ export class PaintedBoard {
       this.flat("fx-shadow", t.x + 4, t.y + 4, t.half * 2.9, t.half * 1.7, this.style(0.1, 0.07, 0.12, 0.45));
       list.push({ y: t.y, t });
     }
-    const vis = (a) => clamp(Math.min(a.d / 40, a.left / 30), 0, 1);
+    const vis = (a) => clamp(Math.min(a.d / 40, a.left / 6), 0, 1);
+    const girth = (a) => { const b = a.model.body, k = a.scale3; return clamp(Math.max(b[1][0] - b[0][0], b[1][2] - b[0][2]) * k * 0.95, a.art.h * 0.6, a.art.h * 1.5); };
     for (const a of this.enemies.values()) {
-      const v = vis(a), w = Math.max(a.art.h * (a.art.fly ? 0.9 : 0.75), (a.s.w / a.s.bw) * a.art.h * 0.7);
-      if (!a.art.fly && a.state !== 4) this.castShadow(a.poses[a.act] || a.s, a.x, a.y, a.art.h / a.s.bw, shA * 0.8 * v, a.face);
-      this.flat("fx-shadow", a.x + (a.art.fly ? 14 : 2), a.y + (a.art.fly ? 8 : 1), w, w * 0.5, this.style(0.1, 0.07, 0.12, (a.art.fly ? 0.3 : 0.5) * v));
+      if (!a.cell) continue;
+      const v = vis(a), w = girth(a);
+      if (!a.art.fly && a.state !== 4) shadeCreature(this, a, this.style(0.1, 0.08, 0.2, shA * 0.8 * v, 0, 0, 0, 1));
+      this.flat("fx-shadow", a.x + (a.art.fly ? 14 : 2), a.y + (a.art.fly ? 8 : 1), w, w * 0.55, this.style(0.1, 0.07, 0.12, (a.art.fly ? 0.3 : 0.5) * v));
       if (a.slow > 0 && !a.art.fly) this.flat("fx-frost", a.x, a.y, w * 1.3, w * 0.7, this.style(1, 1, 1, 0.6 * v));
       if (!a.art.fly) list.push({ y: a.y, a, v });
     }
     for (const a of this.soldiers.values()) {
-      this.castShadow(a.s, a.x, a.y, a.art.h / a.s.bw, shA * 0.8, a.face);
+      if (!a.cell) continue;
+      shadeCreature(this, a, this.style(0.1, 0.08, 0.2, shA * 0.8, 0, 0, 0, 1));
       this.flat("fx-shadow", a.x + 2, a.y + 1, 30, 15, this.style(0.1, 0.07, 0.12, 0.5));
       list.push({ y: a.y, a, v: 1 });
     }
-    for (const c of this.corpses) list.push({ y: c.y - 2, c });
+    for (const c of this.corpses) {
+      if (!c.cell) continue;
+      const w = girth(c), k = c.gone ? 0 : 1 - meltOf(c);
+      if (k > 0) this.flat("fx-shadow", c.x + 2, c.y + 1, w * 1.2, w * 0.6, this.style(0.1, 0.07, 0.12, 0.4 * k));
+    }
+    for (const c of this.corpses) if (c.cell && !(c.art.fly && !c.down)) list.push({ y: c.y - (c.down ? 12 : 2), c });
     if (this.chest || this.opened) list.push({ y: (this.chest || this.opened).y, chest: true });
     for (const b of this.beams) if (b.type === "spike" && b.age > 0) list.push({ y: b.y, b });
     const sel = this.towers.get(this.selected);
@@ -759,9 +827,12 @@ export class PaintedBoard {
     this.drawFieldGlow();
 
     for (const p of this.parts) if (!p.add) this.drawPart(p);
-    for (const a of this.enemies.values()) if (a.art.fly) this.drawUnit(a, vis(a));
+    for (const c of this.corpses) if (c.cell && c.art.fly && !c.down) this.drawCorpse(c);
+    for (const a of this.enemies.values()) if (a.art.fly && a.cell) this.drawUnit(a, vis(a));
+    if (this.gloom > 0.01) this.drawVeil(this.gloom, 0);
     for (const m of this.liveShots) this.drawShot(m);
     this.drawBeams();
+    this.drawMeteorSky();
     for (const p of this.parts) if (p.add) this.drawPart(p);
 
     // motes, leaves, fireflies
@@ -800,12 +871,13 @@ export class PaintedBoard {
     if (this.quality !== "low" && dk < 0.9 && clear > 0.05) {
       const sun = this.def.sun || [1, 0.85, 0.55];
       for (let i = 0; i < 4; i++) {
-        const a = (0.05 + 0.025 * Math.sin(T * 0.4 + i * 1.7)) * (1 - dk) * clear;
+        const a = (0.05 + 0.025 * Math.sin(T * 0.4 + i * 1.7)) * (1 - dk) * clear * (1 - gm);
         this.air("fx-glow", 120 + i * 230, 180 + (i % 2) * 80, 0, 900, 120 + i * 20, this.style(sun[0], sun[1], sun[2], a, 1), 0.75);
       }
     }
 
     B.flush();
+    if (this.glare > 0.01) this.drawVeil(0, this.glare * 0.6);
     B.grade = [1, 1, 1];
     this.drawBars(vis);
     B.flush();
@@ -814,7 +886,7 @@ export class PaintedBoard {
       for (const f of this.floats) this.drawText(f);
       B.flush();
     }
-    window.__draws = B.calls + 1;
+    window.__draws = B.calls + 1 + this.crowd.skin.calls;
 
     this.frames++; this.fpsTime += dt;
     if (this.fpsTime >= 1) {
@@ -828,4 +900,4 @@ export class PaintedBoard {
   }
 }
 
-Object.assign(PaintedBoard.prototype, battle, field);
+Object.assign(PaintedBoard.prototype, battle, field, meteor);

@@ -85,6 +85,7 @@ const DEATH = {
   goblin: "die_goblin", orc: "die_orc", bat: "die_bat", knight: "die_knight", shaman: "die_caster", dragon: "die_dragon",
   warg: "die_warg", shield: "die_knight", wyvern: "die_wyvern", ram: "die_ram", necro: "die_caster", skeleton: "die_bones", troll: "die_troll",
 };
+export const deathSound = (key) => DEATH[key];
 const PERK = [null, "execute", "bolt_hit", "wildfire", null, "drums"];
 const IRONCLAD = 1;
 const pick = (table, code) => table[(code / 5) | 0]?.[Math.max(0, (code % 5) - 2)];
@@ -94,11 +95,11 @@ const pick = (table, code) => table[(code / 5) | 0]?.[Math.max(0, (code % 5) - 2
 export const EFFECTS = [
   "click", "back", "toggle", "select", "invalid", "page", "book", "map", "dice", "door", "forge", "star", "tally", "achieve", "ready", "aim",
   "build", "upgrade", "specialize", "sell", "banner", "muster", "rally", "coin", "coins", "chest_appear", "chest_open", "caravan", "loot",
-  "wave", "drums", "boss", "cleared", "leak", "boon_open", "boon_pick", "unlock", "march",
+  "wave", "drums", "boss", "splash", "splash_boss", "cleared", "leak", "boon_open", "boon_pick", "unlock", "march",
   "bow", "volley", "crossbow", "catapult", "trebuchet", "cannon", "magic", "frost", "thunder", "ballista", "slayer", "repeater", "flask",
   "arrow_hit", "clank", "block", "bolt_hit", "magic_hit", "frost_hit", "freeze", "boulder", "quake", "explode", "pebble", "shatter", "plague", "inferno", "crit", "execute", "wildfire",
   "sword", "cleave", "smite", "claw", "smash", "fallen", "mend",
-  "meteor", "ward", "interrupt",
+  "meteor", "meteor_call", "meteor_fall", "ward", "interrupt",
   "die_goblin", "die_orc", "die_knight", "die_warg", "die_bat", "die_wyvern", "die_troll", "die_bones", "die_caster", "die_ram", "die_dragon",
   "heal", "raise", "rise", "ram", "inhale", "roar", "rage", "breath",
 ];

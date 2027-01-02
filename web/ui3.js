@@ -195,12 +195,16 @@ function foeFacts(e) {
   if (e.fire > 1) out.push("Weak to fire");
   if (e.fire < 1) out.push("Resists fire");
   if (e.venom === 0) out.push("Immune to poison");
+  if (e.atk) out.push(`${e.atk} attack`);
+  out.push(`${e.gold} gold bounty`, `Costs ${e.leak} ${e.leak === 1 ? "life" : "lives"}`);
   return out;
 }
 
 // `marks`, when given, says which entries the campaign holds locked or new.
-export function fillBook3(root, show, marks = null, turn = () => {}) {
-  const panel = $("compendium").querySelector(".panel"), info = $("book-info");
+// Returns a function that steps through the entries.
+let lastEntry = "";
+export function fillBook3(root, show, marks = null, turn = () => {}, lore = () => "") {
+  const panel = $("compendium"), info = $("book-info"), levels = $("stage-levels");
   const lock = '<img class="book-lock" src="/ui/v3/camp/lock.webp" alt="">';
   const markOf = (enemy, i) => (marks ? (enemy ? marks.foe(i) : marks.tower(i)) : {});
   const entry = (enemy, i, name, key) => {
@@ -232,25 +236,39 @@ export function fillBook3(root, show, marks = null, turn = () => {}) {
       if (own.length) perks = `<p class="book-perks"><b>Perks</b> ${own.join(", ")}</p>`;
     }
     panel.classList.toggle("shut", !!held);
-    info.innerHTML = `<h3>${towerName(i, level)}</h3>${held}<p>${level > 2 ? t.specs[level - 3].blurb : `Tier ${level + 1}. ${t.role}`}</p>${facts([...base, ...range, ...traits(i, d), level ? `Upgrade ${d.cost} gold` : `${d.cost} gold`])}${perks}
-      <div class="book-levels">${[0, 1, 2, 3, 4].map((l) => `<button type="button" data-level="${l}" class="${l === level ? "on" : ""}${l > 2 ? " spec" : ""}${specMark(l).locked ? " shut" : ""}${specMark(l).fresh ? " fresh" : ""}" aria-label="${l > 2 ? t.specs[l - 3].name : `Tier ${l + 1}`}${specMark(l).locked ? ", locked" : ""}" title="${l > 2 ? t.specs[l - 3].name : `Tier ${l + 1}`}"><img src="${pic(`${t.key}-${l}`, 96)}" alt="">${specMark(l).locked ? lock : ""}</button>`).join("")}</div>`;
-    info.querySelectorAll("[data-level]").forEach((b) => { b.onclick = () => { turn(); towerPage(i, +b.dataset.level); }; });
-    show(i, false, level);
+    info.innerHTML = `<h3>${towerName(i, level)}</h3>${held}<p>${level > 2 ? t.specs[level - 3].blurb : `Tier ${level + 1}. ${t.role}`}</p>${facts([...base, ...range, ...traits(i, d), level ? `Upgrade ${d.cost} gold` : `${d.cost} gold`])}${perks}`;
+    const focused = levels.contains(document.activeElement);
+    levels.innerHTML = `${[0, 1, 2, 3, 4].map((l) => `<button type="button" data-level="${l}" class="${l === level ? "on" : ""}${l > 2 ? " spec" : ""}${specMark(l).locked ? " shut" : ""}${specMark(l).fresh ? " fresh" : ""}" aria-label="${l > 2 ? t.specs[l - 3].name : `Tier ${l + 1}`}${specMark(l).locked ? ", locked" : ""}" title="${l > 2 ? t.specs[l - 3].name : `Tier ${l + 1}`}"><img src="${pic(`${t.key}-${l}`, 96)}" alt="">${specMark(l).locked ? lock : ""}</button>`).join("")}`;
+    levels.querySelectorAll("[data-level]").forEach((b) => { b.onclick = () => { turn(); towerPage(i, +b.dataset.level); }; });
+    if (focused) levels.querySelector(".on")?.focus({ preventScroll: true });
+    show(i, false, level, towerName(i, level));
   };
   const foePage = (i) => {
     const e = ROSTER_FOES[i];
     if (marks) { marks.seen("foe", i); refresh(true, i); }
     panel.classList.remove("shut");
-    info.innerHTML = `<h3>${e.name}</h3><p>${e.threat}</p>${facts(foeFacts(e))}<p class="counter"><b>Counter</b> ${e.counter}</p>`;
-    show(i, true, 0);
+    const tale = lore(i);
+    info.innerHTML = `<h3>${e.name}</h3><p>${e.threat}</p>${facts(foeFacts(e))}<p class="counter"><b>Counter</b> ${e.counter}</p>${tale ? `<p class="book-lore">${tale}</p>` : ""}`;
+    show(i, true, 0, e.name);
   };
-  root.querySelectorAll(".entry").forEach((btn) => {
+  const all = [...root.querySelectorAll(".entry")], idOf = (b) => `${b.dataset.enemy}:${b.dataset.kind}`;
+  all.forEach((btn) => {
     btn.onclick = (ev) => {
       if (ev.isTrusted) turn();
-      root.querySelectorAll(".entry.on").forEach((b) => b.classList.remove("on"));
-      btn.classList.add("on");
+      root.querySelectorAll(".entry.on").forEach((b) => { b.classList.remove("on"); b.removeAttribute("aria-current"); });
+      btn.classList.add("on"); btn.setAttribute("aria-current", "true");
+      lastEntry = idOf(btn);
+      // keep the chosen entry in sight within its own strip
+      const r = btn.getBoundingClientRect(), o = root.getBoundingClientRect();
+      if (r.left < o.left || r.right > o.right) root.scrollLeft += r.left - o.left - (o.width - r.width) / 2;
+      if (r.top < o.top || r.bottom > o.bottom) root.scrollTop += r.top - o.top - (o.height - r.height) / 2;
       if (btn.dataset.enemy === "1") foePage(+btn.dataset.kind); else towerPage(+btn.dataset.kind, 0);
     };
   });
-  (root.querySelector(".entry:has(.book-new)") || root.querySelector(".entry")).click();
+  (root.querySelector(".entry:has(.book-new)") || all.find((b) => idOf(b) === lastEntry) || all[0]).click();
+  return (d) => {
+    const i = all.findIndex((b) => b.classList.contains("on"));
+    turn();
+    all[(i + d + all.length) % all.length].click();
+  };
 }

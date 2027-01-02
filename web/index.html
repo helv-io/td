@@ -22,6 +22,8 @@
   <link rel="apple-touch-icon" href="/icons/v3/apple-touch-icon.png">
   <link rel="preload" href="/fonts/grenze.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/book3.css">
+  <link rel="stylesheet" href="/splash3.css">
 </head>
 <body class="v3">
   <canvas id="view" hidden></canvas>
@@ -99,13 +101,35 @@
     <footer class="title-foot"><span id="title-version"></span><a href="/privacy">Privacy</a><a href="/terms">Terms</a></footer>
   </div>
 
-  <div id="compendium" class="overlay" role="dialog" aria-modal="true" aria-label="Compendium" hidden>
-    <div class="panel wide rise book3">
-      <button class="btn btn-round iconbtn" id="btn-close-book" type="button" aria-label="Close" title="Close"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-cancel.webp" alt=""></span><span class="btn-label">Close</span></button>
-      <canvas id="portrait" width="480" height="480"></canvas>
-      <div id="book-info"></div>
-      <div id="compendium-body"></div>
+  <div id="compendium" class="camp-bits" role="dialog" aria-modal="true" aria-label="Compendium" hidden>
+    <div id="stage">
+      <div id="stage-view" role="img" tabindex="-1"><canvas id="portrait" hidden></canvas></div>
+      <div id="stage-wait" aria-hidden="true"><i></i></div>
+      <div id="stage-head">
+        <button type="button" class="c-round" id="stage-prev" aria-label="Previous entry" title="Previous entry"><span class="c-round-frame"><img src="/ui/v3/view/next.webp" alt=""></span></button>
+        <div class="stage-title"><strong id="stage-name"></strong><small><span id="stage-sub"></span><em id="stage-beat" aria-live="off"></em></small></div>
+        <button type="button" class="c-round" id="stage-next" aria-label="Next entry" title="Next entry"><span class="c-round-frame"><img src="/ui/v3/view/next.webp" alt=""></span></button>
+      </div>
+      <div id="stage-corner">
+        <div id="stage-tools" hidden>
+          <button type="button" class="c-round" id="stage-in" aria-label="Zoom in" title="Zoom in"><span class="c-round-frame"><img src="/ui/v3/view/plus.webp" alt=""></span></button>
+          <button type="button" class="c-round" id="stage-out" aria-label="Zoom out" title="Zoom out"><span class="c-round-frame"><img src="/ui/v3/view/minus.webp" alt=""></span></button>
+          <button type="button" class="c-round" id="stage-reset" aria-label="Reset view" title="Reset view"><span class="c-round-frame"><img src="/ui/v3/view/reset.webp" alt=""></span></button>
+        </div>
+        <button type="button" class="c-round" id="stage-full" aria-label="Fullscreen" title="Fullscreen" aria-pressed="false"><span class="c-round-frame"><img src="/ui/v3/view/expand.webp" alt=""></span></button>
+        <button type="button" class="c-round" id="btn-close-book" aria-label="Close" title="Close"><span class="c-round-frame"><img src="/ui/v3/icon-cancel.webp" alt=""></span></button>
+      </div>
+      <div id="stage-bar">
+        <p id="stage-hint"></p>
+        <div id="stage-clips" role="group" aria-label="Animations" hidden></div>
+        <div id="stage-levels" class="book-levels" role="group" aria-label="Tiers" hidden></div>
+      </div>
     </div>
+    <nav id="compendium-body" aria-label="Entries"></nav>
+    <aside id="book-side" aria-label="Details">
+      <button type="button" id="book-fold" aria-expanded="true" aria-controls="book-info" aria-label="Hide details" title="Hide details"><img src="/ui/v3/view/next.webp" alt=""><span>Details</span></button>
+      <div id="book-info"></div>
+    </aside>
   </div>
 
   <div id="map-max" hidden>

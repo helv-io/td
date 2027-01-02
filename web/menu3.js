@@ -3,7 +3,7 @@
 import { setting, setSetting } from "./sync3.js";
 import { accountShown, accountLabel, signedIn } from "./account3.js";
 
-export const VERSION = "3.0.0";
+export const VERSION = "3.1.0";
 export const MAPS = ["Greenvale", "Ironridge", "Frostmere"];
 const MAP_LINES = ["One winding road over a river bridge.", "Two mine roads meet at a gorge bridge.", "A frozen crossroads. Flyers cross the lake."];
 const DIFFS = ["Easy", "Normal", "Hard"];

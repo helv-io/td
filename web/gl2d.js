@@ -8,9 +8,11 @@ layout(location=1) in vec2 aUv;
 layout(location=2) in vec4 aCol;
 layout(location=3) in vec4 aFx;
 uniform vec2 uView;
-out vec2 vUv; out vec4 vCol; out vec4 vFx; flat out float vTint;
+out vec2 vUv; out vec4 vCol; out vec4 vFx; flat out float vTint; flat out float vAlt;
 void main(){
-  vUv=aUv; vCol=aCol; vFx=aFx; vTint=aFx.z;
+  // u shifted by 2 samples the sheet of 3D creatures
+  vAlt=step(1.5,aUv.x);
+  vUv=vec2(aUv.x-2.0*vAlt,aUv.y); vCol=aCol; vFx=aFx; vTint=aFx.z;
   vec2 p=aPos/uView*2.0-1.0;
   gl_Position=vec4(p.x,-p.y,0.0,1.0);
 }`;
@@ -21,14 +23,27 @@ export const TINT = { FROST: 0, BURN: 1, VENOM: 2, RAGE: 3, HOLY: 4, ASH: 5, ARC
 export const tint = (i, k) => (k > 0 ? i + Math.min(k, 0.99) : 0);
 const SPRITE_FS = `#version 300 es
 precision highp float;
-uniform sampler2D uTex;
+uniform sampler2D uTex, uAlt;
 uniform vec3 uGrade;
-in vec2 vUv; in vec4 vCol; in vec4 vFx; flat in float vTint;
+uniform float uRim;
+in vec2 vUv; in vec4 vCol; in vec4 vFx; flat in float vTint; flat in float vAlt;
 out vec4 o;
 const vec3 TINTS[8]=vec3[8](vec3(0.45,0.78,1.0),vec3(1.0,0.5,0.15),vec3(0.5,0.95,0.2),vec3(1.0,0.25,0.12),
   vec3(1.0,0.9,0.55),vec3(0.42,0.4,0.42),vec3(0.75,0.45,1.0),vec3(0.6,1.0,0.6));
 void main(){
-  vec4 t=texture(uTex,vUv);
+  vec4 t;
+  vec2 gx=dFdx(vUv), gy=dFdy(vUv);
+  if(vAlt>0.5){
+    t=textureLod(uAlt,vUv,0.0);
+    if(t.a<0.98 && vFx.w<0.5){
+      // a dark warm rim, as the painted sprites have
+      vec2 e=vec2(uRim);
+      float r=max(max(textureLod(uAlt,vUv+vec2(e.x,0.0),0.0).a,textureLod(uAlt,vUv-vec2(e.x,0.0),0.0).a),
+                  max(textureLod(uAlt,vUv+vec2(0.0,e.y),0.0).a,textureLod(uAlt,vUv-vec2(0.0,e.y),0.0).a));
+      r*=0.7*(1.0-t.a);
+      t+=vec4(vec3(0.13,0.08,0.06)*r,r);
+    }
+  } else t=textureGrad(uTex,vUv,gx,gy);
   float a=t.a*vCol.a;
   if(a<0.004) discard;
   vec3 c=t.rgb*vCol.rgb;
@@ -91,6 +106,7 @@ export class Batch {
     this.calls = 0;
     this.grade = [1, 1, 1];
     this.view = [1, 1];
+    this.alt = null; this.rim = 0;
     this.vao = gl.createVertexArray();
     gl.bindVertexArray(this.vao);
     this.vbo = gl.createBuffer();
@@ -147,6 +163,11 @@ export class Batch {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     gl.uniform1i(this.prog.u.uTex, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.alt || this.tex);
+    gl.uniform1i(this.prog.u.uAlt, 1);
+    gl.uniform1f(this.prog.u.uRim, this.rim);
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.data, 0, this.n * 4 * STRIDE);
