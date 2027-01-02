@@ -176,7 +176,7 @@ function refreshHud() {
     $("btn-guard").classList.toggle("poor", hud.gold < 35 || world?.ward > 0);
   }
   paintInspect(hud);
-  board.setBuildGrid(hud.selectedKind >= 0 || !!ghost || teaching());
+  board.setBuildGrid(hud.selectedKind >= 0 || !!ghost || (teaching() && lessonOf === "tower"));
 
   if ((hud.phase === 1 || hud.phase === 2) && !ended) {
     // let the last blow be seen before the tally covers it
@@ -610,7 +610,7 @@ function onKey(ev) {
 
 // ---------- tools: building, Meteor and Rally ----------
 // `tool` is what the hand holds: { def, type, kind, how, at, world }.
-let ghost = null, pendingPlot = null, aimingMeteor = false, rallying = false, tipText = "", tool = null, mouseAt = null, toldPlot = false, droppedAt = -1e9;
+let lessonOf = "", ghost = null, pendingPlot = null, aimingMeteor = false, rallying = false, tipText = "", tool = null, mouseAt = null, toldPlot = false, droppedAt = -1e9;
 const COIN = '<img src="/ui/v3/icon-coin.webp" alt="">';
 
 function refuse(msg) { sfx("invalid"); showToast(msg); }
@@ -737,6 +737,7 @@ const handleOf = (def) => {
       if (!s) return;
       sfx("click");
       showToast(tipText = def.lesson(), 3000);
+      lessonOf = def.type;
       teachDrag(def.btn(), board.screenAt(s.x, s.z), (x, y) => { if (tool) return; if (x == null) def.unshow(); else def.show(x, y, null, true); }, def.icon());
       def.taught?.();
     },

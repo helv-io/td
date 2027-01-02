@@ -39,13 +39,16 @@ self.onmessage = async ({ data: { id, layout, name, detail, scale } }) => {
     const A = L.AREA, cx = A.x + A.w / 2, cz = A.y + A.h / 2, N = 96, R = 4.6 * Math.max(A.w, A.h) / 2;
     const outer = new Float32Array(N * N);
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) outer[j * N + i] = land.outer(cx + ((i / (N - 1)) * 2 - 1) * R, cz + ((j / (N - 1)) * 2 - 1) * R);
+    // Plain pixels go back. Some browsers show the ground of an earlier land
+    // when bitmaps of the same size are uploaded one after another.
+    const raw = (w, h, d) => { const a = new Uint8Array(d.buffer, d.byteOffset, d.length); moved.push(a.buffer); return { w, h, raw: a }; };
     const tex = {};
-    for (const k of ["cliff", "woods", "water"]) tex[k] = await createImageBitmap(paint.tex[k].c);
-    const image = paint.image.transferToImageBitmap();
+    for (const k of ["cliff", "woods", "water"]) { const t = paint.tex[k]; tex[k] = raw(t.w, t.h, t.d.slice()); }
+    const c = paint.image, image = raw(c.width, c.height, c.getContext("2d").getImageData(0, 0, c.width, c.height).data);
     const out = {
       ...plain, spec: { pools: land.spec.pools, seed: land.spec.seed }, water: grid(water), outer: { a: outer, n: N, cx, cz, r: R },
     };
-    self.postMessage({ id, land: out, paint: { ...paint, image, tex } }, [image, ...Object.values(tex), ...new Set(moved), water.a.buffer, outer.buffer]);
+    self.postMessage({ id, land: out, paint: { ...paint, image, tex } }, [...new Set(moved), water.a.buffer, outer.buffer]);
   } catch (err) {
     self.postMessage({ id, error: String(err?.message || err) });
   }

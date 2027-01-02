@@ -183,8 +183,6 @@ export class Scout {
     this.gl.activeTexture(this.gl.TEXTURE0);
     sc.build(land, paint, lo ? "low" : full && q === "high" ? "high" : "medium");
     for (const m of sc.marks) m.up = m.h - land.walk(m.x, m.y);
-    paint.image.close?.();
-    for (const k in paint.tex) paint.tex[k].c.close?.();
     const L = { map: v.map, v, land, full, held: this.hold(), cache: null, walkers: [] };
     this.cur = L; this.land = land;
     this.lands.set(v.map, L);
