@@ -8,6 +8,8 @@ import { ACT, questId } from "./wire3.js";
 import { newSeed, runFromQuery, runRecord } from "./run3.js";
 import { DOCK_ORDER, towerFacts } from "./ui3.js";
 import * as P from "./progress3.js";
+import { accountChip, accountButton, accountLine, accountShown, accountLabel, signedIn, accountActs, mountAccount, paintAccount, warmAccount } from "./account3.js";
+import { refresh as refreshSync } from "./sync3.js";
 
 const $ = (id) => document.getElementById(id);
 const ic = (n) => `/ui/v3/camp/${n}.webp`;
@@ -79,7 +81,6 @@ export function buildCamp(handlers) {
   });
   window.addEventListener("keydown", onKey, true);
   window.addEventListener("resize", () => { if (!screens.realm.hidden) fitRealm(true); });
-  window.addEventListener("storage", (ev) => { if (ev.key === P.SAVE_KEY) { save = P.loadProgress(); repaint(); } });
 
   // in battle: which fight this is
   const chip = document.createElement("button");
@@ -95,7 +96,7 @@ export function buildCamp(handlers) {
   reset.textContent = "Reset campaign";
   $("btn-settings-close").before(reset);
   reset.onclick = () => {
-    if (!reset.dataset.sure) { reset.dataset.sure = "1"; reset.textContent = "Erase all progress?"; return; }
+    if (!reset.dataset.sure) { reset.dataset.sure = "1"; reset.textContent = signedIn() ? "Erase on every device?" : "Erase all progress?"; return; }
     save = P.resetProgress(save);
     disarmReset();
     reset.textContent = "Campaign reset";
@@ -103,6 +104,10 @@ export function buildCamp(handlers) {
     repaint();
   };
   $("btn-settings-close").addEventListener("click", disarmReset);
+  const acct = document.createElement("button");
+  acct.id = "btn-account"; acct.type = "button"; acct.className = "btn btn-pill play"; acct.hidden = true;
+  acct.onclick = () => { $("btn-settings-close").click(); H.sfx("click"); openAccount(); };
+  document.querySelector("#settings .screen-ribbon").after(acct);
   const back = document.createElement("button");
   back.type = "button"; back.id = "btn-maps-back"; back.className = "c-round"; back.setAttribute("aria-label", "Back");
   back.innerHTML = `<span class="c-round-frame">${img(ic("back"))}</span>`;
@@ -138,6 +143,7 @@ function show(name) {
   closeDialog();
   document.body.classList.toggle("in-menu", !!name);
   if (name !== "realm") stopFx();
+  if (name) refreshSync();
 }
 export function hideCamp() {
   show(null);
@@ -147,11 +153,57 @@ export function hideCamp() {
 export const inCampMenu = () => document.body.classList.contains("in-menu");
 function repaint() {
   if (!screens.modes) return;
-  if (!screens.modes.hidden) paintModes();
+  if (!screens.modes.hidden) paintModes(true);
   if (!screens.realm.hidden) paintRealm();
   if (!screens.armory.hidden) paintArmory();
   if (dialog?.paint) dialog.paint();
+  paintAccount();
 }
+
+// Progress changed underneath: synced from another device or another tab.
+export function reloadProgress() {
+  const was = P.cleared(save), gen = save.gen;
+  save = P.loadProgress();
+  if (!battle && (save.gen !== gen || P.cleared(save) !== was)) {
+    focusAt = null; opened = -1;
+    if (dialog && screens.dialog.matches(".stage-intro") && pick.i > P.cleared(save)) closeDialog();
+    repaint();
+    if (!screens.realm.hidden) fitRealm(false);
+  } else {
+    repaint();
+    if (!screens.realm.hidden && still()) drawFx(0);
+  }
+}
+
+// ---------- account ----------
+function openAccount() {
+  if (!accountShown()) return;
+  closeDialog();
+  returnFocus = document.activeElement;
+  screens.dialog.className = "camp c-modal acct";
+  screens.dialog.setAttribute("aria-label", "Account");
+  dialog = { closed: mountAccount(screens.dialog, { sfx: H.sfx, buzz: H.buzz, close: closeDialog, reload: H.reload }, `${closeBtn}<div class="stage-head">${ribbon("Account")}</div>`) };
+  (screens.dialog.querySelector(".c-go") || screens.dialog.querySelector(".c-close")).focus({ preventScroll: true });
+}
+export function accountChanged() {
+  if (!screens.modes) return;
+  const swap = (sel, html) => {
+    const el = document.querySelector(sel);
+    if (!el || el._html === html) return;
+    const held = el.contains(document.activeElement);
+    el._html = html; el.innerHTML = html;
+    if (held) el.firstElementChild?.focus({ preventScroll: true });
+  };
+  swap(".acct-slot", accountChip());
+  swap(".acct-slot-round", accountButton());
+  swap(".acct-slot-line", accountLine());
+  screens.modes.classList.toggle("has-acct", accountShown());
+  if (accountShown() && $("btn-account").hidden) warmAccount();
+  $("btn-account").hidden = !accountShown();
+  $("btn-account").textContent = accountLabel();
+  paintAccount();
+}
+Object.assign(onAct, accountActs, { account: () => openAccount() });
 
 Object.assign(onAct, {
   back: () => {
@@ -192,10 +244,12 @@ export function openModes() {
   paintModes();
   loadImage("/assets/v3/realm/world.webp").catch(() => {});
 }
-function paintModes() {
+function paintModes(again = false) {
   const n = P.cleared(save), r = runRecord();
   const camp = !save.stats.plays ? "Begin the march" : n >= STAGES.length ? (save.stats.legendWins ? `Legendary won ${save.stats.legendWins}x` : "Legendary awaits") : `Stage ${n + 1}: ${STAGES[n].name}`;
   const run = r.runs ? `Best: wave ${r.wave}` : "No runs yet";
+  screens.modes.classList.toggle("again", again);
+  screens.modes.classList.toggle("has-acct", accountShown());
   screens.modes.innerHTML = `<div class="modes-sky"></div>
     <div class="modes-inner">
       ${ribbon("Choose your path")}
@@ -217,6 +271,7 @@ function paintModes() {
         ${button("quick", `${img(ic("heroic"))}Quick Play`, "wood")}
         ${round("book", "/ui/v3/icon-book.webp", "Compendium")}
         ${round("settings", ic("gear"), "Settings")}
+        <div class="acct-slot">${accountChip()}</div>
       </nav>
     </div>
     <div class="c-corner">${round("back", ic("back"), "Back")}</div>`;
@@ -225,9 +280,8 @@ function paintModes() {
 // ---------- run entry ----------
 const runPick = { diff: 1, depth: 0, seed: "" };
 function openRun() {
-  const r = runRecord();
   const seg = (act, cur, opts) => `<div class="c-seg" role="group">${opts.map(([v, name]) => `<button type="button" data-act="${act}" data-v="${v}" class="${v === cur ? "on" : ""}" aria-pressed="${v === cur}">${name}</button>`).join("")}</div>`;
-  openDialog("run-setup", "Run", () => `<div class="c-panel run-panel">${closeBtn}
+  openDialog("run-setup", "Run", () => { const r = runRecord(); if ($("run-seed")) runPick.seed = $("run-seed").value; return `<div class="c-panel run-panel">${closeBtn}
     <div class="run-art">${img("/assets/v3/realm/mode-run.webp")}</div>
     <div class="run-body">
       <h2>Run</h2>
@@ -239,7 +293,7 @@ function openRun() {
       <div class="run-seed"><input id="run-seed" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Random" value="${runPick.seed.replace(/[^\w -]/g, "")}"><button type="button" class="c-round" data-act="rdice" aria-label="Roll a seed" title="Roll a seed"><span class="c-round-frame">${img(ic("dice"))}</span></button></div>
       <div class="run-stats">${r.runs ? `<span><b>${r.wave}</b>best wave</span><span><b>${r.score}</b>best score</span><span><b>${r.runs}</b>${r.runs === 1 ? "run" : "runs"}</span>` : `<span>Only your best wave and score are kept.</span>`}</div>
       ${button("rgo", "Begin run", "blue c-go")}
-    </div></div>`);
+    </div></div>`; });
   const keep = () => { runPick.seed = $("run-seed")?.value ?? runPick.seed; };
   const again = (act, v) => { keep(); dialog.paint(); screens.dialog.querySelector(`[data-act="${act}"][data-v="${v}"]`)?.focus(); };
   onAct.rdiff = (b) => { runPick.diff = +b.dataset.v; again("rdiff", b.dataset.v); };
@@ -411,6 +465,7 @@ function paintRealm() {
       <button type="button" class="c-btn c-blue armory-btn${can ? " glow" : ""}" data-act="armory"><span>${img(ic("armory"))}Armory</span>${can ? `<b class="c-badge" aria-label="${can} upgrades affordable">${can}</b>` : ""}</button>
       ${round("book", "/ui/v3/icon-book.webp", "Compendium", save.fresh.length ? 'data-new="1"' : "")}
       ${round("settings", ic("gear"), "Settings")}
+      <span class="acct-slot-round">${accountButton()}</span>
     </nav>`;
 }
 
@@ -744,6 +799,7 @@ export function questEnds(hud) {
       <li class="sum"><span>${img(ic("renown"))}Renown</span><b data-count="${total}">+${total}</b></li>
     </ul>
     ${!won && !can ? `<p class="c-sub">Renown is yours to keep. Spend it in the Armory.</p>` : ""}
+    <div class="acct-slot-line">${accountLine()}</div>
     <div class="c-row">${acts}</div></div>`;
   screens.spoils.hidden = false;
   spoilsAt = performance.now();
@@ -977,4 +1033,4 @@ export function bookMarks() {
 export function bookClosed() { if (!screens.realm.hidden) paintRealm(); }
 
 // Test hook: `?test` exposes the campaign to scripted checks.
-export const campDebug = { get save() { return save; }, set(raw) { save = P.saveProgress(P.clean(raw)); focusAt = null; repaint(); }, fight, reveal: (list) => revealAll(list, () => {}), openRealm, openArmory, openStage, openLegend, openModes };
+export const campDebug = { get save() { return save; }, set(raw) { save = P.saveProgress(P.clean(raw)); focusAt = null; repaint(); }, fight, reveal: (list) => revealAll(list, () => {}), openRealm, openArmory, openStage, openLegend, openModes, openAccount };

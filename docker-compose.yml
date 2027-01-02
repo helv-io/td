@@ -3,4 +3,12 @@ services:
     image: ghcr.io/helv-io/td:latest
     ports:
       - "8080:80"
+    environment:
+      # OAuth web client id. Leave empty to play without sign-in.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+    volumes:
+      - td-data:/data
     restart: unless-stopped
+
+volumes:
+  td-data:

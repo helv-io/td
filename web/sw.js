@@ -1,4 +1,4 @@
-const VERSION = "td-v3.0.0-m4";
+const VERSION = "td-v3.0.0-m5";
 const CACHE = `td-cache-${VERSION}`;
 const PRECACHE = [
   "/",
@@ -89,6 +89,14 @@ const PRECACHE = [
   "/camp3.js",
   "/campdefs.js",
   "/progress3.js",
+  "/merge3.js",
+  "/sync3.js",
+  "/account3.js",
+  "/assets/v3/realm/chronicle.webp",
+  "/ui/v3/camp/dove.webp",
+  "/ui/v3/camp/key.webp",
+  "/ui/v3/camp/knight.webp",
+  "/ui/v3/camp/guest.webp",
   "/assets/v3/kit/winter.webp",
   "/assets/v3/realm/armory.webp",
   "/assets/v3/realm/legend.webp",
@@ -560,6 +568,9 @@ self.addEventListener("message", (event) => {
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
+  // accounts and sync always go to the network, and so does Google sign-in
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
   event.respondWith(
     caches.match(req).then((hit) => {
       const fetched = fetch(req).then((res) => {

@@ -3,6 +3,8 @@ import { Previews } from "./preview3.js";
 import { ROSTER_FOES, ROSTER_TOWERS } from "./roster.js";
 import { readWorld3, readHud3, ACT, FOE, ABILITY, GEN_MAP, QUEST_MAP } from "./wire3.js";
 import * as camp from "./camp3.js";
+import { noteSaved } from "./progress3.js";
+import { startSync, setting, setSetting } from "./sync3.js";
 import { runFromQuery, newSeed, runUrl, locked, buildRunUi, resetRunUi, hideRunUi, runCue, nextCue, paintRunUi, recordRun } from "./run3.js";
 import { ui3Ready, towers3, foes3, towerName, stats3, buildDock, buildInspect, paintInspect3, paintPreview3, resetPreview3, fillBook3, clearBook3 } from "./ui3.js";
 import { unlockAudioBus, playSfxBus, playMusicTrack, playStinger, setSfxGain, setMusicGain } from "./audio.js";
@@ -107,7 +109,7 @@ let hitStop = 0;
 function unlockAudio() {
   if (audioUnlocked) return;
   audioUnlocked = true;
-  unlockAudioBus().then(() => playMusic("menu")).catch(() => {});
+  unlockAudioBus().then(() => { setSfxGain(muted ? 0 : 1); playMusic("menu"); }).catch(() => {});
 }
 function applyMusicGain() {
   setMusicGain(muted ? 0 : musicVol * musicScale);
@@ -233,6 +235,7 @@ function parseWorld(bytes) {
   }
   if (seenDirty) {
     saveJSON(book === seen3 ? "td.compendium.v3" : "td.compendium.v2", book);
+    if (book === seen3) noteSaved();
     seenDirty = false;
     if (book === seen3 ? seen3.towers.length >= ROSTER_TOWERS.length && seen3.enemies.length >= ROSTER_FOES.length : seen.towers.length >= 5 && seen.enemies.length >= 6) unlockAch("book");
   }
@@ -590,9 +593,7 @@ async function startGame(map, diff, seed, setup = []) {
   stingerPlayed = false;
   playMusic(biomeOf(map >= QUEST_MAP && camp.questMusic() >= 0 ? camp.questMusic() : map), 1);
   if (handle) wasm.td_destroy(handle);
-  const endless = document.getElementById("opt-endless")?.getAttribute("aria-checked") === "true" ? 4 : 0;
-  if (endless) localStorage.setItem("td.endless", "1");
-  else localStorage.setItem("td.endless", "0");
+  const endless = setting("endless") ? 4 : 0;
   const query = new URLSearchParams(location.search);
   const sandbox = query.has("test") && query.has("sandbox") ? 8 : 0;
   handle = wasm.td_create(map, diff | endless | sandbox, seed ?? (Date.now() & 0xffffffff) >>> 0);
@@ -968,7 +969,9 @@ function paintSimToggles() {
 function hideRangeHint() {
   const hint = document.getElementById("range-hint");
   if (hint) hint.hidden = true;
+  if (localStorage.getItem("td.rangehint.v1") === "1") return;
   localStorage.setItem("td.rangehint.v1", "1");
+  noteSaved();
 }
 
 function showRangeHint() {
@@ -1313,25 +1316,15 @@ function bindUi() {
     paintAchievements();
     document.getElementById("settings").hidden = false;
   };
-  if (localStorage.getItem("td.endless") === "1") {
-    const box = document.getElementById("opt-endless");
-    box.setAttribute("aria-checked", "true");
-    box.classList.add("on");
-  }
   document.getElementById("btn-settings-close").onclick = () => { document.getElementById("settings").hidden = true; };
-  document.getElementById("opt-endless").onclick = () => {
-    const box = document.getElementById("opt-endless");
-    const on = box.getAttribute("aria-checked") !== "true";
-    box.setAttribute("aria-checked", on ? "true" : "false");
-    box.classList.toggle("on", on);
-  };
-  paintShakeToggle();
+  document.getElementById("opt-endless").onclick = () => { setSetting("endless", !setting("endless")); paintSettings(); };
+  document.getElementById("opt-sound").onclick = () => { setSetting("sound", !setting("sound")); paintSettings(); };
   document.getElementById("opt-shake").onclick = () => {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const on = localStorage.getItem("td.shake") !== "0";
-    localStorage.setItem("td.shake", on ? "0" : "1");
+    setSetting("shake", !setting("shake"));
     paintShakeToggle();
   };
+  paintSettings();
   document.getElementById("btn-aim").onclick = () => wasm.td_action(handle, 11, 0);
   document.getElementById("btn-meteor").onclick = () => {
     endRally();
@@ -1468,16 +1461,25 @@ function bindUi() {
     settings: () => document.getElementById("btn-settings").click(),
     book: () => { fillCompendium(); document.getElementById("compendium").hidden = false; },
     sfx: (name) => playSfx(name),
+    reload: reloadGame,
     buzz,
   });
+  startSync({
+    changed: () => camp.accountChanged(),
+    applied: () => {
+      const book = loadJSON("td.compendium.v3", { towers: [], enemies: [] });
+      seen3.towers = book.towers || []; seen3.enemies = book.enemies || [];
+      paintSettings();
+      paintMapDifficulty();
+      if (!document.getElementById("maps").hidden) syncMapCarousel();
+      if (!document.getElementById("settings").hidden) paintAchievements();
+      if (localStorage.getItem("td.hint.v1") && !aimingMeteor && !rallying) document.getElementById("hint").hidden = true;
+      camp.reloadProgress();
+    },
+  });
+  camp.accountChanged();
   if (new URLSearchParams(location.search).has("test")) window.__camp = camp.campDebug;
-  document.getElementById("btn-mute").onclick = () => {
-    muted = !muted;
-    setSfxGain(muted ? 0 : 1);
-    applyMusicGain();
-    document.getElementById("btn-mute").querySelector(".btn-label").textContent = muted ? "Muted" : "Sound";
-    document.getElementById("btn-mute").classList.toggle("muted", muted);
-  };
+  document.getElementById("btn-mute").onclick = () => { setSetting("sound", !setting("sound")); paintSettings(); };
   const cycleQuality = () => {
     const order = ["high", "medium", "low"];
     const next = order[(order.indexOf(board.quality) + 1) % 3];
@@ -1502,6 +1504,23 @@ function bindUi() {
   window.addEventListener("resize", () => board.resize());
 }
 
+// Takes up a waiting update, if there is one, and reloads.
+async function reloadGame() {
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    if (reg && !reg.waiting) await Promise.race([reg.update(), new Promise((r) => setTimeout(r, 4000))]).catch(() => {});
+    const next = reg?.waiting || reg?.installing;
+    if (next) {
+      navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true });
+      const skip = () => { if (next.state === "installed") next.postMessage("skipWaiting"); };
+      next.addEventListener("statechange", skip); skip();
+      setTimeout(() => location.reload(), 8000);
+      return;
+    }
+  } catch { /* reload anyway */ }
+  location.reload();
+}
+
 async function registerSW() {
   if (!("serviceWorker" in navigator)) return;
   const reg = await navigator.serviceWorker.register("/sw.js");
@@ -1516,7 +1535,21 @@ async function registerSW() {
 
 function shakeAllowed() {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
-  return localStorage.getItem("td.shake") !== "0";
+  return setting("shake");
+}
+
+function paintSettings() {
+  for (const name of ["endless", "sound"]) {
+    const box = document.getElementById(`opt-${name}`), on = setting(name);
+    box.setAttribute("aria-checked", on ? "true" : "false");
+    box.classList.toggle("on", on);
+  }
+  muted = !setting("sound");
+  setSfxGain(muted ? 0 : 1);
+  applyMusicGain();
+  document.getElementById("btn-mute").querySelector(".btn-label").textContent = muted ? "Muted" : "Sound";
+  document.getElementById("btn-mute").classList.toggle("muted", muted);
+  paintShakeToggle();
 }
 
 function paintShakeToggle() {
@@ -1711,6 +1744,7 @@ function recordWin(hud) {
   paintMapDifficulty();
   const wins = Number(localStorage.getItem("td.wins") || 0) + 1;
   localStorage.setItem("td.wins", String(wins));
+  noteSaved();
   unlockAch("hold");
   if (stars >= 3) unlockAch("stars");
   document.querySelectorAll(".map-card").forEach((card) => {
@@ -1775,6 +1809,7 @@ function achDone(id) {
 function unlockAch(id) {
   if (achDone(id)) return;
   localStorage.setItem(`td.ach.${id}`, "1");
+  noteSaved();
   const row = ACHIEVEMENTS.find((item) => item.id === id);
   if (row) showToast(row.label.replace(/:.*$/, " unlocked"));
 }
@@ -1837,6 +1872,7 @@ function advanceTutorial() {
 
 function finishTutorial() {
   localStorage.setItem("td.hint.v1", "1");
+  noteSaved();
   document.getElementById("hint").hidden = true;
 }
 

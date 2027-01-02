@@ -10,6 +10,9 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
       - name: Install toolchain
         run: |
           sudo apt-get update
@@ -24,6 +27,7 @@ jobs:
         run: |
           python3 tools/check_assets.py
           blood test --all-reaching
+          node --test server/*.test.mjs
       - name: Build WASM and assets
         run: |
           python3 tools/gen_art.py
@@ -31,3 +35,5 @@ jobs:
           blood build --target wasm32-unknown-unknown --emit cdylib -o web/td.wasm
       - name: Build image
         run: docker build -t td:ci .
+      - name: Smoke test image
+        run: sh tools/smoke.sh td:ci

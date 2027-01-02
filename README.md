@@ -1,6 +1,6 @@
 # td
 
-Tower defense written in Blood, compiled to WebAssembly, and shipped as a static PWA.
+Tower defense written in Blood, compiled to WebAssembly, and shipped as a PWA in one container image. Sign in with Google is optional and syncs progress between devices.
 
 ## Run
 
@@ -8,7 +8,7 @@ Tower defense written in Blood, compiled to WebAssembly, and shipped as a static
 docker compose up
 ```
 
-The compose file pulls `ghcr.io/helv-io/td:latest` and publishes port 8080. Open `http://localhost:8080`. Health is `GET /healthz`.
+The compose file pulls `ghcr.io/helv-io/td:latest` and publishes port 8080. Open `http://localhost:8080`. Health is `GET /healthz`. To turn on sign-in, run `GOOGLE_CLIENT_ID=... docker compose up`. See [Google sign-in and sync](#google-sign-in-and-sync).
 
 To build locally:
 
@@ -23,7 +23,7 @@ Choose Campaign or Run on the mode select screen. Quick Play, below them, offers
 
 Place towers on the build plots beside the road. Call a wave early for bonus gold. Upgrade or sell a selected tower. A tower at tier three chooses one of two specializations. Barracks send soldiers to hold the road, and Rally moves them. A selected tower cycles First, Last, Strong, Close, and Weak targeting. Meteor asks for a tap on the road, strikes that spot, and breaks a monster's windup. Guard shields towers for ten seconds and, once every five waves, mends up to three lives, never past the starting count. In Quick Play the Endless setting keeps the waves coming after wave 20. The compendium lists every tower and monster with its counter. Keyboard: `W A S D` pan, `+ -` zoom, `U` upgrade, `Enter` call wave, `Space` pause, `Esc` cancel.
 
-Progress and settings live in `localStorage` and work offline. Campaign progress is stored under `td.campaign.v1`, Run records under `td.run.v1`, and Quick Play stars under `td.stars.*`. **Reset campaign** in Settings erases campaign progress.
+Progress and settings live in `localStorage` and work offline. Campaign progress is stored under `td.campaign.v1`, Run records under `td.run.v1`, and Quick Play stars under `td.stars.*`. Signing in syncs them across devices. **Reset campaign** in Settings erases campaign progress, on every device when signed in.
 
 ### Campaign and Legendary
 
@@ -62,6 +62,9 @@ v3 tower and monster stats and each map's waves live in `tools/gen_roster.py`. P
 | `sweep.blood` | Win rate sweep: `blood run --release main`, or `blood run --release main -- runs 12` for endless runs |
 | `web/camp3.js` | Mode select, overworld, stage intros, Armory, and unlock reveals |
 | `web/progress3.js` | Campaign progress storage |
+| `web/merge3.js` | Rules for merging two copies of a player's progress, shared with the server |
+| `web/sync3.js`, `web/account3.js` | Sync client and the account dialog |
+| `server/` | Sign-in and progress service, with its tests |
 
 Campaign sweeps take the number of simulated plays:
 
@@ -76,21 +79,68 @@ blood run --release main -- career 16 250            # pacing over 16 careers of
 
 Painted map layouts live in `tools/art/layouts/`. After editing one, run `python3 tools/art/gen_layout.py`. `tools/art/kit.py` builds the kit for generated maps and `tools/art/menu.py` prepares the campaign menu art. The other scripts in `tools/art/` prepare art offline and need numpy, scipy, pillow, and opencv.
 
-## Google sign-in (planned)
+## Google sign-in and sync
 
-Sign in with Google and synced progress arrive in milestone 5. The current image is static and reads no environment variables. You can create the OAuth client now.
+Players can sign in with Google from mode select, the overworld, or Settings. Campaign progress, unlocks, Run records, Quick Play stars, achievements, and settings then follow them to every device. The game keeps working offline and syncs when it reconnects. Signed-out play stays on the device.
 
-In the Google Cloud console, create an OAuth client of type **Web application**.
+### Deployment
+
+The same image serves the game and the API under `/api/` on port 80.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `GOOGLE_CLIENT_ID` | empty | OAuth client id, ending in `.apps.googleusercontent.com`. Empty turns sign-in off and hides it in the game. |
+| `DATA_DIR` | `/data` | Directory for the SQLite database `td.sqlite`. |
+| `SESSION_DAYS` | `180` | Days a device stays signed in without opening the game, from 1 to 400. |
+
+| Volume | Holds |
+| --- | --- |
+| `/data` | `td.sqlite`, with all synced progress and sessions. A few kilobytes per player. |
+
+```sh
+docker run -d --name td --restart unless-stopped \
+  -p 8080:80 \
+  -e GOOGLE_CLIENT_ID=1234567890-abc.apps.googleusercontent.com \
+  -v td-data:/data \
+  ghcr.io/helv-io/td:latest
+```
+
+No client secret or session key is needed. `GOOGLE_CLIENT_ID` is public by design.
+
+- Serve the site over HTTPS. The container speaks plain HTTP, so put it behind a TLS proxy that forwards every path, `/api/` included, to port 80. Do not cache `/api/`. The cookie is marked `Secure` from the browser's `Origin`, or from `X-Forwarded-Proto: https`.
+- The container needs outbound HTTPS to `www.googleapis.com` to fetch Google's signing keys.
+- The service runs as uid and gid 10001 and takes ownership of `DATA_DIR` at start, so a named volume or a bind mount both work. Without a volume, progress is lost when the container is replaced, and the log warns about it.
+- Run one replica per volume.
+- To back up, stop the container and copy `td.sqlite`.
+- If `GOOGLE_CLIENT_ID` is set and the database cannot be opened, the container exits with the reason in its log.
+
+Check a deployment with `curl https://td.helv.io/api/session`. It should return your client id.
+
+### OAuth client
+
+In the Google Cloud console, under Google Auth Platform, create an OAuth client of type **Web application**.
 
 | Setting | Value |
 | --- | --- |
 | Authorized JavaScript origins | `https://td.helv.io` |
 | Authorized JavaScript origins, optional, for local testing | `http://localhost` and `http://localhost:8080` |
 | Authorized redirect URIs | None. Leave empty. |
-| Authorized domain on the consent screen | `helv.io` |
+| Authorized domain on the Branding page | `helv.io` |
 | Scopes | The defaults (`openid`, `email`, `profile`). Add nothing. |
+| Audience | External, with publishing status **In production**, so that any Google account can sign in. |
 
-No redirect URI or client secret is needed, because the button returns an ID token to a JavaScript callback and the server only verifies it. The deployment will read `GOOGLE_CLIENT_ID` and mount a volume for the SQLite database. The full list of variables will be documented here when the backend lands.
+No redirect URI or client secret is needed. Google's button hands an ID token to the page, and the server verifies its signature, issuer, audience, and expiry before opening a session of its own.
+
+### What is stored
+
+The server keeps the Google account id (`sub`), game progress, and hashed session tokens. The player's name and email address are shown in the game and kept only in that browser. Google's script loads only when a player opens the sign-in dialog.
+
+### Tests
+
+```sh
+node --test server/*.test.mjs   # Node 24 or newer, no packages to install
+docker build -t td:ci . && sh tools/smoke.sh td:ci
+```
 
 ## Credits
 

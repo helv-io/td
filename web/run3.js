@@ -3,6 +3,7 @@
 import { ROSTER_TOWERS, ROSTER_FOES, BOONS, WEATHER, AFFIXES } from "./roster.js";
 import { towerIconUrl } from "./art3.js";
 import { OFFER_TOWER, GEN_MAP } from "./wire3.js";
+import { noteSaved } from "./progress3.js";
 
 const $ = (id) => document.getElementById(id);
 const boonIcon = (b) => `/ui/v3/boons/${BOONS[b].icon}.webp`;
@@ -162,6 +163,7 @@ export function recordRun(hud) {
   const record = hud.wave > best.wave;
   best = { wave: Math.max(best.wave, hud.wave), score: Math.max(best.score, hud.run.score), runs: best.runs + 1 };
   localStorage.setItem("td.run.v1", JSON.stringify(best));
+  noteSaved();
   $("banner-title").textContent = `Fell on wave ${hud.wave}`;
   $("banner-tally").textContent = `Score ${hud.run.score}. ${record && best.runs > 1 ? "A new best!" : `Best: wave ${best.wave}.`}`;
   $("banner-tally").hidden = false;

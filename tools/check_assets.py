@@ -55,12 +55,19 @@ def main():
     errors += [f"missing boon icon {b[1]}" for b in kitdefs.BOONS if not os.path.isfile(f"{WEB}/ui/v3/boons/{b[1]}.webp")]
     errors += [f"missing weather icon {w[0]}" for w in kitdefs.WEATHER[1:] if not os.path.isfile(f"{WEB}/ui/v3/weather-{w[0]}.webp")]
 
-    camp = read("web/camp3.js")
+    camp = read("web/camp3.js") + read("web/account3.js")
     icons = {u["key"] for u in campdefs.UPGRADES if not u["branch"]}
     icons |= set(re.findall(r'ic\("([\w-]+)"\)', camp)) | set(re.findall(r'icon: "([\w-]+)"', camp))
     errors += [f"missing campaign icon {k}" for k in sorted(icons) if not os.path.isfile(f"{WEB}/ui/v3/camp/{k}.webp")]
     errors += [f"missing stage art {s['key']}" for s in campdefs.STAGES if not os.path.isfile(f"{WEB}/assets/v3/realm/stages/{s['key']}.webp")]
     errors += [f"missing menu art {u}" for u in sorted(set(re.findall(r'(/assets/v3/realm/[\w-]+\.webp)', camp + read("web/styles.css")))) if not os.path.isfile(WEB + u)]
+
+    shared = read("web/merge3.js")
+    listed_ach = re.findall(r'"(\w+)"', re.search(r"ACHIEVEMENTS = \[(.*?)\]", shared).group(1))
+    if listed_ach != re.findall(r'\{ id: "(\w+)", label:', read("web/game.js")):
+        errors.append("ACHIEVEMENTS in web/merge3.js and web/game.js differ")
+    if re.findall(r'"(\w+)"', re.search(r"MAP_KEYS = \[(.*?)\]", shared).group(1)) != re.findall(r'id: "(\w+)"', art):
+        errors.append("MAP_KEYS in web/merge3.js and the maps in web/art3.js differ")
 
     rules = read("campaign.blood")
     const = lambda name: float(re.search(rf"const {name}: \w+ = ([\d.]+)", rules).group(1))

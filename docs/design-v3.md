@@ -13,7 +13,7 @@ TD v3 turns the game into a hand-painted medieval fantasy tower defense. This do
 | 5 | Sign in with Google, the progress store in the container, and sync across devices |
 | 6 | Audio, UI polish, removal of the v2 rules and renderer, v3.0.0 release |
 
-Each report closes with desktop and phone screenshots. Milestone 3 shows every map, generated maps, and a boon pick. Milestone 4 shows mode select, the overworld, a stage intro, the upgrade screen, an unlock reveal, and a Legendary battle. Milestone 5 shows the Google sign-in state.
+Each report closes with desktop and phone screenshots. Milestone 3 shows every map, generated maps, and a boon pick. Milestone 4 shows mode select, the overworld, a stage intro, the upgrade screen, an unlock reveal, and a Legendary battle. Milestone 5 shows the signed-out, sign-in, and synced states.
 
 All three maps run the v3 roster and battle rules in `battle.blood`.
 
@@ -351,7 +351,7 @@ Clearing Frostmere opens Legendary: fifteen waves and 15 lives. Every attempt dr
 
 Quick Play offers the original twenty wave battles with every tower and specialization, on any difficulty. Greenvale is always open. Ironridge and Frostmere open when the march reaches them, or at once for players who already hold stars there.
 
-Progress lives in `localStorage` (`web/progress3.js`) and works offline. Settings has a reset that asks twice. Records use stable names and only grow, which prepares them for the merge in milestone 5.
+Progress lives in `localStorage` (`web/progress3.js`) and works offline. Settings has a reset that asks twice. Records use stable names and only grow, so copies from several devices merge cleanly.
 
 #### Measured pacing
 
@@ -411,13 +411,37 @@ The climb is steep because each top tier perk is large and outcomes swing sharpl
 
 ### Accounts and sync
 
-Planned for milestone 5.
+Sign in with Google is optional. It opens from a portrait plaque on mode select, a button on the overworld, and Settings. The dialog shows what an account keeps, and once signed in, the state of sync and a ledger of the player's deeds. The spoils screen confirms that a battle was synced.
 
-- Sign in with Google uses Google Identity Services in popup mode. The browser posts the ID token to the server, which checks its signature against Google's published keys, its issuer, its audience, and its expiry, then issues its own session cookie.
-- Progress is stored in SQLite on a Docker volume, keyed by the token's `sub`. It holds campaign progress, unlocks, statistics, and settings.
-- The game always writes locally first and works offline. On sign-in and on reconnect the two copies merge: stars and bests keep the higher value, unlocks are unioned, and settings take the newer change. A reset raises a generation counter so an old device cannot bring erased progress back.
-- Signed-out play is unchanged and stays on the device.
-- The backend is a small service behind nginx in the same image, under `/api/`. The service worker never caches `/api/`. Without `GOOGLE_CLIENT_ID` the sign-in button stays hidden.
+- **Sign-in.** Google Identity Services runs in popup mode and loads only when the dialog opens. The browser posts the ID token to `/api/auth/google`. The server checks its RS256 signature against Google's published keys, its issuer, its audience, and its expiry, then sets an HttpOnly session cookie that renews with use.
+- **Storage.** One SQLite file on a Docker volume holds a record per Google `sub`. The record carries campaign progress and unlocks, Run records, Quick Play stars and wins, achievements, seen hints and compendium entries, and the settings for sound, screen shake, and Endless. Graphics quality and the "new" marks in the compendium stay on each device.
+- **Offline first.** The game always writes to `localStorage`. Changes go out a moment later, and again on reconnect, on return to the tab, and when moving between menus.
+- **Merge.** Each device remembers the copy it last shared with the server, and the server lays that device's changes over the current record (`web/merge3.js`). Stars and bests keep the higher value. Unlocks are unioned. Renown and tallies add up, so battles fought offline on two devices both count, while a first clear or a purchase made on both counts once. Settings take the newer change. A reset raises a generation counter, so an old device cannot bring erased progress back. Each request carries a sequence number and is applied once even if it is resent.
+- **Joining.** On first sign-in, guest progress on the device merges into the account. Settings the account already has win.
+- **Signing out** sends what is left and clears the account's progress from the device, so it cannot leak into another account. It returns on the next sign-in. If changes cannot be sent, the game asks first.
+- **Signed-out play** is unchanged and stays on the device.
+- **Service.** `server/` is a small Node service with no dependencies, behind nginx in the same image under `/api/`. The service worker never touches `/api/`. Without `GOOGLE_CLIENT_ID` the service does not start and sign-in stays hidden. `README.md` lists the deployment settings.
+
+## Music for milestone 6
+
+The current tracks were written for the low-poly islands of v2, and one of them is a desert theme. Milestone 6 gives each cue below a slot and plays the nearest v2 track until its file arrives.
+
+Generate every cue as instrumental music with no vocals. Lengths are for the generated take. Loops are cut on the beat afterwards, so they should hold one tempo and steady energy from start to end. Deliver `.ogg` (Opus) and `.m4a` (AAC), loops near -16 LUFS and stingers near -14 LUFS.
+
+| File | Plays | Length | Tempo and key | Prompt |
+| --- | --- | --- | --- | --- |
+| `menu` | Title and mode select | 90 s loop | 92 BPM, D major | instrumental, no vocals, noble medieval fantasy main theme, heroic french horn melody over lute and harp, warm strings, stately frame drums, storybook kingdom at golden hour, hopeful and grand, steady tempo, consistent energy throughout, no fade out |
+| `realm` | Campaign overworld | 90 s loop | 76 BPM, G major | instrumental, no vocals, calm medieval exploration music, gentle lute arpeggios, wooden flute melody, soft cello and harp, light tambourine, wandering across a painted kingdom map, peaceful and curious, steady tempo, consistent energy throughout, no fade out |
+| `armory` | Armory | 60 s loop | 84 BPM, A dorian | instrumental, no vocals, cozy medieval blacksmith workshop music, plucked lute and hurdy gurdy, low bassoon, soft rhythmic anvil taps and hand drum, warm and industrious, understated, steady tempo, consistent energy throughout, no fade out |
+| `greenvale` | Battles in the Green Vale | 120 s loop | 112 BPM, G mixolydian | instrumental, no vocals, lively medieval folk battle music, fiddle and tin whistle melody, strummed lute, bodhran and marching snare, orchestral strings, sunny summer valley defense, brave and playful, steady tempo, consistent energy throughout, no breakdown, no fade out |
+| `ironridge` | Battles on the Iron Ridge | 120 s loop | 100 BPM, D minor | instrumental, no vocals, heavy medieval highland battle music, driving low strings and hurdy gurdy drone, deep war drums, anvil percussion, bagpipe and horn melody, mountain forges in autumn, determined and rugged, steady tempo, consistent energy throughout, no breakdown, no fade out |
+| `frostmere` | Battles in the Frost Mere | 120 s loop | 104 BPM, E minor | instrumental, no vocals, wintry medieval fantasy battle music, nyckelharpa melody, icy harp and celesta, urgent staccato strings, frame drums and low horns, haunted frozen lake, tense and resolute, steady tempo, consistent energy throughout, no breakdown, no fade out |
+| `run` | Run mode battles | 120 s loop | 120 BPM, A minor | instrumental, no vocals, restless medieval roguelike adventure music, galloping fiddle and mandolin ostinato, shawm melody, hand percussion and war drums, mysterious journey into unknown wilds, sly and driving, steady tempo, consistent energy throughout, no breakdown, no fade out |
+| `boss` | Dragon waves | 90 s loop | 138 BPM, C minor | instrumental, no vocals, ferocious medieval orchestral dragon battle, pounding war drums and timpani, blaring low brass, frantic strings, wordless choir stabs, fire and fury, steady fast tempo, consistent energy throughout, no breakdown, no fade out |
+| `legendary` | Legendary gauntlet | 120 s loop | 128 BPM, B minor | instrumental, no vocals, epic dark medieval orchestral last stand, relentless string ostinato, massive war drums, heroic yet desperate brass theme, tolling bells, wordless choir, blood red dusk over the final siege, steady tempo, consistent energy throughout, no breakdown, no fade out |
+| `victory` | Battle won | 10 s stinger | 110 BPM, D major | instrumental, no vocals, short triumphant medieval victory fanfare, herald trumpets and horns, snare roll, lute strum, joyful final chord |
+| `defeat` | Battle lost | 10 s stinger | 60 BPM, D minor | instrumental, no vocals, short somber medieval defeat lament, solo cello and mournful horn, slow descending phrase, single low drum |
+| `unlock` | Unlock reveal | 10 s stinger | 100 BPM, G major | instrumental, no vocals, short magical medieval reward reveal, rising harp glissando, shimmering bells, bright brass swell into a glorious chord |
 
 ## Art direction
 
@@ -452,6 +476,7 @@ Storybook gouache with chunky, slightly exaggerated proportions, seen from a ste
 7. `web/painted.js` draws everything in a few WebGL2 batches. `web/battle3.js` stages combat, `web/field3.js` draws route markers, weather, and treasure, `web/anim3.js` animates creatures, `web/rig3.js` assembles siege engines, and `web/art3.js` holds sizes, anchors, and light positions. `web/ui3.js` builds the dock, specialization choices, wave preview, and compendium. `web/run3.js` builds the boon picks and the run interface.
 8. `balance.blood` holds the commander that plays maps headlessly. `sweep.blood` measures win rates with `blood run --release main`.
 9. `tools/campdefs.py` and the measured tuning in `tools/camptune.json` compile to `camp_defs.blood` and `web/campdefs.js`. `campaign.blood` runs campaign battles, `career.blood` simulates careers, `web/camp3.js` draws the menus, and `web/progress3.js` stores progress. `tools/art/menu.py` prepares the menu art.
+10. `server/` verifies Google sign-ins and stores progress. `web/merge3.js` holds the merge rules for both sides, `web/sync3.js` syncs in the background, and `web/account3.js` draws the account dialog.
 
 ## Sources
 

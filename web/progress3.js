@@ -1,7 +1,8 @@
 // Campaign progress: stars, challenges, renown and armory upgrades. Kept in
 // localStorage under stable keys. Everything here only grows (stars take the
 // higher value, lists are unioned, renown is earned minus spent), so two
-// copies can be merged. A reset raises `gen`, and the higher `gen` wins.
+// copies can be merged (merge3.js). A reset raises `gen`, and the higher
+// `gen` wins.
 import { START_TOWERS, STAGES, UPGRADES, TIERS, ECON } from "./campdefs.js";
 import { ROSTER_TOWERS, ROSTER_FOES } from "./roster.js";
 
@@ -44,9 +45,14 @@ export function clean(raw) {
 export function loadProgress() {
   try { return clean(JSON.parse(localStorage.getItem(SAVE_KEY))); } catch { return blank(); }
 }
+let saved = () => {};
+// Called after every write to local progress, so that it can be synced.
+export const onSaved = (fn) => { saved = fn; };
+export const noteSaved = () => saved();
 export function saveProgress(p) {
   p.at = Date.now();
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(p)); } catch { /* storage is full or blocked */ }
+  saved();
   return p;
 }
 export const resetProgress = (p) => saveProgress(blank(p.gen + 1));
