@@ -525,7 +525,7 @@ export const battle = {
     c.span = perish(c);
     this.flingBody(c);
     // a massacre should not bury the road
-    const cap = this.quality === "low" ? 14 : 36;
+    const cap = this.quality === "low" ? 14 : this.quality === "medium" ? 24 : 36;
     if (this.corpses.length >= cap) { const o = this.corpses.find((o) => !o.art.boss && !o.hurry); if (o) { o.hurry = true; o.span = Math.min(o.span, o.die + 0.3); o.linger = o.die - o.fallLen; o.melt = 0.3; } }
     this.corpses.push(c);
     return c;

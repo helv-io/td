@@ -608,7 +608,7 @@ export class PaintedBoard {
     this.updateCamera(dt);
     this.update(dt);
     const cam = this.cam, sc = this.scene, skin = this.skin, T = this.reduced ? this.time * 0.25 : this.time;
-    const low = this.quality === "low";
+    const low = this.quality === "low", mid = this.quality === "medium";
 
     // gather everything the frame holds
     const dk = this.dusk, [, moon, rain, gale] = this.weather, gm = this.gloom;
@@ -645,11 +645,11 @@ export class PaintedBoard {
     // shadows of what moves
     sc.moving = !low && !!sc.sm2;
     let calls = 0, tris = 0;
-    if (sc.moving) sc.castMoving((vp) => { skin.draw(skin.depth, (u) => gl.uniformMatrix4fv(u.uVP, false, vp), true, false, { lighter: 1 }); calls += skin.calls; });
+    if (sc.moving) sc.castMoving((vp) => { skin.draw(skin.depth, (u) => gl.uniformMatrix4fv(u.uVP, false, vp), true, false, { lighter: mid ? 2 : 1 }); calls += skin.calls; });
     gl.viewport(0, 0, W, H);
 
     const E = sc.env;
-    E.air = [dk, gm, T, low ? 0 : 1]; E.sky = this.weather; E.wind = (this.reduced ? 0.3 : 1) + gale * 2.5;
+    E.air = [dk, gm, T, low ? 0 : mid ? 0.7 : 1]; E.sky = this.weather; E.wind = (this.reduced ? 0.3 : 1) + gale * 2.5;
     this.lightUp();
     const focus = [[cam.at[0], 0, cam.at[2], 160]];
     if (sel) focus.push([sel.x, 30, sel.y, 40]);
@@ -669,7 +669,7 @@ export class PaintedBoard {
     // creatures hidden behind towers show through them, once per pixel
     if (xray) {
       gl.stencilFunc(gl.EQUAL, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.ZERO);
-      skin.draw(skin.ghost, (u) => { gl.uniformMatrix4fv(u.uVP, false, cam.vp); gl.uniform3f(u.uGhost, 1, 0.5, 0.35); }, true, true, { only: isFoe, func: gl.GREATER, lighter: 1 }); calls += skin.calls;
+      skin.draw(skin.ghost, (u) => { gl.uniformMatrix4fv(u.uVP, false, cam.vp); gl.uniform3f(u.uGhost, 1, 0.5, 0.35); }, true, true, { only: isFoe, func: gl.GREATER, lighter: mid ? 2 : 1 }); calls += skin.calls;
       gl.disable(gl.STENCIL_TEST);
     }
     skin.draw(skin.prog, lit, false, false, { only: isFoe }); calls += skin.calls; tris += skin.tris;

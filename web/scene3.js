@@ -28,6 +28,7 @@ float shadowIn(highp sampler2DShadow s, mat4 M, vec3 w, float t){
   vec3 q=(M*vec4(w,1.0)).xyz*0.5+0.5; q.z-=0.0015;
   if(q.x<0.0||q.x>1.0||q.y<0.0||q.y>1.0||q.z>1.0) return 1.0;
   if(uAir.w<0.5) return texture(s,q);
+  if(uAir.w<0.9) return 0.5*(texture(s,q+vec3(t*0.8,t*0.5,0.0))+texture(s,q-vec3(t*0.8,t*0.5,0.0)));
   return 0.25*(texture(s,q+vec3(t,t*0.4,0.0))+texture(s,q+vec3(-t*0.4,t,0.0))+texture(s,q+vec3(-t,-t*0.4,0.0))+texture(s,q+vec3(t*0.4,-t,0.0)));
 }
 float stillSun(vec3 w, vec3 n){ return shadowIn(uShadow,uLightVP,w+n*3.0,uTexel.x*1.3); }
