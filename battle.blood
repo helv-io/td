@@ -696,7 +696,7 @@ priv fn refresh_auras(mut g: Game) {
         g.b.keeps[i].buff = std.f32.min(buff, 0.75)
         g.b.keeps[i].haste = std.f32.min(haste, 0.4)
         g.b.keeps[i].reach = reach
-        if g.b.keeps[i].kind == T_BANNER && perk(g, U_DRUMS) { g.b.keeps[i].reach = 0.3 }
+        if g.b.keeps[i].kind == T_BANNER && perk(g, U_DRUMS) { g.b.keeps[i].reach = DRUMS_REACH - 1.0 }
         if g.b.run.on { run_aura(mut g, i, buff > 0.0) }
     }
 }

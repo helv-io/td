@@ -291,3 +291,185 @@ test "legendary is a seeded gauntlet on the hero maps" {
     assert a.map_id == b.map_id && same_plan(plan_wave(a, 7), plan_wave(b, 7))
     assert !same_plan(plan_wave(a, 7), plan_wave(c, 7))
 }
+
+// ---------- perks ----------
+
+priv fn tough(mut g: Game, d: f32) -> u64 { v3_spawn(mut g, E_ORC, 50.0, d).to_u64() }
+
+priv fn bolt_of(kind: u8, dmg: f32) -> Bolt { Bolt { kind, def: keep_def(kind, 0), dmg } }
+
+priv fn shots_in_air(g: Game) -> u32 {
+    let n: u32 = 0
+    for b in g.b.bolts { if b.alive { n += 1 } }
+    n
+}
+
+priv fn soldiers(g: Game) -> u32 {
+    let n: u32 = 0
+    for s in g.b.squad { if s.alive { n += 1 } }
+    n
+}
+
+test "archer perks mark foes and add an arrow" {
+    let g = field(bit_of(U_MARK) | bit_of(U_TWIN))
+    let i = raise(mut g, 4, T_ARCHER, 0)
+    let f = tough(mut g, near(g, i))
+    assert fire_keep(mut g, i, quest_def(g, T_ARCHER, 0))
+    assert shots_in_air(g) == 2
+    run(mut g, 0.5)
+    assert g.b.foes[f].mark > 0.0 && quest_hit(g, g.b.foes[f]) > 1.1
+}
+
+test "barracks perks add a soldier and harden the squad" {
+    let g = field(bit_of(U_RECRUIT) | bit_of(U_BULWARK))
+    let _ = raise(mut g, 4, T_BARRACKS, 0)
+    assert soldiers(g) == 4 && g.b.squad[0].max_hp > keep_def(T_BARRACKS, 0).hp
+    assert quest_def(g, T_BARRACKS, 0).respawn < keep_def(T_BARRACKS, 0).respawn
+    action_game(mut g, 4, 0)
+    assert soldiers(g) == 0
+}
+
+test "catapult perks scatter stones and crack armor" {
+    let g = field(bit_of(U_CLUSTER) | bit_of(U_QUAKE))
+    let a = tough(mut g, 400.0)
+    let b = tough(mut g, 500.0)
+    let f = g.b.foes[a]
+    let def = quest_def(g, T_CATAPULT, 0)
+    land(mut g, Bolt { kind: T_CATAPULT, def, dmg: 10.0 }, a, 1.0)
+    assert g.b.foes[a].shred > 0.0 && g.b.foes[a].slow > 0.0
+    quest_scatter(mut g, Bolt { kind: T_CATAPULT, def, dmg: 100.0, tx: f.x, ty: f.y })
+    assert shots_in_air(g) == 3
+    for s in g.b.bolts { if s.alive { assert s.shard && s.def.splash < 40.0 } }
+    run(mut g, 1.0)
+    assert lost(g, b) > 0.0 && shots_in_air(g) == 0
+}
+
+test "mage perks echo and snare" {
+    let g = field(bit_of(U_ECHO) | bit_of(U_SNARE))
+    let i = raise(mut g, 4, T_MAGE, 0)
+    let f = tough(mut g, near(g, i))
+    let def = quest_def(g, T_MAGE, 0)
+    for _ in 0..3 { assert fire_keep(mut g, i, def) }
+    assert g.b.keeps[i].burst == 1
+    run(mut g, 1.0)
+    assert g.b.keeps[i].shots >= 4 && g.b.foes[f].slow > 0.0
+}
+
+test "alchemist perks reach the sky and set the fallen off" {
+    let g = field(bit_of(U_FLAK) | bit_of(U_WILDFIRE))
+    let i = raise(mut g, 5, T_ALCHEMIST, 0)
+    let d = track_near(g.b.sky, g.b.keeps[i].x, g.b.keeps[i].y)
+    let bat = foe_at(mut g, E_BAT, d)
+    assert v3_pick(g, g.b.keeps[i], quest_def(g, T_ALCHEMIST, 0), -1, -1) == bat.to_i32()
+    let a = foe_at(mut g, E_GOBLIN, 300.0)
+    let b = tough(mut g, 320.0)
+    g.b.foes[a].burn = 20.0
+    g.b.foes[a].burn_t = 2.0
+    wound(mut g, a, 9999.0, D_FIRE, false)
+    assert lost(g, b) > 0.0
+    // a plague cloud counts as poison
+    let c = foe_at(mut g, E_GOBLIN, 800.0)
+    let e = tough(mut g, 820.0)
+    add_zone(mut g, keep_def(T_ALCHEMIST, 3), g.b.foes[c].x, g.b.foes[c].y)
+    wound(mut g, c, 9999.0, D_FIRE, false)
+    assert lost(g, e) > 0.0
+}
+
+test "ballista perks pierce on and finish the wounded" {
+    let g = field(bit_of(U_SKEWER) | bit_of(U_EXECUTE))
+    let a = tough(mut g, 300.0)
+    let b = tough(mut g, 340.0)
+    land(mut g, bolt_of(T_BALLISTA, 100.0), a, 1.0)
+    assert lost(g, b) > 0.0 && lost(g, b) < lost(g, a)
+    g.b.foes[a].hp = g.b.foes[a].max_hp * 0.1
+    land(mut g, bolt_of(T_BALLISTA, 1.0), a, 1.0)
+    assert !g.b.foes[a].alive
+}
+
+test "war drums widen a banner and guard its neighbours" {
+    let g = field(bit_of(U_DRUMS))
+    let i = raise(mut g, 3, T_ARCHER, 0)
+    let b = raise(mut g, 4, T_BANNER, 0)
+    assert keep_range(g.b.keeps[b]) > keep_def(T_BANNER, 0).range * 1.1
+    disable(mut g, i, 3.0)
+    assert g.b.keeps[i].off <= 0.0
+}
+
+test "command perks empower meteor and guard" {
+    let g = field(bit_of(U_COMETS) | bit_of(U_CRATER) | bit_of(U_AEGIS) | bit_of(U_BANE))
+    assert g.b.q.charges == 2
+    let f = tough(mut g, 300.0)
+    pointer_game(mut g, g.b.foes[f].x, g.b.foes[f].y, 0)
+    action_game(mut g, 12, 0)
+    action_game(mut g, 12, 0)
+    assert g.b.q.charges == 0 && g.b.foes[f].stun > 0.0 && g.b.zones[0].alive
+    quest_tick(mut g, METEOR_CD * 0.9)
+    assert g.b.q.charges == 1
+    let _ = raise(mut g, 4, T_BARRACKS, 0)
+    hurt_soldier(mut g, 0, 99999.0)
+    assert soldiers(g) == 2
+    let gold = g.gold
+    action_game(mut g, 13, 0)
+    run(mut g, 0.2)
+    assert g.gold == gold && g.b.ward > 10.0 && soldiers(g) == 3
+    g.b.ward = 0.0
+    action_game(mut g, 13, 0)
+    assert g.b.ward <= 0.0
+    let e = spawn_on(mut g, E_ORC, 1.0, 900.0, 0, X_HULKING).to_u64()
+    assert quest_hit(g, g.b.foes[e]) > quest_hit(g, g.b.foes[f])
+}
+
+// ---------- balance ----------
+// Each win below held against monsters with 12% more health. sweep.blood
+// measures the win rates these stand for.
+
+priv fn fight_out(stage: u32, variant: u8, build: u64, seed: u64, owned: u64) -> Game {
+    let g = new_quest(quest_id(stage, variant), 1, seed)
+    quest_load(mut g, owned, if variant == Q_STORY { stage } else { std.num.min(stage + 1, STAGES) })
+    let c = sweep_commander(g, build, true)
+    let last = v3_last(g)
+    play_out(mut g, mut c, last)
+    g
+}
+
+priv fn expect_clear(stage: u32, variant: u8, build: u64) {
+    let cleared = if variant == Q_STORY { stage } else { stage + 1 }
+    let g = fight_out(stage, variant, build, 1, loadout(expected_kit(stage, variant), cleared, build + 1))
+    if g.phase != PHASE_WIN { let _ = dbg(report(g)) }
+    assert g.phase == PHASE_WIN
+}
+
+test "the first stage falls to the starting towers" { expect_clear(0, Q_STORY, 0) }
+test "Greenvale falls with the upgrades of its day" { expect_clear(3, Q_STORY, 0) }
+test "the Twin Cuts fall with the upgrades of their day" { expect_clear(5, Q_STORY, 6) }
+test "Rimewood falls with the upgrades of its day" { expect_clear(8, Q_STORY, 0) }
+test "Frostmere falls with the upgrades of its day" { expect_clear(11, Q_STORY, 0) }
+test "a heroic challenge can be won" { expect_clear(2, Q_HEROIC, 6) }
+test "an iron challenge can be won" { expect_clear(4, Q_IRON, 6) }
+
+test "the later campaign asks for upgrades" {
+    let g = fight_out(7, Q_STORY, 2, 1, 0)
+    assert g.phase == PHASE_LOSE
+}
+
+test "a maxed roster can win legendary" {
+    let g = fight_out(STAGES, Q_LEGEND, 90, 590, all_upgrades())
+    if g.phase != PHASE_WIN { let _ = dbg(report(g)) }
+    assert g.phase == PHASE_WIN
+}
+
+test "a maxed roster also falls in legendary's last act" {
+    let g = fight_out(STAGES, Q_LEGEND, 60, 560, all_upgrades())
+    assert g.phase == PHASE_LOSE && g.wave > 10
+}
+
+test "legendary turns away an empty armory" {
+    let g = fight_out(STAGES, Q_LEGEND, 2, 502, 0)
+    assert g.phase == PHASE_LOSE && g.wave < 10
+}
+
+test "a career opens with steady unlocks" {
+    let c = run_career(1, 2)
+    assert c.cleared == 2 && c.wins == 2 && count_owned(c.owned) >= 1
+    assert c.earned > c.renown && career_stars(c) >= 4
+}

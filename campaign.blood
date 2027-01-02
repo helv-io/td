@@ -16,6 +16,14 @@ pub const HEROIC_LIVES: u32 = 10
 pub const IRON_LIVES: u32 = 10
 pub const METEOR_CD: f32 = 45.0
 pub const AEGIS_CD: f32 = 30.0
+// how long Guard wards with Aegis of Dawn
+pub const AEGIS_WARD: f32 = 15.0
+// Twin Comets runs the meteor cooldown this much faster
+pub const COMETS_HASTE: f32 = 1.25
+// wave on which the Legendary ramp reaches full strength
+pub const LEGEND_PIVOT: f32 = 12.0
+// how much further War Drums carries a banner
+pub const DRUMS_REACH: f32 = 1.2
 // spawn and foe marker for the champion that closes an ordinary stage
 pub const CHAMP_BIT: u8 = 16
 
@@ -323,6 +331,13 @@ priv fn q_lanes(g: Game, wave: u32) -> u8 {
     std.num.min(n, g.b.lanes)
 }
 
+// Legendary opens gently and compounds by LEGEND_RAMP a wave up to
+// LEGEND_PIVOT, then keeps climbing at a third of that pace.
+pub fn legend_ramp(wave: u32) -> f32 {
+    let w = wave.to_f32() - LEGEND_PIVOT
+    if w < 0.0 { std.f32.pow(1.0 - LEGEND_RAMP, -w) } else { 1.0 + LEGEND_RAMP / 3.0 * w }
+}
+
 pub fn quest_wave(g: Game, wave: u32) -> Vec<Spawn> {
     let q = g.b.q
     let d = dice(q.seed, 41, wave.to_u64())
@@ -331,7 +346,7 @@ pub fn quest_wave(g: Game, wave: u32) -> Vec<Spawn> {
     let vi = std.num.max(1, (v + 0.5).to_u32())
     let along = if q.waves > 1 { (wave - 1).to_f32() / (q.waves - 1).to_f32() } else { 1.0 }
     // a compressed stage opens with gold in hand, so its pressure is flatter
-    let ramp = if q.variant == Q_LEGEND { 1.0 + LEGEND_RAMP * (wave.to_f32() - 8.0) } else if q.variant == Q_STORY { std.f32.lerp(1.15, 0.92, along) * quest_trim(q.stage, q.variant, wave) } else { quest_trim(q.stage, q.variant, wave) }
+    let ramp = if q.variant == Q_LEGEND { legend_ramp(wave) } else if q.variant == Q_STORY { std.f32.lerp(1.15, 0.92, along) * quest_trim(q.stage, q.variant, wave) } else { quest_trim(q.stage, q.variant, wave) }
     let mul = q_growth(v) * q_shape(v) * q.hp * ramp
     let lanes = q_lanes(g, wave)
     let lead = below(mut d, lanes.to_u64()).to_u8()
@@ -529,24 +544,29 @@ pub fn quest_def(g: Game, kind: u8, level: u8) -> KeepDef {
             }
         },
         2 => {
-            if perk(g, U_SNARE) && d.slow < 0.3 {
-                d.slow = 0.3
+            if perk(g, U_SNARE) && d.slow < 0.25 {
+                d.slow = 0.25
                 d.slow_t = 2.0
             }
         },
         4 => {
-            if perk(g, U_DRUMS) { d.range *= 1.3 }
+            if perk(g, U_DRUMS) { d.range *= DRUMS_REACH }
         },
         5 => {
             if perk(g, U_BULWARK) {
                 d.hp *= 1.5
                 d.respawn *= 0.5
+                d.dmg *= 1.5
             }
         },
         6 => {
             if perk(g, U_FLAK) {
                 d.air = true
                 d.splash *= 1.25
+                d.dmg *= 1.4
+                d.burn *= 1.4
+                d.venom *= 1.4
+                d.zone_dps *= 1.4
             }
         },
         _ => {},
@@ -557,7 +577,7 @@ pub fn quest_def(g: Game, kind: u8, level: u8) -> KeepDef {
 pub fn quest_hit(g: Game, f: Foe) -> f32 {
     let m: f32 = 1.0
     if f.mark > 0.0 { m += 0.2 }
-    if (f.def.boss || f.affix > 0) && perk(g, U_BANE) { m += 0.25 }
+    if (f.def.boss || f.affix > 0) && perk(g, U_BANE) { m += 0.2 }
     m
 }
 
@@ -598,36 +618,83 @@ pub fn quest_land(mut g: Game, b: Bolt, i: u64, raw: f32) {
         if next >= 0 {
             let o = g.b.foes[next.to_u64()]
             emit(mut g, EV_PERK, 2, f.x, f.y, o.x, o.y, (if f.def.fly { 1.0 } else { 0.0 }) + (if o.def.fly { 2.0 } else { 0.0 }))
-            let _ = strike(mut g, next.to_u64(), raw * 0.5, b.def.dtype, b.def.pierce)
+            let _ = strike(mut g, next.to_u64(), raw * 0.4, b.def.dtype, b.def.pierce)
         }
     }
 }
 
-// Three stones skip on from where a boulder landed.
+// Three stones skip on from where a boulder landed, each toward a different
+// foe nearby, or along the road when nobody is left standing there.
 pub fn quest_scatter(mut g: Game, b: Bolt) {
     if b.kind != T_CATAPULT || b.shard || !perk(g, U_CLUSTER) { return }
-    let def = KeepDef { cost: 0, range: b.def.range, dmg: b.def.dmg, cd: b.def.cd, splash: 34.0, speed: 200.0, dtype: b.def.dtype, air: false, lob: true }
+    // the renderer tells a stone's blast from a boulder's by a radius under 40
+    let def = KeepDef { cost: 0, range: b.def.range, dmg: b.def.dmg, cd: b.def.cd, splash: 38.0, speed: 200.0, dtype: b.def.dtype, air: false, lob: true }
     let made: u32 = 0
-    let turn = (b.uid % 7).to_f32()
+    let first: i32 = -1
+    let second: i32 = -1
     for n in 0..g.b.bolts.len() {
         if made >= 3 { break }
         if g.b.bolts[n].alive { continue }
-        let a = turn + made.to_f32() * 2.094
-        let r = b.def.splash * 1.05
+        let dur = 0.35 + made.to_f32() * 0.07
+        let pick: i32 = -1
+        let top: f32 = 1.0e9
+        for j in 0..g.b.foes.len() {
+            let f = g.b.foes[j]
+            if !targetable(f) || f.def.fly || !within(b.tx, b.ty, f.x, f.y, 130.0) { continue }
+            let s = std.f32.sqrt(dist2(b.tx, b.ty, f.x, f.y))
+            if j.to_i32() == first { s += 200.0 }
+            if j.to_i32() == second { s += 200.0 }
+            if s < top {
+                top = s
+                pick = j.to_i32()
+            }
+        }
+        if made == 0 { first = pick } else { second = pick }
+        let tx = b.tx
+        let ty = b.ty
+        let target = b.target
+        let target_uid: u16 = 0
+        if pick >= 0 {
+            let f = g.b.foes[pick.to_u64()]
+            let p = foe_point(g, f, f.dist + foe_speed(g, f) * dur)
+            tx = p.0
+            ty = p.1
+            target = pick
+            target_uid = f.uid
+        } else {
+            let at = nearest_lane(g.b, b.tx, b.ty)
+            let p = lane_at(g.b, at.0, at.1 + (made.to_f32() - 1.0) * 40.0)
+            tx = p.0
+            ty = p.1
+        }
         let uid = next_uid(mut g)
-        g.b.bolts[n] = Bolt { alive: true, uid, kind: T_CATAPULT, level: b.level, def, dmg: b.dmg * 0.4, sx: b.tx, sy: b.ty, tx: b.tx + std.f32.cos(a) * r, ty: b.ty + std.f32.sin(a) * r * 0.8, dur: 0.4 + made.to_f32() * 0.06, target: b.target, target_uid: 0, shard: true }
+        g.b.bolts[n] = Bolt { alive: true, uid, kind: T_CATAPULT, level: b.level, def, dmg: b.dmg * 0.3, sx: b.tx, sy: b.ty, tx, ty, dur, target, target_uid, shard: true }
         made += 1
     }
 }
 
+// How hard a foe was burning or poisoned when it fell. Standing in a plague
+// cloud counts as poisoned.
+priv fn affliction(g: Game, f: Foe) -> f32 {
+    let dot: f32 = 0.0
+    if f.burn_t > 0.0 { dot = f.burn }
+    if f.venom_t > 0.0 { dot = std.f32.max(dot, f.venom) }
+    for z in g.b.zones {
+        if z.alive && z.kind == 2 && within(z.x, z.y, f.x, f.y, z.r) { dot = std.f32.max(dot, z.dps) }
+    }
+    dot
+}
+
 pub fn quest_slain(mut g: Game, f: Foe) {
-    if g.b.q.burning || f.def.fly || (f.burn_t <= 0.0 && f.venom_t <= 0.0) || !perk(g, U_WILDFIRE) { return }
+    if g.b.q.burning || f.def.fly || !perk(g, U_WILDFIRE) { return }
+    let dot = affliction(g, f)
+    if dot <= 0.0 { return }
     g.b.q.burning = true
-    let dmg = std.f32.max(f.burn, f.venom) * 1.5
-    emit(mut g, EV_PERK, 3, f.x, f.y, 0.0, 0.0, 55.0)
+    let dmg = dot * 2.5
+    emit(mut g, EV_PERK, 3, f.x, f.y, 0.0, 0.0, 60.0)
     for j in 0..g.b.foes.len() {
         let o = g.b.foes[j]
-        if !o.alive || o.def.fly || !within(f.x, f.y, o.x, o.y, 55.0) { continue }
+        if !o.alive || o.def.fly || !within(f.x, f.y, o.x, o.y, 60.0) { continue }
         if o.state == F_BONES { crush_bones(mut g, j, D_FIRE) } else { let _ = strike(mut g, j, dmg, D_FIRE, 0.0) }
     }
     g.b.q.burning = false
@@ -640,7 +707,7 @@ pub fn max_charges(g: Game) -> u8 { if perk(g, U_COMETS) { 2 } else { 1 } }
 pub fn quest_tick(mut g: Game, dt: f32) {
     if g.b.q.aegis_t > 0.0 { g.b.q.aegis_t -= dt }
     if g.b.q.charges < max_charges(g) {
-        g.b.q.charge_t -= dt
+        g.b.q.charge_t -= if perk(g, U_COMETS) { dt * COMETS_HASTE } else { dt }
         if g.b.q.charge_t <= 0.0 {
             g.b.q.charges += 1
             g.b.q.charge_t = if g.b.q.charges < max_charges(g) { METEOR_CD } else { 0.0 }
@@ -667,7 +734,7 @@ pub fn guard_cost(g: Game) -> u32 { if perk(g, U_AEGIS) { 0 } else { 35 } }
 
 pub fn quest_guard(mut g: Game) {
     g.b.q.aegis_t = AEGIS_CD
-    g.b.ward = 15.0
+    g.b.ward = AEGIS_WARD
     for si in 0..g.b.squad.len() {
         if g.b.squad[si].used && !g.b.squad[si].alive { g.b.squad[si].respawn = 0.0 }
     }

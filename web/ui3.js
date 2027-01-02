@@ -67,11 +67,14 @@ export function towerFacts(kind, level) {
 function armed3(kind, base, q) {
   if (!q) return base;
   const has = (k) => hasPerk(q, perkIndex[k]), d = { ...base };
-  if (kind === 0 && has("twin")) d.volley += 1;
+  if (kind === 0 && has("twin")) d.volley = (d.volley || 1) + 1;
   if (kind === 1 && has("quake")) { d.shred = 0.3; d.slow = 0.25; }
-  if (kind === 2 && has("snare") && d.slow < 0.3) d.slow = 0.3;
+  if (kind === 2 && has("snare") && !(d.slow >= 0.25)) d.slow = 0.25;
   if (kind === BARRACKS && has("bulwark")) d.hp = Math.round(d.hp * 1.5);
-  if (kind === 6 && has("flak")) d.air = true;
+  if (kind === 6 && has("flak")) {
+    d.air = true;
+    for (const k of ["burn", "venom"]) if (d[k]) d[k] = Math.round(d[k] * 1.4);
+  }
   return d;
 }
 

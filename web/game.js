@@ -1335,7 +1335,7 @@ function bindUi() {
   document.getElementById("btn-aim").onclick = () => wasm.td_action(handle, 11, 0);
   document.getElementById("btn-meteor").onclick = () => {
     endRally();
-    if (!aimingMeteor && hudScratch.quest && !hudScratch.quest.charges) { showToast(`Meteor is ready in ${Math.ceil(hudScratch.quest.recharge * 45)} seconds.`); return; }
+    if (!aimingMeteor && hudScratch.quest && !hudScratch.quest.charges) { showToast(`Meteor is ready in ${camp.meteorWait(hudScratch.quest)} seconds.`); return; }
     aimingMeteor = !aimingMeteor;
     document.getElementById("btn-meteor").classList.toggle("active", aimingMeteor);
     if (aimingMeteor) {

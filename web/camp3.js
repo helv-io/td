@@ -661,6 +661,8 @@ export function questBegins(hud) {
 }
 
 let shownSpell = "";
+// Seconds until Meteor is ready. Twin Comets recharges a quarter faster.
+export const meteorWait = (q) => Math.ceil(q.recharge * (q.maxCharges > 1 ? 36 : 45));
 export function paintSpells(hud, ward) {
   const q = hud.quest, m = $("btn-meteor"), g = $("btn-guard");
   // the title card gives way once the player gets to work
@@ -671,7 +673,7 @@ export function paintSpells(hud, ward) {
   m.classList.toggle("cooling", !q.charges);
   g.classList.toggle("poor", hud.gold < q.guardCost || ward > 0 || q.guardWait > 0);
   g.classList.toggle("cooling", q.guardWait > 0);
-  const ms = q.charges ? "" : `${Math.ceil(q.recharge * 45)}`, gs = q.guardWait > 0 ? `${Math.ceil(q.guardWait * 30)}` : "";
+  const ms = q.charges ? "" : `${meteorWait(q)}`, gs = q.guardWait > 0 ? `${Math.ceil(q.guardWait * 30)}` : "";
   const key = `${q.charges}/${q.maxCharges}:${ms}:${gs}:${q.guardCost}`;
   if (key === shownSpell) return;
   shownSpell = key;

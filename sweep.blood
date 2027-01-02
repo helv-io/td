@@ -284,10 +284,10 @@ priv fn camp_main(a: Vec<str>) -> str needs { std.tasks.Tasks } {
         return out
     }
     if mode == "legend" {
-        // legend N [scale%] [only level]
+        // legend N [scale%] [only level] [seed base]
         let scale = scale_arg(a, 2)
         let only = sweep_arg(a, 3, 99)
-        let levels: Vec<u32> = [0, 8, 16, 20, 24, 28, UPGRADES]
+        let levels: Vec<u32> = [0, 8, 16, 20, 24, 26, 28, 30, UPGRADES]
         let base = sweep_arg(a, 4, 0)
         for l in 0..levels.len() {
             if only < 99 && only != levels[l].to_u64() { continue }
@@ -349,30 +349,43 @@ priv fn career_table(ends: Vec<Career>) -> str {
         let m = p.len().to_u32()
         out.push("${sweep_pad("${s + 1}", 7)}${sweep_pad("${median(move p)}", 17)}${sweep_avg(k, m)}\n")
     }
-    out.push("tier  upgrades  first bought  half bought  all bought  plays each\n")
+    out.push("tier  upgrades  first bought  half bought  all bought  plays each  renown each\n")
     for t in 0..ARMORY_TIERS {
         let first: Vec<u32> = []
         let half: Vec<u32> = []
         let all: Vec<u32> = []
+        let each: Vec<u32> = []
         let size: u32 = 0
         for c in ends {
             let p: Vec<u32> = []
+            let spent: u32 = 0
+            let got: u32 = 0
             for u in 0..UPGRADES {
-                if upgrade_def(u).tier == t { p.push(if c.bought[u.to_u64()] > 0 { c.bought[u.to_u64()] } else { 9999 }) }
+                if upgrade_def(u).tier != t { continue }
+                let at = c.bought[u.to_u64()]
+                p.push(if at > 0 { at } else { 9999 })
+                if at > 0 {
+                    spent += c.gap[u.to_u64()]
+                    got += 1
+                }
             }
             p.sort()
             size = p.len().to_u32()
             first.push(p[0])
             half.push(p[(p.len() - 1) / 2])
             all.push(p[p.len() - 1])
+            // tenths of a play per upgrade bought in this tier
+            if got > 0 { each.push((spent * 10 + got / 2) / got) }
         }
-        // renown of the tier over the renown a play earns around then
         let cost: u32 = 0
         for u in 0..UPGRADES { if upgrade_def(u).tier == t { cost += upgrade_def(u).cost } }
-        out.push("${sweep_pad("${t + 1}", 6)}${sweep_pad("${size}", 10)}${sweep_pad("${median(move first)}", 14)}${sweep_pad("${median(move half)}", 13)}${sweep_pad("${median(move all)}", 12)}${cost / size} renown\n")
+        let per = if each.len() > 0 { tenths(median(move each)) } else { "-" }
+        out.push("${sweep_pad("${t + 1}", 6)}${sweep_pad("${size}", 10)}${sweep_pad("${median(move first)}", 14)}${sweep_pad("${median(move half)}", 13)}${sweep_pad("${median(move all)}", 12)}${sweep_pad(per, 12)}${cost / size}\n")
     }
     let plays: Vec<u32> = []
     let hours: Vec<u32> = []
+    let done_plays: Vec<u32> = []
+    let done_hours: Vec<u32> = []
     let kit: u32 = 0
     let wins: u32 = 0
     let total: u32 = 0
@@ -382,8 +395,6 @@ priv fn career_table(ends: Vec<Career>) -> str {
     let stars: u32 = 0
     let maxed: u32 = 0
     for c in ends {
-        plays.push(c.plays)
-        hours.push((c.secs / 360.0).to_u32())
         kit += c.owned_at_end
         wins += c.wins
         total += c.plays
@@ -391,12 +402,25 @@ priv fn career_table(ends: Vec<Career>) -> str {
         lt += c.legend_tries
         ren += c.earned
         stars += career_stars(c)
-        if count_owned(c.owned) == UPGRADES { maxed += 1 }
+        if c.cleared >= STAGES {
+            done_plays.push(c.reached[(STAGES - 1).to_u64()])
+            done_hours.push((c.secs_at_end / 360.0 + 0.5).to_u32())
+        }
+        if count_owned(c.owned) == UPGRADES {
+            maxed += 1
+            plays.push(c.plays)
+            hours.push((c.secs / 360.0 + 0.5).to_u32())
+        }
     }
-    let h = median(move hours)
-    out.push("maxed ${maxed}/${n}  plays ${median(move plays)}  hours ${h / 10}.${h % 10}  kit at campaign end ${sweep_avg(kit, n)}  win rate ${pct(wins, total)}  renown/play ${ren / std.num.max(1, total)}  stars ${sweep_avg(stars, n)}  legend ${lw}/${lt}\n")
+    let finished = done_plays.len()
+    out.push("campaign done ${finished}/${n}  plays ${median(move done_plays)}  hours ${tenths(median(move done_hours))}  kit at campaign end ${sweep_avg(kit, finished.to_u32())}\n")
+    out.push("maxed ${maxed}/${n}  plays ${median(move plays)}  hours ${tenths(median(move hours))}\n")
+    out.push("win rate ${pct(wins, total)}  renown/play ${ren / std.num.max(1, total)}  stars ${sweep_avg(stars, n)}  legend ${lw}/${lt}\n")
+    out.push("plays each: median over careers of the plays spent per upgrade in that tier, each counted from the purchase before it.\n")
     out
 }
+
+priv fn tenths(t: u32) -> str { "${t / 10}.${t % 10}" }
 
 pub fn main() fails { std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {

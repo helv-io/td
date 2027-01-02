@@ -286,7 +286,25 @@ priv fn keep_plot(g: Game, k: Keep) -> u64 {
 
 priv fn is_gun(kind: u8) -> bool { kind != T_BANNER && kind != T_BARRACKS }
 priv fn hits_air(kind: u8) -> bool { is_gun(kind) && keep_def(kind, 0).air }
-priv fn air_ok(g: Game, kind: u8) -> bool { hits_air(kind) || (kind == T_ALCHEMIST && perk(g, U_FLAK)) }
+// How far a tower counts as cover against flyers. Skyburst lets alchemists
+// hit them, but they still belong beside the road.
+priv fn air_share_of(g: Game, kind: u8) -> f32 {
+    if hits_air(kind) { return 1.0 }
+    if kind == T_ALCHEMIST && perk(g, U_FLAK) { 0.3 } else { 0.0 }
+}
+
+// How much the armory's perks favour one specialization over the other.
+priv fn perk_lean(g: Game, kind: u8, level: u8) -> f32 {
+    let m: f32 = 1.0
+    match kind {
+        0 => { if perk(g, U_TWIN) { m += 0.4 / keep_def(kind, level).volley.to_f32() } },
+        1 => { if perk(g, U_CLUSTER) && level == 3 { m += 0.1 } },
+        2 => { if perk(g, U_SNARE) && level == 4 { m += 0.1 } },
+        3 => { if perk(g, U_EXECUTE) && level == 4 { m += 0.05 } },
+        _ => {},
+    }
+    m
+}
 
 // Weight of sky coverage relative to road coverage.
 priv fn sky_weight(g: Game, c: Commander) -> f32 {
@@ -296,7 +314,9 @@ priv fn sky_weight(g: Game, c: Commander) -> f32 {
     // how much anti air already watches the sky
     let have: f32 = 0.0
     for k in g.b.keeps {
-        if k.alive && air_ok(g, k.kind) { have += sky_sight(c, keep_plot(g, k), k.kind) * (k.invested.to_f32() / 100.0) }
+        if !k.alive { continue }
+        let air = air_share_of(g, k.kind)
+        if air > 0.0 { have += sky_sight(c, keep_plot(g, k), k.kind) * (k.invested.to_f32() / 100.0) * air }
     }
     let need = std.f32.max(0.8, 1.5 - have / 900.0)
     0.5 * ratio * std.f32.sqrt(ratio) * need
@@ -305,7 +325,8 @@ priv fn sky_weight(g: Game, c: Commander) -> f32 {
 // Quality of a plot for a tower, 1.0 being a good plot on this map.
 priv fn site_value(g: Game, c: Commander, p: u64, kind: u8, skyw: f32) -> f32 {
     let road = road_sight(c, p, kind)
-    let sky = if air_ok(g, kind) { sky_sight(c, p, kind) * skyw * (if kind == T_MAGE { 0.7 } else { 1.0 }) } else { 0.0 }
+    let air = air_share_of(g, kind)
+    let sky = if air > 0.0 { sky_sight(c, p, kind) * skyw * (if kind == T_MAGE { 0.7 } else { air }) } else { 0.0 }
     (road + sky * 0.6) / c.norm[kind.to_u64()]
 }
 
@@ -375,7 +396,9 @@ priv fn choose_plot(g: Game, c: Commander, kind: u8) -> (i32, f32) {
         let y = g.plots[i * 2 + 1]
         let s: f32 = 0.0
         if kind == T_BANNER {
-            s = banner_reach(g, x, y, quest_def(g, T_BANNER, 1).range, 2.5) / 600.0
+            // in the campaign a banner is sited for the reach it grows into
+            let lv: u8 = if !g.b.q.on { 1 } else if v3_spec_ok(g, T_BANNER, 1) { 3 } else if v3_spec_ok(g, T_BANNER, 2) { 4 } else { 2 }
+            s = banner_reach(g, x, y, quest_def(g, T_BANNER, lv).range, 2.5) / 600.0
             // spare the best gun plots
             s -= road_sight(c, i, T_ARCHER) / 3000.0
         } else if kind == T_BARRACKS {
@@ -388,8 +411,11 @@ priv fn choose_plot(g: Game, c: Commander, kind: u8) -> (i32, f32) {
         } else {
             let road = road_sight(c, i, kind)
             let sky = sky_sight(c, i, kind) * skyw
-            if air_ok(g, kind) {
+            let air = air_share_of(g, kind)
+            if air >= 1.0 {
                 s = (road + sky * (if kind == T_MAGE { 0.7 } else { 1.0 })) / (r * 2.0)
+            } else if air > 0.0 {
+                s = (road - sky * 0.28) / (r * 2.0)
             } else {
                 // leave the plots under the flight path to towers that hit air
                 s = (road - sky * 0.7) / (r * 2.0)
@@ -444,7 +470,8 @@ priv fn pick_kind(g: Game, c: Commander, built: u64, skip: u32) -> i32 {
         if !k.alive { continue }
         have[k.kind.to_u64()] += 1.0
         all_inv += k.invested.to_f32()
-        if air_ok(g, k.kind) { air_inv += k.invested.to_f32() * (if k.kind == T_MAGE { 0.7 } else { 1.0 }) }
+        let air = air_share_of(g, k.kind)
+        if air > 0.0 { air_inv += k.invested.to_f32() * (if k.kind == T_MAGE { 0.7 } else { air }) }
     }
     for j in 0..built + 4 {
         let k = plan[j % plan.len()].to_u64()
@@ -460,11 +487,11 @@ priv fn pick_kind(g: Game, c: Commander, built: u64, skip: u32) -> i32 {
         let debt = want[ki] - have[ki]
         if debt <= 0.0 && soon[ki] <= 0.0 && skip == 0 { continue }
         let s = debt * 2.0 + soon[ki] * 0.5
-        let def = quest_def(g, k, 1)
+        let def = keep_def(k, 1)
         if k != T_BANNER {
             s += (fitness(c, k, def) - 0.9) * 3.0
         }
-        if air_ok(g, k) && g.b.skies {
+        if hits_air(k) && g.b.skies {
             let target = std.f32.clamp(0.3 + air_share * 1.5, 0.3, 0.75)
             if air_have < target { s += (target - air_have) * 6.0 * (if k == T_MAGE { 0.6 } else { 1.0 }) }
         }
@@ -501,10 +528,16 @@ priv fn pick_branch(g: Game, c: Commander, i: u64) -> u8 {
     if k.kind == T_BANNER {
         return if worth(g, c, k, 4, 0.0) > worth(g, c, k, 3, 0.0) { 2 } else { 1 }
     }
-    let a = quest_def(g, k.kind, 3)
-    let b = quest_def(g, k.kind, 4)
+    // perks stay out of `raw_power`, whose flat allowances for slows and
+    // cracked armor would make early levels look better than later ones
+    let a = keep_def(k.kind, 3)
+    let b = keep_def(k.kind, 4)
     let va = raw_power(k.kind, a) * std.f32.pow(fitness(c, k.kind, a), 0.7) * std.f32.sqrt(a.range / b.range) / std.f32.sqrt(a.cost.to_f32() / b.cost.to_f32())
     let vb = raw_power(k.kind, b) * std.f32.pow(fitness(c, k.kind, b), 0.7)
+    if g.b.q.on {
+        va *= perk_lean(g, k.kind, 3)
+        vb *= perk_lean(g, k.kind, 4)
+    }
     // a second copy of the same specialization is worth less
     va *= std.f32.pow(0.75, count_level(g, k.kind, 3))
     vb *= std.f32.pow(0.75, count_level(g, k.kind, 4))
@@ -543,7 +576,7 @@ priv fn waves_left(g: Game) -> f32 {
 
 // Worth of a tower at `level`, in gold of fighting power.
 priv fn worth(g: Game, c: Commander, k: Keep, level: u8, skyw: f32) -> f32 {
-    let def = quest_def(g, k.kind, level)
+    let def = if k.kind == T_BANNER { quest_def(g, k.kind, level) } else { keep_def(k.kind, level) }
     if k.kind == T_BANNER {
         let v = banner_reach(g, k.x, k.y, def.range, 3.0) * aura_gain(def)
         if def.income > 0 {
@@ -552,7 +585,7 @@ priv fn worth(g: Game, c: Commander, k: Keep, level: u8, skyw: f32) -> f32 {
         }
         return v
     }
-    let base = quest_def(g, k.kind, 0)
+    let base = keep_def(k.kind, 0)
     let rel = raw_power(k.kind, def) / std.f32.max(1.0, raw_power(k.kind, base))
     let site = if k.kind == T_BARRACKS { 1.6 } else { site_value(g, c, keep_plot(g, k), k.kind, skyw) }
     let range_gain = if k.kind == T_BARRACKS { 1.0 } else { std.f32.pow(def.range / base.range, 0.8) }

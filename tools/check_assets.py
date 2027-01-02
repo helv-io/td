@@ -62,6 +62,14 @@ def main():
     errors += [f"missing stage art {s['key']}" for s in campdefs.STAGES if not os.path.isfile(f"{WEB}/assets/v3/realm/stages/{s['key']}.webp")]
     errors += [f"missing menu art {u}" for u in sorted(set(re.findall(r'(/assets/v3/realm/[\w-]+\.webp)', camp + read("web/styles.css")))) if not os.path.isfile(WEB + u)]
 
+    rules = read("campaign.blood")
+    const = lambda name: float(re.search(rf"const {name}: \w+ = ([\d.]+)", rules).group(1))
+    for v, (waves, lives) in ((1, ("HEROIC_WAVES", "HEROIC_LIVES")), (2, ("IRON_WAVES", "IRON_LIVES"))):
+        if (campdefs.TRIALS[v]["waves"], campdefs.TRIALS[v]["lives"]) != (const(waves), const(lives)):
+            errors.append(f"TRIALS in tools/campdefs.py disagrees with {waves} or {lives} in campaign.blood")
+    if (const("METEOR_CD"), const("METEOR_CD") / const("COMETS_HASTE"), const("AEGIS_CD"), const("AEGIS_WARD")) != (45, 36, 30, 15):
+        errors.append("spell timings in campaign.blood changed: update meteorWait and paintSpells in web/camp3.js")
+
     if gen_layout.render() != read("layouts.blood"):
         errors.append("layouts.blood is stale: run python3 tools/art/gen_layout.py")
 
