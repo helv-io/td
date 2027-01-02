@@ -63,20 +63,6 @@ pub fn td_hud_copy(h: u64, mut out: [u8]) -> u32 {
     n.to_u32()
 }
 
-@export("td_draw_len")
-pub fn td_draw_len(h: u64) -> u32 {
-    std.hot.try_with_box<Game, u32>(h, { g => g.draw.len().to_u32() }) ?? 0
-}
-
-@export("td_draw_copy")
-pub fn td_draw_copy(h: u64, mut out: [u8]) -> u32 {
-    let .Some(g) = handle_of(h) else { return 0 }
-    let n = std.num.min(out.len(), g.draw.len())
-    for i in 0..n { out[i] = g.draw[i] }
-    store(h, move g)
-    n.to_u32()
-}
-
 @export("td_sfx_len")
 pub fn td_sfx_len(h: u64) -> u32 {
     std.hot.try_with_box<Game, u32>(h, { g => g.sfx.len().to_u32() }) ?? 0

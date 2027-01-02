@@ -1,144 +1,60 @@
-import { Board, portrait, towerIcon, isPainted } from "./board.js";
+// The host: loads the simulation, runs the frame loop, and ties the
+// battlefield, the HUD, the menus and sound together.
+import { Board, portrait } from "./board.js";
 import { Previews } from "./preview3.js";
 import { ROSTER_FOES, ROSTER_TOWERS } from "./roster.js";
-import { readWorld3, readHud3, ACT, FOE, ABILITY, GEN_MAP, QUEST_MAP } from "./wire3.js";
+import { newWorld, readWorld, newHud, readHud, ACT, SFX, FOE, ABILITY, GEN_MAP, QUEST_MAP } from "./wire3.js";
 import * as camp from "./camp3.js";
+import { VERSION, MAPS, DEEDS, deedDone, quickStars, starsFor, QUALITIES } from "./menu3.js";
 import { noteSaved } from "./progress3.js";
 import { startSync, setting, setSetting } from "./sync3.js";
 import { runFromQuery, newSeed, runUrl, locked, buildRunUi, resetRunUi, hideRunUi, runCue, nextCue, paintRunUi, recordRun } from "./run3.js";
-import { ui3Ready, towers3, foes3, towerName, stats3, buildDock, buildInspect, paintInspect3, paintPreview3, resetPreview3, fillBook3, clearBook3 } from "./ui3.js";
-import { unlockAudioBus, playSfxBus, playMusicTrack, playStinger, setSfxGain, setMusicGain } from "./audio.js";
+import { ui3Ready, towers3 as TOWERS, DOCK_ORDER, towerName, stats3, buildDock, buildInspect, paintInspect3, paintPreview3, resetPreview3, foeTip, fillBook3 } from "./ui3.js";
+import * as audio from "./audio.js";
+import { BattleEar, cueOf, ambienceOf, REGION_CUES } from "./sound3.js";
 
-const LEGACY_TOWERS = [
-  { name: "Bolt", stats: "11 dmg · 118 rng", range: 118 },
-  { name: "Mortar", stats: "22 dmg · 52 splash", range: 132 },
-  { name: "Frost", stats: "6 dmg · 45% slow", range: 124 },
-  { name: "Lance", stats: "38 dmg · 210 rng", range: 210 },
-  { name: "Banner", stats: "+18% · 108 aura", range: 108 },
-];
-const MAPS = ["Greenvale", "Ironridge", "Frostmere"];
-const LEGACY_ENEMIES = [
-  { name: "Runner", stats: "HP 36 · Fast" },
-  { name: "Brute", stats: "HP 120 · Armor 18" },
-  { name: "Wisp", stats: "HP 48 · Flying" },
-  { name: "Splitter", stats: "HP 70 · Splits" },
-  { name: "Mender", stats: "HP 64 · Heals" },
-  { name: "Boss", stats: "HP 620 · Armor 22" },
-];
-let TOWERS = LEGACY_TOWERS;
-let ENEMIES = LEGACY_ENEMIES;
-let paintedTheme = null;
+const $ = (id) => document.getElementById(id);
+const query = new URLSearchParams(location.search);
+const DEBUG = query.has("debug");
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const coarse = matchMedia("(pointer: coarse)").matches;
+const DIFFS = ["Easy", "Normal", "Hard"];
+const MODES = ["First", "Last", "Strong", "Close", "Weak"];
 
-function icon(name) {
-  return paintedTheme && PAINTED_ICONS[name] ? PAINTED_ICONS[name] : `/ui/icon-${name}.png`;
-}
-function setIcon(btn, name) {
-  const img = btn.querySelector(".btn-icon");
-  if (img.getAttribute("src") !== icon(name)) img.src = icon(name);
-}
-const PAINTED_ICONS = Object.fromEntries(["wave", "meteor", "guard", "maps", "target", "upgrade", "sell", "quality", "speaker", "pause", "play", "book", "fast", "coin", "heart", "check", "cancel"].map((n) => [n, `/ui/v3/icon-${n}.webp`]));
-
-async function applyTheme(painted) {
-  if (paintedTheme === painted) return;
-  paintedTheme = painted;
-  document.body.classList.toggle("v3", painted);
-  TOWERS = painted ? towers3 : LEGACY_TOWERS;
-  ENEMIES = painted ? foes3 : LEGACY_ENEMIES;
-  resetPreview3(document.getElementById("preview"));
-  if (!painted) paintInspect3({ v3: false, sel: {} });
-  document.querySelectorAll("#hud img, #place-confirm img, #btn-close-book img, #btn-max-close img").forEach((img) => {
-    const name = img.dataset.icon || ((img.getAttribute("src") || "").match(/\/ui\/icon-(\w+)\.png/) || [])[1];
-    if (!name || !PAINTED_ICONS[name]) return;
-    img.dataset.icon = name;
-    img.src = painted && img.closest("#btn-guard") ? icon("guard") : icon(name);
-  });
-  const bar = document.querySelector(".topbar"), rail = document.getElementById("actions");
-  let sys = document.getElementById("sysbar");
-  if (!sys) { sys = document.createElement("div"); sys.id = "sysbar"; sys.className = "sysbar"; bar.after(sys); }
-  for (const id of ["btn-pause", "btn-speed", "btn-mute", "btn-book"]) (painted ? sys : bar).append(document.getElementById(id));
-  for (const id of painted ? ["btn-quality", "btn-menu"] : ["btn-menu", "btn-quality"]) (painted ? sys : rail).append(document.getElementById(id));
-  sys.hidden = !painted;
-  if (!painted) document.getElementById("btn-wave").classList.remove("ready");
-  document.querySelectorAll("#hud .iconbtn[id]").forEach((el) => { el.title = el.getAttribute("aria-label") || el.querySelector(".btn-label").textContent; });
-  hintSteps[1].text = `Pick ${TOWERS[0].name} from the build bar.`;
-  hintSteps[2].text = painted ? "Tap a build plot, then confirm Place." : "Tap grass, then confirm Place.";
-  document.querySelectorAll(".tower-card").forEach((btn) => {
-    const kind = +(btn.dataset.kind ?? btn.dataset.sim);
-    btn.hidden = !TOWERS[kind];
-    if (!TOWERS[kind]) return;
-    btn.querySelector(".btn-label").textContent = TOWERS[kind].name;
-    btn.setAttribute("aria-label", TOWERS[kind].name);
-    btn.title = painted ? `${TOWERS[kind].name}: ${TOWERS[kind].stats}` : TOWERS[kind].name;
-  });
-  const icons = await Promise.all(TOWERS.map((_, kind) => towerIcon(kind, painted)));
-  if (paintedTheme !== painted) return;
-  document.querySelectorAll(".tower-card").forEach((btn) => {
-    const kind = +(btn.dataset.kind ?? btn.dataset.sim);
-    if (icons[kind]) btn.querySelector(".btn-icon").src = icons[kind];
-  });
+// ---------- storage ----------
+const stored = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage is full or blocked */ } };
+function loadJSON(key, fallback) {
+  try { return JSON.parse(stored(key)) ?? fallback; } catch { return fallback; }
 }
 
-const SFX = {
-  1: "click", 2: "place", 3: "upgrade", 4: "sell", 5: "wave", 6: "leak",
-  7: "death", 8: "win", 9: "lose", 10: "bolt", 11: "mortar", 12: "frost",
-  13: "lance", 14: "hit", 15: "boom", 16: "invalid",
-};
+// ---------- dom helpers ----------
+function text(el, v) { v = String(v); if (el.textContent !== v) el.textContent = v; }
+function attr(el, k, v) { if (el.getAttribute(k) !== v) el.setAttribute(k, v); }
+const label = (btn) => btn.querySelector(".btn-label");
+const price = (btn) => btn.querySelector(".btn-cost b");
 
-const canvas = document.getElementById("view");
+// ---------- sound ----------
+const ear = new BattleEar();
+const levels = { music: setting("music"), effects: setting("effects") };
+const sfx = (name, o) => audio.sfx(name, o);
+function applyVolume() {
+  audio.setVolume({ on: setting("sound"), music: levels.music / 100, effects: levels.effects / 100 });
+}
+function hear(name, x, y, delay = 0) {
+  const at = x == null ? null : board.hear(x, y);
+  audio.sfx(name, { pan: at?.pan || 0, vol: at?.vol ?? 1, delay });
+}
+
+// ---------- simulation ----------
+const canvas = $("view");
 const board = new Board(canvas);
 let wasm, handle = 0n, running = false, last = 0;
-let muted = false, musicVol = 0.55, sfxVol = 0.8;
-let menuMusic, battleMusic, audioUnlocked = false;
-let world = null, builtMap = -1;
-let portraitStop = null;
-const seen = loadJSON("td.compendium.v2", { towers: [], enemies: [] });
-const seen3 = loadJSON("td.compendium.v3", { towers: [], enemies: [] });
-let seenDirty = false;
-
-function loadJSON(key, fallback) {
-  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
-}
-function saveJSON(key, value) { localStorage.setItem(key, JSON.stringify(value)); }
-
-let musicMode = "";
-let musicScale = 1;
-let stingerPlayed = false;
-let lastLives = null;
-let lastGold = null;
-let hitStop = 0;
-function unlockAudio() {
-  if (audioUnlocked) return;
-  audioUnlocked = true;
-  unlockAudioBus().then(() => { setSfxGain(muted ? 0 : 1); playMusic("menu"); }).catch(() => {});
-}
-function applyMusicGain() {
-  setMusicGain(muted ? 0 : musicVol * musicScale);
-}
-function playMusic(which, scale = 1) {
-  musicScale = scale;
-  if (!audioUnlocked) return;
-  unlockAudioBus().then(() => {
-    applyMusicGain();
-    if (musicMode === which) return;
-    musicMode = which;
-    return playMusicTrack(which);
-  }).catch(() => {});
-}
-function biomeOf(map) {
-  return ["meadow", "desert", "snow"][map] || "meadow";
-}
-function playSfx(name, x, z) {
-  if (muted || !audioUnlocked) return;
-  let vol = sfxVol;
-  let pan = 0;
-  if (x != null && board.camera) {
-    const dx = x * 1.02 - board.camera.position.x;
-    const dz = z * 1.02 - board.camera.position.z;
-    vol *= Math.max(0.18, 1 - Math.hypot(dx, dz) / 42);
-    pan = Math.max(-0.85, Math.min(0.85, dx / 18));
-  }
-  playSfxBus(name, { volume: vol, pan }).catch(() => {});
-}
+let world = null, builtMap = -1, ended = false, battle = null;
+const worldScratch = newWorld(), hudScratch = newHud();
+let lastLives = null, lastGold = null, lastWave = 0;
+const seen = loadJSON("td.compendium.v3", { towers: [], enemies: [] });
+seen.towers ||= []; seen.enemies ||= [];
 
 let wasmLoaded;
 const wasmReady = new Promise((r) => { wasmLoaded = r; });
@@ -149,393 +65,250 @@ async function loadWasm() {
   if (wasm.__wasm_call_ctors) wasm.__wasm_call_ctors();
 }
 
-let worldPtr = 0;
-let worldCap = 0;
-let hudPtr = 0;
-let hudCap = 0;
-let sfxPtr = 0;
-let sfxCap = 0;
-
-function ensureBuf(kind, len) {
-  const capName = kind === "world" ? "worldCap" : kind === "hud" ? "hudCap" : "sfxCap";
-  let ptr = kind === "world" ? worldPtr : kind === "hud" ? hudPtr : sfxPtr;
-  let cap = kind === "world" ? worldCap : kind === "hud" ? hudCap : sfxCap;
-  if (ptr && cap >= len) return ptr;
-  if (ptr) wasm.blood_free(ptr, cap);
-  cap = Math.max(len, 4096);
-  ptr = wasm.blood_alloc(cap, 16) >>> 0;
-  if (kind === "world") { worldPtr = ptr; worldCap = cap; }
-  else if (kind === "hud") { hudPtr = ptr; hudCap = cap; }
-  else { sfxPtr = ptr; sfxCap = cap; }
-  return ptr;
-}
-
-const views = { world: null, hud: null, sfx: null };
-
-function copyOut(lenFn, copyFn, kind = "world") {
+const bufs = { world: { ptr: 0, cap: 0, view: null }, hud: { ptr: 0, cap: 0, view: null }, sfx: { ptr: 0, cap: 0, view: null } };
+function copyOut(lenFn, copyFn, kind) {
   const len = lenFn(handle);
   if (!len) return new Uint8Array();
-  const ptr = ensureBuf(kind, len);
-  const n = copyFn(handle, ptr, len);
-  let view = views[kind];
-  if (!view || view.buffer !== wasm.memory.buffer || view.byteOffset !== ptr || view.byteLength !== n) {
-    view = new Uint8Array(wasm.memory.buffer, ptr, n);
-    views[kind] = view;
+  const b = bufs[kind];
+  if (!b.ptr || b.cap < len) {
+    if (b.ptr) wasm.blood_free(b.ptr, b.cap);
+    b.cap = Math.max(len, 4096);
+    b.ptr = wasm.blood_alloc(b.cap, 16) >>> 0;
   }
-  return view;
+  const n = copyFn(handle, b.ptr, len);
+  if (!b.view || b.view.buffer !== wasm.memory.buffer || b.view.byteOffset !== b.ptr || b.view.byteLength !== n) b.view = new Uint8Array(wasm.memory.buffer, b.ptr, n);
+  return b.view;
 }
 
-const worldScratch = {
-  map: 0,
-  tiles: new Uint8Array(160),
-  enemies: [],
-  towers: [],
-  shots: [],
-  particles: [],
-  floats: [],
-};
-
-function slot(list, i, blank) {
-  if (!list[i]) list[i] = blank();
-  return list[i];
-}
-
-
-function parseWorld(bytes) {
-  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let o = 0;
-  const u32 = () => { const x = v.getUint32(o, true); o += 4; return x; };
-  const u16 = () => { const x = v.getUint16(o, true); o += 2; return x; };
-  const u8 = () => bytes[o++];
-  const f32 = () => { const x = v.getFloat32(o, true); o += 4; return x; };
-  if (u32() !== 0x31574454) return null;
-  worldScratch.map = u32();
-  const book = isPainted(worldScratch.map) ? seen3 : seen;
-  for (let i = 0; i < 160; i++) worldScratch.tiles[i] = u8();
-  const en = u16();
-  worldScratch.enemies.length = en;
-  for (let i = 0; i < en; i++) {
-    const enemy = slot(worldScratch.enemies, i, () => ({ id: 0, kind: 0, x: 0, y: 0, dist: 0, hp: 0, max: 0, flash: 0, slow: 0 }));
-    enemy.id = u8(); enemy.kind = u8(); enemy.x = f32(); enemy.y = f32(); enemy.dist = f32();
-    enemy.hp = f32(); enemy.max = f32(); enemy.flash = f32(); enemy.slow = f32();
-    const met = book === seen3 && camp.inQuest() && camp.meetFoe(enemy.kind);
-    if (met && enemy.kind !== 0) debuts.push(enemy.kind);
-    if (!book.enemies.includes(enemy.kind) && (book !== seen3 || enemy.kind < ROSTER_FOES.length)) {
-      book.enemies.push(enemy.kind); seenDirty = true;
-      if (book === seen3 && enemy.kind !== 0 && !camp.inQuest()) debuts.push(enemy.kind);
+function parseWorld() {
+  const w = readWorld(copyOut(wasm.td_world_len, wasm.td_world_copy, "world"), worldScratch);
+  if (!w) return null;
+  let dirty = false;
+  for (const e of w.enemies) {
+    const met = camp.inQuest() && camp.meetFoe(e.kind);
+    if (met && e.kind !== 0) debuts.push(e.kind);
+    if (e.kind < ROSTER_FOES.length && !seen.enemies.includes(e.kind)) {
+      seen.enemies.push(e.kind); dirty = true;
+      if (e.kind !== 0 && !camp.inQuest()) debuts.push(e.kind);
     }
   }
-  const tn = u16();
-  worldScratch.towers.length = tn;
-  for (let i = 0; i < tn; i++) {
-    const tower = slot(worldScratch.towers, i, () => ({ id: 0, kind: 0, tier: 0, col: 0, row: 0, x: 0, y: 0, angle: 0 }));
-    tower.id = u8(); tower.kind = u8(); tower.tier = u8(); tower.col = u8(); tower.row = u8();
-    tower.x = f32(); tower.y = f32(); tower.angle = f32();
-    if (!book.towers.includes(tower.kind)) { book.towers.push(tower.kind); seenDirty = true; }
+  for (const t of w.towers) if (!seen.towers.includes(t.kind)) { seen.towers.push(t.kind); dirty = true; }
+  if (dirty) {
+    store("td.compendium.v3", JSON.stringify(seen));
+    noteSaved();
+    if (seen.towers.length >= ROSTER_TOWERS.length && seen.enemies.length >= ROSTER_FOES.length) unlockAch("book");
   }
-  if (seenDirty) {
-    saveJSON(book === seen3 ? "td.compendium.v3" : "td.compendium.v2", book);
-    if (book === seen3) noteSaved();
-    seenDirty = false;
-    if (book === seen3 ? seen3.towers.length >= ROSTER_TOWERS.length && seen3.enemies.length >= ROSTER_FOES.length : seen.towers.length >= 5 && seen.enemies.length >= 6) unlockAch("book");
-  }
-  const sn = u16();
-  worldScratch.shots.length = sn;
-  for (let i = 0; i < sn; i++) {
-    const shot = slot(worldScratch.shots, i, () => ({ kind: 0, x: 0, y: 0, tx: 0, ty: 0 }));
-    shot.kind = u8(); shot.x = f32(); shot.y = f32(); shot.tx = f32(); shot.ty = f32();
-  }
-  const pn = u16();
-  worldScratch.particles.length = pn;
-  for (let i = 0; i < pn; i++) {
-    const p = slot(worldScratch.particles, i, () => ({ kind: 0, x: 0, y: 0, life: 0, size: 0 }));
-    p.kind = u8(); p.x = f32(); p.y = f32(); p.life = f32(); p.size = f32();
-  }
-  const fn = u16();
-  worldScratch.floats.length = fn;
-  for (let i = 0; i < fn; i++) {
-    const f = slot(worldScratch.floats, i, () => ({ kind: 0, x: 0, y: 0, value: 0, life: 0 }));
-    f.kind = u8(); f.x = f32(); f.y = f32(); f.value = u32(); f.life = f32();
-  }
-  worldScratch.layout = null;
-  worldScratch.v3 = false;
-  if (o < bytes.byteLength && u8() === 3) readWorld3(bytes, o, worldScratch);
-  return worldScratch;
+  return w;
+}
+function parseHud() {
+  const bytes = copyOut(wasm.td_hud_len, wasm.td_hud_copy, "hud");
+  return bytes.length < 16 ? null : readHud(bytes, hudScratch);
+}
+const act = (a, v = 0) => { if (handle) wasm.td_action(handle, a, v); };
+const point = (x, y, k = 0) => { if (handle) wasm.td_pointer(handle, x, y, k); };
+const pointCell = (col, row, k = 0) => point((col + 0.5) * 64, (row + 0.5) * 64, k);
+function takeCues() {
+  const cues = [...copyOut(wasm.td_sfx_len, wasm.td_sfx_copy, "sfx")].map((id) => SFX[id]);
+  if (cues.length) wasm.td_sfx_clear(handle);
+  return cues;
+}
+// Holds or releases the clock.
+function hold(on) {
+  const hud = parseHud();
+  if (!hud || !!hud.paused === on) return false;
+  act(7);
+  return true;
 }
 
-const hudScratch = {
-  gold: 0, lives: 0, wave: 0, maxWave: 0,
-  phase: 0, speed: 1, paused: 0, waveActive: 0,
-  countdown: 0, selectedKind: -1, selectedTower: -1,
-  hoverCol: -1, hoverRow: -1, canPlace: 0,
-  map: 0, diff: 0, kills: 0, leaked: 0, shake: 0,
-  preview: [0, 0, 0, 0, 0, 0],
-  hasSel: 0,
-  sel: { kind: 0, tier: 0, mode: 0, upgrade: 0, sell: 0, damage: 0, range: 0, cooldown: 0 },
-  costs: [0, 0, 0, 0, 0],
-};
-
-function parseHud(bytes) {
-  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let o = 0;
-  const u32 = () => { const x = v.getUint32(o, true); o += 4; return x; };
-  const i32 = () => { const x = v.getInt32(o, true); o += 4; return x; };
-  const u8 = () => bytes[o++];
-  const f32 = () => { const x = v.getFloat32(o, true); o += 4; return x; };
-  const hud = hudScratch;
-  hud.gold = u32(); hud.lives = u32(); hud.wave = u32(); hud.maxWave = u32();
-  hud.phase = u8(); hud.speed = u8(); hud.paused = u8(); hud.waveActive = u8();
-  hud.countdown = f32(); hud.selectedKind = i32(); hud.selectedTower = i32();
-  hud.hoverCol = i32(); hud.hoverRow = i32(); hud.canPlace = u8();
-  hud.map = u32(); hud.diff = u32(); hud.kills = u32(); hud.leaked = u32(); hud.shake = f32();
-  for (let i = 0; i < 6; i++) hud.preview[i] = u8();
-  hud.hasSel = u8();
-  if (hud.hasSel) {
-    hud.sel.kind = u8(); hud.sel.tier = u8(); hud.sel.mode = u8();
-    hud.sel.upgrade = u32(); hud.sel.sell = u32();
-    hud.sel.damage = f32(); hud.sel.range = f32(); hud.sel.cooldown = f32();
-  }
-  for (let i = 0; i < 5; i++) hud.costs[i] = u32();
-  hud.v3 = false;
-  if (o >= bytes.byteLength) hud.run = hud.quest = null;
-  if (o < bytes.byteLength) return readHud3(bytes, o, hud);
-  hud.costs.length = 5; hud.preview.length = 6;
-  return hud;
-}
+// ---------- hud ----------
+function bump(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
 
 function refreshHud() {
   if (!wasm || !handle) return null;
-  const bytes = copyOut(wasm.td_hud_len, wasm.td_hud_copy, "hud");
-  if (bytes.length < 16) return null;
-  const hud = parseHud(bytes);
-  document.getElementById("gold").textContent = hud.gold;
-  document.getElementById("lives").textContent = hud.lives;
+  const hud = parseHud();
+  if (!hud) return null;
+  const gold = $("gold"), lives = $("lives");
+  text(gold, hud.gold); text(lives, hud.lives);
   if (lastLives != null && hud.lives < lastLives) {
-    const hurt = document.getElementById("hurt");
-    hurt.hidden = false;
-    hurt.classList.add("on");
+    bump($("hurt"), "on"); bump(lives.parentNode, "hit");
     buzz(30);
-    setTimeout(() => hurt.classList.remove("on"), 220);
-  }
+  } else if (lastLives != null && hud.lives > lastLives) bump(lives.parentNode, "gain");
   lastLives = hud.lives;
-  if (lastGold != null && hud.gold > lastGold) flyCoin();
+  lives.parentNode.classList.toggle("low", hud.lives > 0 && hud.lives <= Math.max(3, hud.maxLives * 0.25));
+  if (lastGold != null && hud.gold - lastGold >= 20) bump(gold.parentNode, "gain");
   lastGold = hud.gold;
-  document.getElementById("wave").textContent = hud.maxWave ? `${hud.wave}/${hud.maxWave}` : `${hud.wave}`;
+  text($("wave"), hud.maxWave ? `${hud.wave}/${hud.maxWave}` : `${hud.wave}`);
+  if (hud.wave !== lastWave) { if (hud.wave > lastWave) bump($("wave").parentNode, "gain"); lastWave = hud.wave; }
   if (!hud.maxWave && hud.wave >= 25) unlockAch("endless");
-  const speedBtn = document.getElementById("btn-speed").querySelector(".btn-label");
-  if (speedBtn) speedBtn.textContent = `${hud.speed || 1}x`;
-  const pauseBtn = document.getElementById("btn-pause");
-  const pauseLabel = pauseBtn.querySelector(".btn-label");
-  const pauseIcon = pauseBtn.querySelector(".btn-icon");
-  const paused = !!hud.paused;
-  if (pauseLabel) pauseLabel.textContent = paused ? "Play" : "Pause";
-  pauseBtn.setAttribute("aria-label", paused ? "Play" : "Pause");
-  const pauseSrc = icon(paused ? "play" : "pause");
-  if (pauseIcon && pauseIcon.getAttribute("src") !== pauseSrc) pauseIcon.src = pauseSrc;
+
+  text(label($("btn-speed")), `${hud.speed || 1}x`);
+  attr($("btn-speed"), "aria-label", `Speed ${hud.speed || 1}x`);
+  const pauseBtn = $("btn-pause"), paused = !!hud.paused;
+  text(label(pauseBtn), paused ? "Play" : "Pause");
+  attr(pauseBtn, "aria-label", paused ? "Play" : "Pause");
+  attr(pauseBtn.querySelector(".btn-icon"), "src", `/ui/v3/icon-${paused ? "play" : "pause"}.webp`);
+  pauseBtn.classList.toggle("active", paused);
+  $("paused").hidden = !paused || camp.inDialog() || !$("compendium").hidden;
+
   board.setShake(shakeAllowed() ? hud.shake : 0);
   board.setHud(hud);
-  const fps = document.getElementById("fps");
-  if (new URLSearchParams(location.search).has("debug")) {
-    fps.hidden = false;
-    fps.textContent = `${board.fps.toFixed(0)} fps · ${window.__draws || 0} draws`;
-  }
-  const previewEl = document.getElementById("preview");
-  if (hud.v3) {
-    paintPreview3(previewEl, hud);
-    document.getElementById("btn-wave").classList.toggle("ready", !hud.waveActive);
-    announce3();
-  } else {
-    previewEl.hidden = false;
-    previewEl.textContent = hud.waveActive ? "Wave underway" : `Next ${hud.preview.filter((n) => n).join(" · ") || "0"}`;
-  }
+  if (DEBUG) { $("fps").hidden = false; text($("fps"), `${board.fps.toFixed(0)} fps · ${window.__draws || 0} draws`); }
+
+  paintPreview3($("preview"), hud);
+  paintWave(hud);
+  camp.hideIntro(hud);
+  announce();
   paintRunUi(hud, running);
-  document.getElementById("fps").hidden = !new URLSearchParams(location.search).has("debug");
-  document.querySelectorAll(".dock .tower-card").forEach((btn) => {
+  for (const btn of $("dock").children) {
     const i = +btn.dataset.kind;
-    if (i >= hud.costs.length) return;
     btn.hidden = locked(hud, i);
     btn.classList.toggle("active", hud.selectedKind === i);
-    const price = btn.querySelector(".btn-cost");
-    if (price) {
-      [...price.childNodes].forEach((node) => { if (node.nodeName !== "IMG") node.remove(); });
-      const num = document.createElement("b");
-      num.textContent = `${hud.costs[i]}`;
-      price.append(num);
-    }
+    text(price(btn), hud.costs[i]);
     btn.classList.toggle("poor", hud.costs[i] > hud.gold);
-  });
+  }
   if (hud.quest) camp.paintSpells(hud, world?.ward || 0);
   else {
-    document.getElementById("btn-meteor").classList.toggle("poor", hud.gold < 45);
-    document.getElementById("btn-guard").classList.toggle("poor", hud.gold < 35 || (hud.v3 && world?.ward > 0));
+    $("btn-meteor").classList.toggle("poor", hud.gold < 45);
+    $("btn-guard").classList.toggle("poor", hud.gold < 35 || world?.ward > 0);
   }
-  const sheet = document.getElementById("inspect");
-  if (hud.hasSel) {
-    sheet.hidden = false;
-    const selTower = board.painted && world ? world.towers.find((t) => t.id === hud.selectedTower) : null;
-    const rc = selTower ? selTower.col : hud.hoverCol;
-    const rr = selTower ? selTower.row : hud.hoverRow;
-    const rangeKey = `${rc},${rr},${hud.sel.range}`;
-    if (!ghost && world && board.rangeKey !== rangeKey && (!board.painted || selTower)) {
-      board.showRange(rc, rr, hud.sel.range, world.tiles);
-      board.rangeKey = rangeKey;
-    }
-    if (hud.selectedTower !== lastSelected) { lastSelected = hud.selectedTower; if (hud.v3) { armed = null; endRally(); } }
-    document.getElementById("inspect-name").textContent = hud.v3 ? towerName(hud.sel.kind, hud.sel.tier) : TOWERS[hud.sel.kind].name;
-    const tier = document.getElementById("inspect-tier");
-    tier.setAttribute("aria-label", `Tier ${Math.min(4, hud.sel.tier + 1)}`);
-    tier.innerHTML = (hud.v3 ? [0, 1, 2, 3] : [0, 1, 2]).map((i) => `<i class="${i <= hud.sel.tier ? "on" : ""}${i === 3 ? " spec" : ""}"></i>`).join("");
-    paintInspect3(hud, armed, rallying);
-    const modes = ["First", "Last", "Strong", "Close", "Weak"];
-    document.getElementById("inspect-stats").textContent = hud.v3 ? stats3(hud.sel, hud.run) : inspectStats(hud.sel);
-    const aim = document.getElementById("btn-aim");
-    if (aim) {
-      aim.querySelector(".btn-label").textContent = modes[hud.sel.mode] || "First";
-      aim.setAttribute("aria-label", `Target: ${modes[hud.sel.mode] || "First"}`);
-    }
-    const upgradeBtn = document.getElementById("btn-upgrade");
-    const sellBtn = document.getElementById("btn-sell");
-    const upgradeCost = upgradeBtn.querySelector(".btn-cost");
-    const sellCost = sellBtn.querySelector(".btn-cost");
-    const maxed = !hud.sel.upgrade;
-    const poor = hud.sel.upgrade > hud.gold;
-    if (maxed && armed === "upgrade") armed = null;
-    if (hud.sel.tier !== 2 && armed?.startsWith("spec")) armed = null;
-    upgradeBtn.classList.toggle("locked", maxed);
-    upgradeBtn.classList.toggle("poor", poor && !maxed);
-    setIcon(upgradeBtn, "upgrade");
-    if (upgradeCost) {
-      upgradeCost.hidden = maxed;
-      [...upgradeCost.childNodes].forEach((node) => { if (node.nodeName !== "IMG") node.remove(); });
-      const num = document.createElement("b");
-      num.textContent = maxed ? "" : `${hud.sel.upgrade}`;
-      upgradeCost.append(num);
-    }
-    upgradeBtn.querySelector(".btn-label").textContent = maxed ? (hud.run && hud.sel.tier === 2 ? "Locked" : "Max") : armed === "upgrade" ? "OK" : hud.run && hud.sel.tier > 2 ? "Train" : "Upgrade";
-    if (sellCost) {
-      if (armed !== "sell") {
-        [...sellCost.childNodes].forEach((node) => { if (node.nodeName !== "IMG") node.remove(); });
-        const num = document.createElement("b");
-        num.textContent = `${hud.sel.sell}`;
-        sellCost.append(num);
-      }
-    }
-    sellBtn.querySelector(".btn-label").textContent = armed === "sell" ? "OK" : "Sell";
-    setIcon(sellBtn, "sell");
-    lastInspectHud = hud;
-    placeInspect(hud);
-  } else {
-    sheet.hidden = true;
-    lastInspectHud = null;
-    lastSelected = -1;
-    armed = null;
-    endRally();
-    if (!ghost && !pendingPlot) board.clearMarks();
-  }
+  paintInspect(hud);
   board.setBuildGrid(hud.selectedKind >= 0 || !!ghost);
-  const banner = document.getElementById("banner");
-  if ((hud.phase === 1 || hud.phase === 2) && hud.quest) {
-    sheet.hidden = true;
-    lastInspectHud = null;
-    if (!stingerPlayed) {
-      stingerPlayed = true;
-      playStinger(hud.phase === 1 ? "victory" : "defeat").catch(() => {});
-      clearGhost(); endRally();
-      if (aimingMeteor) { aimingMeteor = false; document.getElementById("btn-meteor").classList.remove("active"); }
-      document.getElementById("hint").hidden = true;
-      document.getElementById("toast").hidden = true;
-      const r = camp.questEnds(hud);
-      if (r?.won) { unlockAch("hold"); if (r.stars >= 3) unlockAch("stars"); document.getElementById("toast").hidden = true; }
-    }
-    running = false;
-  } else if (hud.phase === 1 || hud.phase === 2) {
-    banner.hidden = false;
-    sheet.hidden = true;
-    lastInspectHud = null;
-    if (!hud.run) document.getElementById("banner-title").textContent = hud.phase === 1 ? (paintedTheme ? "The realm holds." : "The island holds.") : "The gate fell.";
-    if (!stingerPlayed) {
-      stingerPlayed = true;
-      if (hud.run) recordRun(hud);
-      playStinger(hud.phase === 1 ? "victory" : "defeat").catch(() => {});
-      if (hud.phase === 1) recordWin(hud);
-    }
-    running = false;
-  } else banner.hidden = true;
+
+  if ((hud.phase === 1 || hud.phase === 2) && !ended) endBattle(hud);
   if (running && world) {
-    const boss = hud.waveActive && hud.wave > 0 && (hud.quest ? hud.quest.boss : hud.wave % 5 === 0);
-    playMusic(boss ? "boss" : biomeOf(hud.quest && camp.questMusic() >= 0 ? camp.questMusic() : world.map), 1);
+    const quiet = camp.inDialog() || !$("compendium").hidden || !$("boons").hidden;
+    audio.music(cueOf(hud), quiet ? 0.6 : paused ? 0.75 : 1);
+    audio.ambience(ambienceOf(hud, world.layout), hud.waveActive ? 0.55 : 1);
   }
   return hud;
 }
 
-let lastSelected = -1;
-let runInfo = null;
+// Between waves the horn shows the gold an early call pays and the time left.
+function paintWave(hud) {
+  const btn = $("btn-wave"), ready = !hud.waveActive && hud.phase === 0;
+  const bonus = ready && hud.wave > 0 && hud.countdown > 0.5 ? Math.floor(hud.countdown * 2) : 0;
+  btn.classList.toggle("ready", ready);
+  btn.classList.toggle("timing", bonus > 0);
+  const cost = btn.querySelector(".btn-cost");
+  cost.hidden = !bonus;
+  if (bonus) {
+    text(price(btn), `+${bonus}`);
+    btn.style.setProperty("--cd", (hud.countdown / 14).toFixed(3));
+  }
+  attr(btn, "aria-label", !ready ? "Wave underway" : bonus ? `Call the next wave early for ${bonus} gold` : "Call the next wave");
+}
+
+let lastSelected = -1, lastInspectHud = null, shownTier = "";
+function paintInspect(hud) {
+  const sheet = $("inspect");
+  if (!hud.hasSel || hud.phase !== 0) {
+    sheet.hidden = true;
+    lastInspectHud = null; lastSelected = -1; armed = null;
+    endRally();
+    if (!ghost && !pendingPlot) board.clearMarks();
+    return;
+  }
+  sheet.hidden = false;
+  const sel = hud.sel, tower = world?.towers.find((t) => t.id === hud.selectedTower);
+  if (tower) {
+    const rangeKey = `${tower.col},${tower.row},${sel.range}`;
+    if (!ghost && board.rangeKey !== rangeKey) { board.showRange(tower.col, tower.row, sel.range); board.rangeKey = rangeKey; }
+  }
+  if (hud.selectedTower !== lastSelected) { lastSelected = hud.selectedTower; armed = null; endRally(); }
+  text($("inspect-name"), towerName(sel.kind, sel.tier));
+  if (shownTier !== `${sel.tier}`) {
+    shownTier = `${sel.tier}`;
+    $("inspect-tier").setAttribute("aria-label", `Tier ${Math.min(4, sel.tier + 1)}`);
+    $("inspect-tier").innerHTML = [0, 1, 2, 3].map((i) => `<i class="${i <= sel.tier ? "on" : ""}${i === 3 ? " spec" : ""}"></i>`).join("");
+  }
+  paintInspect3(hud, armed, rallying);
+  text($("inspect-stats"), stats3(sel, hud.run));
+  const aim = $("btn-aim"), mode = MODES[sel.mode] || "First";
+  text(label(aim), mode);
+  attr(aim, "aria-label", `Target: ${mode}`); attr(aim, "title", `Target: ${mode}`);
+
+  const up = $("btn-upgrade"), sell = $("btn-sell");
+  const maxed = !sel.upgrade;
+  if (maxed && armed === "upgrade") armed = null;
+  if (sel.tier !== 2 && armed?.startsWith("spec")) armed = null;
+  up.classList.toggle("locked", maxed);
+  up.classList.toggle("poor", sel.upgrade > hud.gold && !maxed);
+  up.classList.toggle("active", armed === "upgrade");
+  sell.classList.toggle("active", armed === "sell");
+  up.querySelector(".btn-cost").hidden = maxed;
+  text(price(up), maxed ? "" : sel.upgrade);
+  text(price(sell), sel.sell);
+  const upText = maxed ? (hud.run && sel.tier === 2 ? "Locked" : "Max") : armed === "upgrade" ? "Confirm" : hud.run && sel.tier > 2 ? "Train" : "Upgrade";
+  text(label(up), upText); attr(up, "aria-label", maxed ? upText : `${upText} for ${sel.upgrade} gold`);
+  const sellText = armed === "sell" ? "Confirm" : "Sell";
+  text(label(sell), sellText); attr(sell, "aria-label", `${sellText} for ${sel.sell} gold`);
+  lastInspectHud = hud;
+  placeInspect(hud);
+}
+
 const debuts = [];
 let bossCue = "";
-function announce3() {
+function announce() {
   if (!running) return;
-  const boss = world?.v3 && world.enemies.find((e) => ROSTER_FOES[e.kind]?.boss && e.state === FOE.WINDUP);
+  const boss = world?.enemies.find((e) => ROSTER_FOES[e.kind]?.boss && e.state === FOE.WINDUP);
   const cue = boss ? `${boss.uid}:${boss.ability}` : "";
   if (cue && cue !== bossCue) {
-    showToast({ [ABILITY.ROAR]: "The dragon draws breath to roar. Strike it with Meteor!", [ABILITY.BREATH]: "The dragon eyes a tower. Meteor or Guard!", [ABILITY.RAGE]: "The dragon is enraged!" }[boss.ability] || "");
+    showToast({ [ABILITY.ROAR]: "The dragon draws breath to roar. Strike it with Meteor!", [ABILITY.BREATH]: "The dragon eyes a tower. Meteor or Guard!", [ABILITY.RAGE]: "The dragon is enraged!" }[boss.ability] || "", 2600, "warn");
   }
   bossCue = cue;
-  if (!document.getElementById("boons").hidden || !document.getElementById("toast").hidden || !document.getElementById("quest-intro").hidden) return;
+  if (!$("boons").hidden || !$("toast").hidden || !$("quest-intro").hidden) return;
   const next = nextCue();
   if (next) showToast(next, 4200);
-  else if (debuts.length) {
-    const e = ROSTER_FOES[debuts.shift()];
-    showToast(`${e.name}: ${e.threat} Counter: ${e.counter}`, 4200);
-  }
+  else if (debuts.length) showToast(foeTip(debuts.shift()), 4200);
 }
 
-function pumpSfx() {
-  const bytes = copyOut(wasm.td_sfx_len, wasm.td_sfx_copy, "sfx");
-  const focus = world && world.enemies[0];
-  for (const id of bytes) if (SFX[id]) playSfx(SFX[id], focus ? focus.x : null, focus ? focus.y : null);
-  wasm.td_sfx_clear(handle);
-}
-
+// ---------- frame loop ----------
 const SIM_STEP = 1 / 60;
 let simAccum = 0;
 const prevEnemy = [];
-
-function snapshotEnemies(world) {
-  if (!world) return;
-  prevEnemy.length = world.enemies.length;
-  for (let i = 0; i < world.enemies.length; i++) {
-    const e = world.enemies[i];
-    if (!prevEnemy[i]) prevEnemy[i] = { id: 0, x: 0, y: 0 };
-    prevEnemy[i].id = e.id;
-    prevEnemy[i].x = e.x;
-    prevEnemy[i].y = e.y;
+function snapshotEnemies(w) {
+  if (!w) return;
+  prevEnemy.length = w.enemies.length;
+  for (let i = 0; i < w.enemies.length; i++) {
+    const e = w.enemies[i];
+    Object.assign((prevEnemy[i] ||= {}), { id: e.id, x: e.x, y: e.y });
   }
 }
-
-function lerpWorld(world, t) {
-  if (!world) return world;
-  for (let i = 0; i < world.enemies.length; i++) {
-    const dst = world.enemies[i];
-    const src = prevEnemy[i];
-    if (!src || src.id !== dst.id) {
-      dst.rx = dst.x;
-      dst.ry = dst.y;
-      continue;
-    }
+function lerpWorld(w, t) {
+  for (let i = 0; i < w.enemies.length; i++) {
+    const dst = w.enemies[i], src = prevEnemy[i];
+    if (!src || src.id !== dst.id) { dst.rx = dst.x; dst.ry = dst.y; continue; }
     dst.rx = src.x + (dst.x - src.x) * t;
     dst.ry = src.y + (dst.y - src.y) * t;
   }
-  return world;
+  return w;
+}
+const nextPaint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+
+async function buildField(w) {
+  builtMap = w.map;
+  const layout = w.layout, veil = $("loading");
+  // the veil shows only when building takes a moment
+  canvas.style.visibility = "hidden";
+  const timer = setTimeout(() => { veil.hidden = false; }, 250);
+  if (layout.gen) { veil.hidden = false; await nextPaint(); }
+  try { await board.buildMap(w.map, layout); } catch (err) { fatal(err); throw err; } finally { clearTimeout(timer); veil.hidden = true; canvas.style.visibility = ""; }
+  last = performance.now();
+  const hud = parseHud();
+  if (camp.inQuest()) {
+    camp.questBegins(hud);
+    board.setHud(hud);
+    board.snapDusk();
+  } else if (battle.run) camp.showIntro(`Endless run, ${DIFFS[hud.diff]}`, `Seed ${layout.seed}`, "Hold as long as you can.");
+  else camp.showIntro(`Quick Play, ${DIFFS[hud.diff]}`, MAPS[hud.map], hud.maxWave ? `${hud.maxWave} waves. ${hud.lives} lives.` : `Endless waves. ${hud.lives} lives.`);
 }
 
 async function frame(ts) {
-  const dt = last ? Math.min(0.05, (ts - last) / 1000) : 0.016;
+  const dt = last ? Math.min(0.05, Math.max(0, (ts - last) / 1000)) : 0.016;
   last = ts;
   const cpu0 = performance.now();
-  if (world && !board.painted && world.enemies.some((e) => e.flash > 0.08)) hitStop = 0.05;
-  if (hitStop > 0) hitStop -= dt;
-  if (handle && running) {
-    simAccum += hitStop > 0 ? dt * 0.25 : dt;
+  if (handle && running && builtMap >= 0) {
+    simAccum += dt;
     let steps = 0;
     while (simAccum >= SIM_STEP && steps < 4) {
       snapshotEnemies(world);
@@ -543,180 +316,214 @@ async function frame(ts) {
       simAccum -= SIM_STEP;
       steps++;
     }
+    if (steps === 4) simAccum = Math.min(simAccum, SIM_STEP);
   }
-  if (camp.inCampMenu()) {
+  if (!$("map-max").hidden) drawScout(dt);
+  if (!battle || camp.inCampMenu()) {
     // the menus cover the battlefield
     requestAnimationFrame(frame);
     return;
   }
-  if (handle) {
-    const bytes = copyOut(wasm.td_world_len, wasm.td_world_copy, "world");
-    world = parseWorld(bytes);
-    if (world && world.map !== builtMap) {
-      builtMap = world.map;
-      const layout = world.layout;
-      if (layout?.gen) {
-        // let the loading notice paint before the map is composed
-        showToast("Scouting the land...", 20000);
-        await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
-      }
-      await board.buildMap(world.tiles.slice(), world.map, layout);
-      if (layout?.gen) {
-        document.getElementById("toast").hidden = true;
-        if (localStorage.getItem("td.hint.v1") && !camp.inQuest()) showToast(`Endless run. Seed ${layout.seed}`, 2600);
-        last = performance.now();
-      }
-      if (camp.inQuest()) {
-        const hud = parseHud(copyOut(wasm.td_hud_len, wasm.td_hud_copy, "hud"));
-        camp.questBegins(hud);
-        board.setHud(hud);
-        board.snapDusk();
-      }
-    }
-    const alpha = Math.max(0, Math.min(1, simAccum / SIM_STEP));
-    if (world) await board.sync(lerpWorld(world, alpha), dt);
-    if (world) board.syncBuildGrid(world.tiles, world.towers);
-    refreshHud();
-    pumpSfx();
+  world = parseWorld();
+  if (world && world.map !== builtMap) {
+    try { await buildField(world); } catch { return; }
+    world = parseWorld();
   }
-  board.render(dt, world);
-  tickPreview(ts);
+  if (world) {
+    board.sync(lerpWorld(world, Math.max(0, Math.min(1, simAccum / SIM_STEP))), dt);
+    const hud = refreshHud();
+    const cues = takeCues();
+    if (hud) ear.listen(world, hud, cues, hear);
+  }
+  board.render(dt);
   if (ghost) placeConfirmAt(ghost.col, ghost.row);
-  else document.getElementById("place-confirm").hidden = true;
+  else $("place-confirm").hidden = true;
   window.__frameMs = performance.now() - cpu0;
   requestAnimationFrame(frame);
 }
 
+// ---------- starting and ending ----------
 async function startGame(map, diff, seed, setup = []) {
-  unlockAudio();
+  audio.unlockAudio();
   if (!wasm) await wasmReady;
-  stingerPlayed = false;
-  playMusic(biomeOf(map >= QUEST_MAP && camp.questMusic() >= 0 ? camp.questMusic() : map), 1);
   if (handle) wasm.td_destroy(handle);
-  const endless = setting("endless") ? 4 : 0;
-  const query = new URLSearchParams(location.search);
+  const quest = map >= QUEST_MAP;
+  const endless = !quest && setting("endless") ? 4 : 0;
   const sandbox = query.has("test") && query.has("sandbox") ? 8 : 0;
   handle = wasm.td_create(map, diff | endless | sandbox, seed ?? (Date.now() & 0xffffffff) >>> 0);
-  for (const [a, v] of setup) wasm.td_action(handle, a, v);
+  for (const [a, v] of setup) act(a, v);
   resetRunUi();
-  const quest = map >= QUEST_MAP && map < 1000;
+  camp.hideCamp();
   camp.resetQuest(quest);
-  hintSteps[4].text = quest ? "Meteor is free and recharges. Tap Meteor, then tap the road." : "Meteor costs 45 gold. Tap Meteor, then tap the road.";
-  runInfo = map >= GEN_MAP && !quest ? { map, diff, seed } : null;
+  resetPreview3($("preview"));
+  battle = { map, diff, seed, run: map >= GEN_MAP && !quest };
+  ended = false;
   const url = new URL(location.href);
   if (url.searchParams.has("seed")) {
-    if (runInfo) url.searchParams.set("seed", seed);
+    if (battle.run) url.searchParams.set("seed", seed);
     else for (const k of ["seed", "depth", "diff"]) url.searchParams.delete(k);
     history.replaceState(null, "", url);
   }
-  window.__tdBoard = board;
-  if (query.has("test")) window.__td = { act: (a, v = 0) => wasm.td_action(handle, a, v), point: (x, y, k = 0) => wasm.td_pointer(handle, x, y, k), tick: (ms) => wasm.td_tick(handle, ms), world: () => world, hud: () => hudScratch, read: () => parseWorld(copyOut(wasm.td_world_len, wasm.td_world_copy, "world")), readHud: () => parseHud(copyOut(wasm.td_hud_len, wasm.td_hud_copy, "hud")) };
-  applyTheme(isPainted(map)).catch(() => {});
-  lastLives = null;
-  lastGold = null;
+  if (query.has("test")) window.__td = { act, point, tick: (ms) => wasm.td_tick(handle, ms), world: () => world, hud: () => hudScratch, read: parseWorld, readHud: parseHud };
+  lastLives = lastGold = null; lastWave = 0;
   wasm.td_tick(handle, 0);
-  builtMap = -1;
+  builtMap = -1; simAccum = 0; prevEnemy.length = 0;
   running = true;
-  document.getElementById("title").hidden = true;
-  document.getElementById("maps").hidden = true;
-  document.getElementById("map-max").hidden = true;
-  previewOn = false;
-  clearGhost();
-  endRally();
+  ear.reset();
+  takeCues();
+  const hud = parseHud();
+  audio.endSting(0.8);
+  audio.music(cueOf(hud), 1);
+  audio.prepareMusic("victory", "defeat", ...(hud.quest ? ["unlock"] : []), "boss");
+  $("title").hidden = true;
+  $("map-max").hidden = true;
+  $("toast").hidden = true;
+  clearGhost(); endRally(); stopAiming();
   debuts.length = 0;
-  if (aimingMeteor) { aimingMeteor = false; document.getElementById("btn-meteor").classList.remove("active"); }
-  document.getElementById("btn-hint-skip").hidden = false;
-  if (localStorage.getItem("td.hint.v1")) document.getElementById("hint").hidden = true;
-  document.getElementById("hud").hidden = false;
-  startTutorial();
+  $("hud").hidden = false;
+  $("inspect").hidden = true;
+  $("btn-hint-skip").hidden = false;
+  $("hint").hidden = true;
+  startTutorial(quest);
+}
+const restart = () => startGame(battle.map, battle.diff, battle.run ? newSeed() : undefined);
+
+function dropTools() {
+  clearGhost(); endRally(); stopAiming();
+  $("hint").hidden = true;
+  $("toast").hidden = true;
 }
 
-let portraitTurn = 0;
+function endBattle(hud) {
+  ended = true; running = false;
+  const won = hud.phase === 1;
+  dropTools();
+  audio.ambience("");
+  if (hud.quest) {
+    audio.stinger(won ? "victory" : "defeat");
+    const r = camp.questEnds(hud);
+    if (r?.won) { unlockAch("hold", true); if (r.stars >= 3) unlockAch("stars", true); }
+    return;
+  }
+  const b = battle;
+  const again = () => restart();
+  if (b.run) {
+    const r = recordRun(hud);
+    audio.stinger(r.record ? "victory" : "defeat");
+    camp.runEnds(hud, { best: r.wave, top: r.score, record: r.record, seed: b.seed, home: () => { leaveBattle(); camp.openModes(); }, again });
+    return;
+  }
+  audio.stinger(won ? "victory" : "defeat");
+  let stars = 0, best = false;
+  if (won) {
+    stars = starsFor(hud.lives);
+    const prev = quickStars(hud.map, hud.diff);
+    if (stars > prev) { store(`td.stars.${hud.map}.${hud.diff}`, String(stars)); best = prev > 0; }
+    store("td.wins", String(Number(stored("td.wins") || 0) + 1));
+    noteSaved();
+    unlockAch("hold", true);
+    if (stars >= 3) unlockAch("stars", true);
+  }
+  camp.quickEnds(hud, { won, stars, best, home: () => { leaveBattle(); camp.openQuick(b.map); }, again });
+}
+
+function leaveBattle() {
+  running = false;
+  hideRunUi();
+  dropTools();
+  $("hud").hidden = true;
+  canvas.hidden = true;
+  battle = null;
+  audio.ambience("");
+  audio.music("menu", 1);
+}
+
+function openBattleMenu() {
+  if (!running || builtMap < 0 || camp.inDialog()) return;
+  const hud = parseHud();
+  if (!hud || hud.phase !== 0) return;
+  clearGhost(); endRally(); stopAiming();
+  sfx("page");
+  const b = battle, live = hud.wave > 0;
+  let held = false;
+  camp.battleMenu(hud, {
+    title: b.run ? `Run on seed ${b.seed}` : `${MAPS[b.map]}, ${DIFFS[b.diff]}`,
+    leave: b.run ? "Abandon run" : "Leave", restart: b.run ? "New run" : "Restart",
+    leaveNote: live ? (b.run ? "This run will not be recorded." : "This battle will be lost.") : "",
+    restartNote: live ? (b.run ? "This run will not be recorded." : "Start this battle over from the first wave.") : "",
+    hold: () => { held = hold(true); },
+    release: () => { if (held) hold(false); },
+    quit: () => { leaveBattle(); if (b.run) camp.openModes(); else camp.openQuick(b.map); },
+    again: restart,
+  });
+}
+
+// ---------- compendium ----------
+let portraitStop = null, portraitTurn = 0, bookHeld = false, bookFrom = null;
 async function showPortrait(kind, isEnemy, level) {
-  if (portraitStop) portraitStop();
+  portraitStop?.();
   portraitStop = null;
   const turn = ++portraitTurn;
-  const canvasEl = document.getElementById("portrait");
-  const stop = await portrait(canvasEl, kind, isEnemy, !!paintedTheme, level);
+  const stop = await portrait($("portrait"), kind, isEnemy, level);
   if (turn !== portraitTurn) stop?.(); else portraitStop = stop;
 }
-
-function fillCompendium() {
-  const root = document.getElementById("compendium-body");
-  if (paintedTheme) { ui3Ready.then(() => fillBook3(root, showPortrait, camp.bookMarks())); return; }
-  clearBook3();
-  const card = (item, i, unlocked, enemy) => unlocked
-    ? `<button class="entry" data-kind="${i}" data-enemy="${enemy ? 1 : 0}" type="button"><strong>${item.name}</strong><span>${item.stats}</span></button>`
-    : `<article class="locked"><strong>Unknown</strong></article>`;
-  root.innerHTML = `<h2>Towers</h2>${TOWERS.map((t, i) => card(t, i, seen.towers.includes(i), false)).join("")}
-    <h2>Monsters</h2>${ENEMIES.map((e, i) => card(e, i, seen.enemies.includes(i), true)).join("")}`;
-  root.querySelectorAll(".entry").forEach((btn) => {
-    btn.onclick = () => showPortrait(+btn.dataset.kind, btn.dataset.enemy === "1");
-  });
-  const first = root.querySelector(".entry");
-  if (first) first.click();
+function openBook() {
+  // hold the battle while the player reads up on counters
+  bookHeld = running && hold(true);
+  bookFrom = document.activeElement;
+  endRally();
+  sfx("book");
+  ui3Ready.then(() => fillBook3($("compendium-body"), showPortrait, camp.bookMarks(), () => sfx("page")));
+  $("compendium").hidden = false;
+  $("hud").hidden = true;
+  $("btn-close-book").focus({ preventScroll: true });
+}
+function closeBook() {
+  if ($("compendium").hidden) return;
+  sfx("back");
+  $("compendium").hidden = true;
+  $("hud").hidden = !battle;
+  camp.bookClosed();
+  if (bookHeld) { bookHeld = false; hold(false); }
+  portraitStop?.();
+  portraitStop = null;
+  portraitTurn++;
+  if (bookFrom?.isConnected) bookFrom.focus({ preventScroll: true });
 }
 
+// ---------- camera and taps ----------
 function capturePointer(el, id) {
   try { el.setPointerCapture(id); } catch { /* synthetic events have no active pointer */ }
 }
 
 function bindCamera() {
   const pointers = new Map();
-  let grab = null;
-  let pinch = null;
-  let moved = false;
-  let multi = false;
-  let downAt = null;
-  let pressTimer = 0;
-  let lastTap = 0;
-  let rightDrag = null;
+  let grab = null, pinch = null, moved = false, multi = false, downAt = null, lastTap = 0, rightDrag = null;
   let fling = { x: 0, z: 0, t: 0 };
-
-  const onCanvas = (type, fn, opts) => board.canvases.forEach((c) => c.addEventListener(type, fn, opts));
+  const on = (type, fn, opts) => canvas.addEventListener(type, fn, opts);
   const holdGround = (clientX, clientY) => {
     const now = board.groundWorld(clientX, clientY);
     if (!grab || !now) return;
-    const dx = grab.x - now.x;
-    const dz = grab.z - now.z;
-    const t = performance.now();
-    const dt = Math.max(0.008, (t - (fling.t || t)) / 1000);
+    const dx = grab.x - now.x, dz = grab.z - now.z;
+    const t = performance.now(), dt = Math.max(0.008, (t - (fling.t || t)) / 1000);
     board.panWorld(dx, dz);
     fling = { x: dx / dt, z: dz / dt, t };
   };
 
-  onCanvas("pointerdown", (ev) => {
+  on("pointerdown", (ev) => {
     capturePointer(ev.currentTarget, ev.pointerId);
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    if (pointers.size === 1) {
-      moved = false;
-      multi = false;
-      downAt = { x: ev.clientX, y: ev.clientY };
-    } else {
-      multi = true;
-      moved = true;
-    }
+    if (pointers.size === 1) { moved = false; multi = false; downAt = { x: ev.clientX, y: ev.clientY }; }
+    else { multi = true; moved = true; }
     board.dragging = true;
-    board.vel.tx = 0;
-    board.vel.tz = 0;
+    board.vel.tx = 0; board.vel.tz = 0;
     board.snapCamera();
     grab = board.groundWorld(ev.clientX, ev.clientY);
     fling = { x: 0, z: 0, t: performance.now() };
     if (ev.button === 2) rightDrag = { x: ev.clientX, y: ev.clientY };
-    pressTimer = setTimeout(() => {
-      if (!moved) {
-        const hit = board.groundHit(ev.clientX, ev.clientY);
-        const info = document.getElementById("info");
-        if (new URLSearchParams(location.search).has("debug")) {
-          info.hidden = false;
-          info.textContent = hit && hit.col >= 0 ? `Tile ${hit.col}, ${hit.row}` : "Drag the ground to pan.";
-        }
-      }
-    }, 480);
   });
-  onCanvas("pointermove", (ev) => {
+  on("pointermove", (ev) => {
     if (rightDrag && (ev.buttons & 2)) {
-      board.goal.yaw -= (ev.clientX - rightDrag.x) * 0.008;
       board.goal.pitch += (ev.clientY - rightDrag.y) * 0.006;
       board.clampTarget();
       board.snapCamera();
@@ -724,49 +531,31 @@ function bindCamera() {
       moved = true;
       return;
     }
-    if (!pointers.has(ev.pointerId)) {
-      const hit = board.groundHit(ev.clientX, ev.clientY);
-      board.hoverAt(hit);
-      if (hit && handle && !board.painted) wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 0);
-      return;
-    }
+    if (!pointers.has(ev.pointerId)) { board.hoverAt(board.groundHit(ev.clientX, ev.clientY)); return; }
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     const pts = [...pointers.values()];
     if (pts.length === 1) {
       const start = grab;
       holdGround(ev.clientX, ev.clientY);
-      if (start) {
-        const now = board.groundWorld(ev.clientX, ev.clientY);
-        if (downAt && Math.hypot(ev.clientX - downAt.x, ev.clientY - downAt.y) > 8) {
-          moved = true;
-          clearTimeout(pressTimer);
-        }
-      }
+      if (start && downAt && Math.hypot(ev.clientX - downAt.x, ev.clientY - downAt.y) > 8) moved = true;
     } else if (pts.length === 2) {
-      moved = true;
-      multi = true;
-      clearTimeout(pressTimer);
-      grab = null;
+      moved = true; multi = true; grab = null;
       const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      const ang = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
-      const midX = (pts[0].x + pts[1].x) / 2;
-      const midY = (pts[0].y + pts[1].y) / 2;
+      const midX = (pts[0].x + pts[1].x) / 2, midY = (pts[0].y + pts[1].y) / 2;
       if (pinch) {
         const anchor = pinch.anchor;
         board.userZoomed = true;
         board.goal.dist *= pinch.d / Math.max(24, d);
-        board.goal.yaw -= ang - pinch.ang;
         board.goal.pitch += (midY - pinch.midY) * 0.004;
         board.clampTarget();
         board.snapCamera();
         const after = board.groundWorld(midX, midY);
         if (anchor && after) board.panWorld(anchor.x - after.x, anchor.z - after.z);
       }
-      pinch = { d, ang, midY, anchor: board.groundWorld(midX, midY) };
+      pinch = { d, midY, anchor: board.groundWorld(midX, midY) };
     }
   });
   const end = (ev) => {
-    clearTimeout(pressTimer);
     rightDrag = null;
     const was = pointers.size;
     pointers.delete(ev.pointerId);
@@ -781,801 +570,522 @@ function bindCamera() {
       if (moved && performance.now() - fling.t < 90) board.fling(fling.x, fling.z);
       grab = null;
     }
-    if (!moved && !multi && was === 1 && handle) {
-      const now = performance.now();
-      const hit = board.groundHit(ev.clientX, ev.clientY);
-      if (now - lastTap < 280 && hit && !(board.painted && (hit.plot || hit.chest || aimingMeteor || rallying))) {
-        board.userZoomed = true;
-        board.goal.tx = hit.x * 1.02;
-        board.goal.tz = hit.z * 1.02;
-        board.goal.dist = Math.max(9, board.goal.dist * 0.72);
-        board.clampTarget();
-      } else if (hit) {
-        if (aimingMeteor && handle) {
-          wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 0);
-          const ready = hudScratch.quest ? hudScratch.quest.charges > 0 : hudScratch.gold >= 45;
-          wasm.td_action(handle, 12, 0);
-          if (ready) board.meteor(hit.x, hit.z);
-          aimingMeteor = false;
-          document.getElementById("btn-meteor").classList.remove("active");
-          endMeteorHint();
-          board.clearMarks();
-          noteTutorial("meteor");
-          unlockAch("meteor");
-          buzz(20);
-        } else if (rallying) {
-          wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 0);
-          const find = () => parseWorld(copyOut(wasm.td_world_len, wasm.td_world_copy, "world")).towers.find((t) => t.id === hudScratch.selectedTower);
-          const before = find(), rx = before?.rx, ry = before?.ry;
-          wasm.td_action(handle, ACT.RALLY, 0);
-          const after = find();
-          endRally();
-          if (after && (after.rx !== rx || after.ry !== ry)) buzz(12);
-          else showToast("Rally cancelled. Pick a marked stretch of road.");
-        } else if (hit.chest) {
-          wasm.td_action(handle, ACT.CHEST, 0);
-          buzz(16);
-        } else onBoardTap(hit);
-      }
-      lastTap = now;
-    }
+    if (moved || multi || was !== 1 || !handle || ev.type === "pointercancel") return;
+    const now = performance.now(), hit = board.groundHit(ev.clientX, ev.clientY);
+    if (!hit) return;
+    if (now - lastTap < 280 && !(hit.plot || hit.chest || aimingMeteor || rallying)) {
+      board.userZoomed = true;
+      board.goal.tx = hit.x * 1.02;
+      board.goal.tz = hit.z * 1.02;
+      board.goal.dist = Math.max(9, board.goal.dist * 0.72);
+      board.clampTarget();
+    } else if (running) onTap(hit);
+    lastTap = now;
   };
-  onCanvas("pointerup", end);
-  onCanvas("pointercancel", end);
-  onCanvas("wheel", (ev) => {
+  on("pointerup", end);
+  on("pointercancel", end);
+  on("wheel", (ev) => {
     ev.preventDefault();
     board.userZoomed = true;
     board.goal.dist *= ev.deltaY > 0 ? 1.08 : 0.92;
     board.clampTarget();
   }, { passive: false });
-  onCanvas("contextmenu", (ev) => ev.preventDefault());
-  window.addEventListener("keydown", (ev) => {
-    if (!handle) return;
-    if (ev.key === "w") board.nudgePan(0, -0.45);
-    if (ev.key === "s" || ev.key === "S") board.nudgePan(0, 0.45);
-    if (ev.key === "a") board.nudgePan(-0.45, 0);
-    if (ev.key === "d") board.nudgePan(0.45, 0);
-    if (ev.key === "q") board.goal.yaw -= 0.12;
-    if (ev.key === "e") board.goal.yaw += 0.12;
-    if (ev.key === "+" || ev.key === "=") { board.userZoomed = true; board.goal.dist *= 0.9; }
-    if (ev.key === "-") { board.userZoomed = true; board.goal.dist *= 1.1; }
-    if (ev.key === " ") { ev.preventDefault(); wasm?.td_action(handle, 7, 0); }
-    if (ev.key === "Enter") wasm?.td_action(handle, 5, 0);
-    if (ev.key === "Escape") {
-      if (board.painted) { clearGhost(); endRally(); if (aimingMeteor) document.getElementById("btn-meteor").click(); }
-      wasm?.td_action(handle, 10, 0);
-    }
-    if (ev.key === "u") wasm?.td_action(handle, 3, 0);
-    board.clampTarget();
-  });
+  on("contextmenu", (ev) => ev.preventDefault());
+  window.addEventListener("keydown", onKey);
 }
 
-let lastInspectHud = null;
-let ghost = null;
-let pendingPlot = null;
-let armed = null;
-let aimingMeteor = false;
-let rallying = false;
-let tipText = "";
+function onTap(hit) {
+  if (aimingMeteor) {
+    point(hit.x * 64, hit.z * 64);
+    const hud = parseHud();
+    const ready = hud.quest ? hud.quest.charges > 0 : hud.gold >= 45;
+    act(12);
+    if (!ready) takeCues();
+    stopAiming();
+    endPrompt();
+    board.clearMarks();
+    if (!ready) { refuse("Meteor costs 45 gold."); return; }
+    board.meteor(hit.x, hit.z);
+    noteTutorial("meteor");
+    unlockAch("meteor");
+    buzz(20);
+  } else if (rallying) {
+    point(hit.x * 64, hit.z * 64);
+    const find = () => parseWorld().towers.find((t) => t.id === hudScratch.selectedTower);
+    const before = find(), rx = before?.rx, ry = before?.ry;
+    act(ACT.RALLY);
+    const after = find();
+    endRally();
+    if (after && (after.rx !== rx || after.ry !== ry)) buzz(12);
+    else showToast("Rally cancelled. Pick a marked stretch of road.");
+  } else if (hit.chest) {
+    act(ACT.CHEST);
+    buzz(16);
+  } else onBoardTap(hit);
+}
+
+function onKey(ev) {
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const key = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+  if (!$("compendium").hidden) { if (key === "Escape") closeBook(); return; }
+  if (!$("map-max").hidden) { if (key === "Escape") closeScout(); return; }
+  if (!handle || !running || builtMap < 0 || camp.inDialog() || !$("boons").hidden) return;
+  // a focused button answers Space and Enter itself
+  const onButton = ev.target.closest?.("button") && ev.target.matches(":focus-visible");
+  const zoom = (k) => { board.userZoomed = true; board.goal.dist *= k; };
+  switch (key) {
+    case "w": case "ArrowUp": board.nudgePan(0, -0.45); break;
+    case "s": case "ArrowDown": board.nudgePan(0, 0.45); break;
+    case "a": case "ArrowLeft": board.nudgePan(-0.45, 0); break;
+    case "d": case "ArrowRight": board.nudgePan(0.45, 0); break;
+    case "+": case "=": zoom(0.9); break;
+    case "-": zoom(1.1); break;
+    case " ": case "p":
+      if (key === " " && onButton) return;
+      ev.preventDefault(); $("btn-pause").click(); break;
+    case "Enter":
+      if (onButton) return;
+      ev.preventDefault();
+      if (ghost) commitPlace(); else $("btn-wave").click();
+      break;
+    case "Escape": {
+      const busy = ghost || pendingPlot || rallying || aimingMeteor || hudScratch.hasSel || hudScratch.selectedKind >= 0;
+      if (!busy) { openBattleMenu(); break; }
+      clearGhost(); endRally();
+      if (aimingMeteor) { stopAiming(); endPrompt(); }
+      act(10); sfx("back");
+      break;
+    }
+    case "u": act(3); break;
+    case "f": $("btn-speed").click(); break;
+    case "m": $("btn-meteor").click(); break;
+    case "g": $("btn-guard").click(); break;
+    case "c": openBook(); break;
+    default: {
+      const card = /^[1-7]$/.test(key) ? $("dock").children[+key - 1] : null;
+      if (!card || card.hidden) return;
+      card.click();
+    }
+  }
+  board.clampTarget();
+}
+
+// ---------- building ----------
+let ghost = null, pendingPlot = null, armed = null, aimingMeteor = false, rallying = false, tipText = "";
+
+function refuse(msg) { sfx("invalid"); showToast(msg); }
+
+function prompt(msg) {
+  $("btn-hint").hidden = true;
+  $("btn-hint-skip").hidden = true;
+  $("hint").hidden = false;
+  $("hint-text").textContent = msg;
+  placeHint();
+}
+function endPrompt() {
+  $("btn-hint-skip").hidden = false;
+  if (stored("td.hint.v1")) $("hint").hidden = true;
+  else paintTutorial();
+}
+function stopAiming() { aimingMeteor = false; $("btn-meteor").classList.remove("active"); document.body.classList.remove("aiming"); }
 
 function toggleRally() {
   if (rallying) return endRally();
-  if (aimingMeteor) document.getElementById("btn-meteor").click();
+  if (aimingMeteor) stopAiming();
+  sfx("select");
   rallying = true; board.rallying = true; armed = null;
-  document.getElementById("btn-hint").hidden = true;
-  document.getElementById("btn-hint-skip").hidden = true;
-  document.getElementById("hint").hidden = false;
-  document.getElementById("hint-text").textContent = "Tap the marked road to move your soldiers.";
-  document.getElementById("inspect").classList.add("rallying");
+  prompt("Tap the marked road to move your soldiers.");
+  $("inspect").classList.add("rallying");
 }
 function endRally() {
   if (!rallying) return;
   rallying = false; board.rallying = false;
-  document.getElementById("inspect").classList.remove("rallying");
-  endMeteorHint();
+  $("inspect").classList.remove("rallying");
+  endPrompt();
 }
 function pickSpec(branch) {
   const cost = branch === 1 ? hudScratch.sel.specA : hudScratch.sel.specB;
-  if (!cost) { showToast("Unlock this specialization in the Armory."); return; }
-  if (cost > hudScratch.gold) { wasm.td_action(handle, ACT.SPEC, branch); return; }
-  if (armed !== `spec${branch}`) { armed = `spec${branch}`; return; }
+  if (!cost) { refuse("Unlock this specialization in the Armory."); return; }
+  if (cost > hudScratch.gold) { act(ACT.SPEC, branch); return; }
+  if (armed !== `spec${branch}`) { armed = `spec${branch}`; sfx("click"); return; }
   armed = null;
-  wasm.td_action(handle, ACT.SPEC, branch);
+  act(ACT.SPEC, branch);
   buzz(16);
-}
-let hintStep = 0;
-const hintSteps = [
-  { text: "Drag the ground. Pinch to zoom.", wait: "next" },
-  { text: "Pick Bolt from the build bar.", wait: "tower" },
-  { text: "Tap grass, then confirm Place.", wait: "place" },
-  { text: "Call a wave when you are ready.", wait: "wave" },
-  { text: "Meteor costs 45 gold. Tap Meteor, then tap the road.", wait: "meteor" },
-];
-const preview = new Previews();
-let previewOn = false;
-let previewFocus = 0;
-let previewLast = 0;
-const coarse = matchMedia("(pointer: coarse)").matches;
-
-function confirmBuilds() {
-  return true;
-}
-
-function paintMapDifficulty() {
-  const diff = +document.getElementById("diff").value;
-  document.querySelectorAll("#diff-toggles [data-diff]").forEach((btn) => {
-    const on = +btn.dataset.diff === diff;
-    btn.classList.toggle("on", on);
-    btn.setAttribute("aria-pressed", on ? "true" : "false");
-  });
-  document.querySelectorAll(".map-stars").forEach((el) => {
-    const n = Number(localStorage.getItem(`td.stars.${el.dataset.stars}.${diff}`) || 0);
-    el.innerHTML = [0, 1, 2].map((i) => `<span class="${i < n ? "star-on" : "star-off"}">★</span>`).join("");
-  });
-}
-
-function currentMapSlide() {
-  const carousel = document.getElementById("map-carousel");
-  const slides = [...carousel.querySelectorAll(".map-slide")];
-  const box = carousel.getBoundingClientRect();
-  const mid = box.left + box.width / 2;
-  let best = 0;
-  let bestDist = Infinity;
-  slides.forEach((slide, i) => {
-    const rect = slide.getBoundingClientRect();
-    const center = rect.left + rect.width / 2;
-    const dist = Math.abs(center - mid);
-    if (dist < bestDist) { bestDist = dist; best = i; }
-  });
-  return best;
-}
-
-function syncMapCarousel() {
-  const map = currentMapSlide();
-  previewFocus = map;
-  document.querySelectorAll("#map-dots button").forEach((dot, i) => dot.classList.toggle("on", i === map));
-  document.getElementById("btn-map-play").dataset.start = String(map);
-  camp.paintQuick(map);
-  const name = document.getElementById("map-focus-name");
-  const stars = document.getElementById("map-focus-stars");
-  if (name) name.textContent = MAPS[map] || MAPS[0];
-  if (stars) {
-    stars.dataset.stars = String(map);
-    const diff = +document.getElementById("diff").value;
-    const n = Number(localStorage.getItem(`td.stars.${map}.${diff}`) || 0);
-    stars.innerHTML = [0, 1, 2].map((i) => `<span class="${i < n ? "star-on" : "star-off"}">★</span>`).join("");
-  }
-}
-
-function centerMapCarousel() {
-  const carousel = document.getElementById("map-carousel");
-  const slide = carousel.querySelector(`.map-slide[data-map="${previewFocus}"]`) || carousel.querySelector(".map-slide");
-  if (!slide) return;
-  const box = carousel.getBoundingClientRect();
-  const rect = slide.getBoundingClientRect();
-  carousel.scrollLeft += (rect.left + rect.width / 2) - (box.left + box.width / 2);
-  syncMapCarousel();
-}
-
-function paintSimToggles() {
-  document.querySelectorAll("#sim-toggles [data-sim]").forEach((btn) => {
-    const on = +btn.dataset.sim === preview.simKind;
-    btn.classList.toggle("active", on);
-    btn.classList.toggle("on", on);
-    btn.setAttribute("aria-pressed", on ? "true" : "false");
-  });
-}
-
-function hideRangeHint() {
-  const hint = document.getElementById("range-hint");
-  if (hint) hint.hidden = true;
-  if (localStorage.getItem("td.rangehint.v1") === "1") return;
-  localStorage.setItem("td.rangehint.v1", "1");
-  noteSaved();
-}
-
-function showRangeHint() {
-  const hint = document.getElementById("range-hint");
-  if (!hint) return;
-  hint.hidden = localStorage.getItem("td.rangehint.v1") === "1";
-}
-
-async function armSim(kind) {
-  const view = preview.maps[previewFocus];
-  const canvas = document.getElementById("map-max-canvas");
-  if (!view || !canvas) return;
-  if (view.draft) preview.commitDraft(view);
-  const hit = preview.centerTile(view, canvas);
-  await preview.setDraft(view, kind, hit.col, hit.row, TOWERS[kind].range);
-  paintSimToggles();
-  hideRangeHint();
-}
-
-function canvasOnScreen(canvas) {
-  const r = canvas.getBoundingClientRect();
-  return r.width > 8 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
 }
 
 function buildable(col, row) {
-  if (!world || col < 0 || row < 0 || col > 15 || row > 9) return false;
-  const tile = world.tiles[row * 16 + col];
-  if (tile !== 0 && tile !== 6) return false;
-  return !world.towers.some((t) => t.col === col && t.row === row);
+  if (!world || col < 0 || row < 0) return false;
+  return world.layout.plots.some((p) => p.col === col && p.row === row) && !world.towers.some((t) => t.col === col && t.row === row);
 }
 
 function placeConfirmAt(col, row) {
-  const box = document.getElementById("place-confirm");
+  const box = $("place-confirm");
   const at = board.screenOf(col, row);
   box.hidden = false;
-  const topbar = document.querySelector(".topbar")?.getBoundingClientRect();
-  const rail = document.getElementById("actions")?.getBoundingClientRect();
-  const actions = paintedTheme ? null : rail;
-  const dock = document.getElementById("dock");
-  let dockBox = dock && getComputedStyle(dock).display !== "none" ? dock.getBoundingClientRect() : null;
-  if (paintedTheme && rail && (!dockBox || rail.top < dockBox.top)) dockBox = rail;
-  const w = box.offsetWidth || 168;
-  const h = box.offsetHeight || 84;
-  const preview = document.getElementById("preview");
-  const previewBox = !paintedTheme && preview && getComputedStyle(preview).display !== "none" ? preview.getBoundingClientRect() : null;
-  const sysTop = paintedTheme && window.innerHeight > 500 && window.innerWidth <= 820 ? document.getElementById("sysbar").getBoundingClientRect().bottom + 8 : 0;
-  const minTop = Math.max(8, (topbar ? topbar.bottom : 0) + 8, sysTop);
-  const maxLeft = Math.max(8, (actions ? actions.left : window.innerWidth) - w - 8);
-  const maxTop = Math.max(minTop, (dockBox ? dockBox.top : window.innerHeight) - h - 8);
-  let left = Math.max(8, Math.min(at.x + 28, maxLeft));
-  let top = Math.max(minTop, Math.min(at.y - h - 8, maxTop));
-  if (paintedTheme) {
-    // sit clear of the tower body, flipping sides at the screen edge
-    const gap = Math.max(34, (board.screenOf(col + 0.6, row).x - at.x));
-    left = at.x + gap + w <= window.innerWidth - 8 ? at.x + gap : Math.max(8, at.x - gap - w);
-    top = Math.max(minTop, Math.min(at.y - h * 0.75, maxTop));
-  }
-  if (previewBox && left < previewBox.right && left + w > previewBox.left && top < previewBox.bottom && top + h > previewBox.top) {
-    const leftOfPreview = previewBox.left - w - 8;
-    if (leftOfPreview >= 8) left = leftOfPreview;
-    else top = Math.min(maxTop, previewBox.bottom + 8);
-  }
+  const topbar = document.querySelector(".topbar").getBoundingClientRect();
+  const rail = $("actions").getBoundingClientRect();
+  let floor = $("dock").getBoundingClientRect();
+  if (rail.top < floor.top) floor = rail;
+  const w = box.offsetWidth || 168, h = box.offsetHeight || 84;
+  const sysTop = innerHeight > 500 && innerWidth <= 820 ? $("sysbar").getBoundingClientRect().bottom + 8 : 0;
+  const minTop = Math.max(8, topbar.bottom + 8, sysTop);
+  const maxTop = Math.max(minTop, floor.top - h - 8);
+  // sit clear of the tower body, flipping sides at the screen edge
+  const gap = Math.max(34, board.screenOf(col + 0.6, row).x - at.x);
+  const left = at.x + gap + w <= innerWidth - 8 ? at.x + gap : Math.max(8, at.x - gap - w);
+  const top = Math.max(minTop, Math.min(at.y - h * 0.75, maxTop));
   box.style.left = `${Math.round(left)}px`;
   box.style.top = `${Math.round(top)}px`;
 }
 
-async function showGhost(kind, col, row) {
-  if (board.painted && !buildable(col, row)) {
+function showGhost(kind, col, row) {
+  if (!buildable(col, row)) {
     if (ghost) return;
-    wasm.td_action(handle, 10, 0);
-    if (col >= 0) wasm.td_pointer(handle, (col + 0.5) * 64, (row + 0.5) * 64, 1);
+    act(10);
+    if (col >= 0) { pointCell(col, row, 1); sfx("select"); }
     return;
   }
   ghost = { kind, col, row };
+  sfx("click");
   board.setBuildGrid(true);
-  const valid = buildable(col, row);
-  await board.setGhost(kind, col, row, valid, TOWERS[kind].range, world.tiles);
+  board.setGhost(kind, col, row, true, TOWERS[kind].range);
   placeConfirmAt(col, row);
 }
 
 function clearGhost() {
-  const toast = document.getElementById("toast");
+  const toast = $("toast");
   if (tipText && toast.textContent === tipText) { toast.hidden = true; tipText = ""; }
   ghost = null;
   pendingPlot = null;
   board.clearMarks();
   board.setBuildGrid(false);
-  document.getElementById("place-confirm").hidden = true;
+  $("place-confirm").hidden = true;
 }
 
 function commitPlace() {
   if (!ghost || !handle) return;
-  wasm.td_pointer(handle, (ghost.col + 0.5) * 64, (ghost.row + 0.5) * 64, 0);
-  wasm.td_action(handle, 2, 0);
-  if (board.painted) {
-    // one tower per pick: leave build mode and keep the new tower selected
-    const built = parseHud(copyOut(wasm.td_hud_len, wasm.td_hud_copy, "hud")).selectedTower;
-    if (built >= 0) wasm.td_action(handle, 9, built);
-  }
-  buzz(12);
+  const kind = ghost.kind;
+  pointCell(ghost.col, ghost.row);
+  act(2);
+  // one tower per pick: leave build mode and keep the new tower selected
+  const hud = parseHud(), built = hud.selectedTower;
   clearGhost();
+  if (built < 0) {
+    act(10);
+    showToast(`${TOWERS[kind].name} costs ${hud.costs[kind]} gold.`);
+    return;
+  }
+  act(9, built);
+  buzz(12);
   noteTutorial("place");
   unlockAch("tower");
 }
 
 function onBoardTap(hit) {
-  const col = hit.col;
-  const row = hit.row;
+  const { col, row } = hit;
   const hud = refreshHud();
-  if (hud && hud.selectedKind >= 0) {
-    showGhost(hud.selectedKind, col, row);
-    return;
-  }
-  if (board.painted) {
-    if (col < 0) { pendingPlot = null; if (hud?.hasSel) wasm.td_action(handle, 10, 0); }
-    else if (buildable(col, row)) {
-      if (hud?.hasSel) wasm.td_action(handle, 10, 0);
-      pendingPlot = { col, row };
-      board.markPlot(col, row);
-      const dock = document.getElementById("dock");
-      dock.classList.remove("nudge"); void dock.offsetWidth; dock.classList.add("nudge");
-    } else { pendingPlot = null; wasm.td_pointer(handle, (col + 0.5) * 64, (row + 0.5) * 64, 1); }
-    return;
-  }
-  wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 1);
+  if (!hud) return;
+  if (hud.selectedKind >= 0) { showGhost(hud.selectedKind, col, row); return; }
+  if (col < 0) { pendingPlot = null; if (hud.hasSel) { act(10); sfx("back"); } }
+  else if (buildable(col, row)) {
+    if (hud.hasSel) act(10);
+    pendingPlot = { col, row };
+    board.markPlot(col, row);
+    sfx("click");
+    bump($("dock"), "nudge");
+  } else { pendingPlot = null; pointCell(col, row, 1); sfx("select"); }
 }
 
-function tilesFor(map) {
+function bindCard(btn) {
+  const kind = +btn.dataset.kind;
+  btn.onclick = () => {
+    endRally();
+    if (aimingMeteor) { stopAiming(); endPrompt(); }
+    if (hudScratch.selectedKind === kind && !ghost && !pendingPlot) { act(10); sfx("back"); clearGhost(); return; }
+    act(1, kind);
+    noteTutorial("tower");
+    if (!seen.towers.includes(kind) && stored("td.hint.v1")) showToast(tipText = `${TOWERS[kind].name}: ${TOWERS[kind].stats}`, 3000);
+    if (ghost) showGhost(kind, ghost.col, ghost.row);
+    else if (pendingPlot) { const p = pendingPlot; pendingPlot = null; showGhost(kind, p.col, p.row); }
+  };
+  btn.addEventListener("pointerdown", (ev) => { capturePointer(btn, ev.pointerId); btn.dataset.drag = "1"; });
+  btn.addEventListener("pointerup", (ev) => {
+    if (btn.dataset.drag !== "1" || !handle || !world) return;
+    btn.dataset.drag = "0";
+    const r = btn.getBoundingClientRect();
+    if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) return;
+    const hit = board.groundHit(ev.clientX, ev.clientY);
+    if (!hit || !buildable(hit.col, hit.row)) return;
+    act(1, kind);
+    showGhost(kind, hit.col, hit.row);
+  });
+}
+
+function castGuard() {
+  const before = parseHud();
+  const gold = before.gold, lives = before.lives, q = before.quest;
+  if (q && !q.guardCost) {
+    if (parseWorld().ward > 0) { refuse("Guard is already holding."); return; }
+    if (q.guardWait > 0) { refuse(`Guard is ready in ${Math.ceil(q.guardWait * 30)} seconds.`); return; }
+    act(13);
+    showToast(parseHud().lives > lives ? "Aegis restored lives and shields your towers" : "Aegis shields your towers for 15 seconds");
+  } else {
+    act(13);
+    const after = parseHud();
+    if (after.gold >= gold) { showToast(world?.ward > 0 ? "Guard is already holding." : "Guard costs 35 gold."); return; }
+    showToast(after.lives > lives ? "Guard restored lives and shields your towers" : after.lives < after.maxLives ? "Guard shields your towers. Lives mend once every five waves." : "Guard shields your towers for 10 seconds");
+  }
+  buzz(16);
+  unlockAch("guard");
+}
+
+function aimMeteor() {
+  endRally();
+  if (aimingMeteor) { stopAiming(); endPrompt(); sfx("back"); return; }
+  const hud = parseHud();
+  if (hud.quest && !hud.quest.charges) { refuse(`Meteor is ready in ${camp.meteorWait(hud.quest)} seconds.`); return; }
+  if (!hud.quest && hud.gold < 45) { refuse("Meteor costs 45 gold."); return; }
+  clearGhost();
+  if (hud.selectedKind >= 0) act(10);
+  aimingMeteor = true;
+  $("btn-meteor").classList.add("active");
+  document.body.classList.add("aiming");
+  sfx("aim");
+  prompt("Tap the road to drop the meteor.");
+}
+
+// ---------- quick play previews ----------
+const preview = new Previews();
+let scoutMap = 0;
+window.__tdPreview = preview;
+
+async function loadPreview(map) {
+  if (preview.maps[map]) return preview.maps[map];
+  await wasmReady;
   const h = wasm.td_create(map, 1, 1);
   wasm.td_tick(h, 0);
-  const len = wasm.td_world_len(h);
-  const ptr = wasm.blood_alloc(len, 16) >>> 0;
+  const len = wasm.td_world_len(h), ptr = wasm.blood_alloc(len, 16) >>> 0;
   const n = wasm.td_world_copy(h, ptr, len);
   const bytes = new Uint8Array(wasm.memory.buffer, ptr, n).slice();
   wasm.blood_free(ptr, len);
   wasm.td_destroy(h);
-  const w = parseWorld(bytes);
-  return { tiles: w.tiles.slice(), layout: w.layout };
+  try { return await preview.load(map, readWorld(bytes, newWorld()).layout); } catch (err) { console.warn("preview", map, err); return null; }
 }
-
-async function openMaps() {
-  document.getElementById("maps").hidden = false;
-  paintMapDifficulty();
-  previewFocus = 0;
-  requestAnimationFrame(() => centerMapCarousel());
-  syncMapCarousel();
-  previewOn = true;
-  for (const map of [0, 1, 2]) {
-    try { const { tiles, layout } = tilesFor(map); await preview.load(map, tiles, layout); }
-    catch (err) { console.warn("preview", map, err); }
-  }
-  showStars();
-  paintMapDifficulty();
-  centerMapCarousel();
+function drawPreview(view, c) {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const w = Math.max(160, Math.round(c.clientWidth * dpr)), h = Math.max(90, Math.round(c.clientHeight * dpr));
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  preview.draw(view, c);
 }
-
-function tickPreview(ts) {
-  if (!previewOn) return;
-  const dt = previewLast ? Math.min(0.05, (ts - previewLast) / 1000) : 0.016;
-  previewLast = ts;
-  const max = document.getElementById("map-max");
-  for (const map of [0, 1, 2]) {
-    const view = preview.maps[map];
-    if (!view) continue;
-    const canvas = document.querySelector(`.map-live[data-map="${map}"]`);
-    view.asleep = max.hidden && !(canvas && canvasOnScreen(canvas));
-  }
+function drawPreviews(dt, canvases) {
+  if (!$("map-max").hidden) return;
   preview.tick(dt);
-  if (!max.hidden) {
-    const canvas = document.getElementById("map-max-canvas");
-    const view = preview.maps[previewFocus];
-    const dpr = view?.painted ? Math.min(devicePixelRatio || 1, 2) : 1;
-    const cw = Math.round(Math.max(320, canvas.clientWidth || window.innerWidth) * dpr);
-    const ch = Math.round(Math.max(180, canvas.clientHeight || window.innerHeight) * dpr);
-    if (!view?.painted || canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
-    if (view) preview.draw(view, canvas);
-    return;
-  }
-  document.querySelectorAll(".map-live").forEach((canvas) => {
-    if (!canvasOnScreen(canvas)) return;
-    const view = preview.maps[+canvas.dataset.map];
-    if (!view) return;
-    const dpr = view.painted ? Math.min(devicePixelRatio || 1, 2) : 1;
-    const w = Math.max(160, Math.round(canvas.clientWidth * dpr));
-    const h = Math.max(100, Math.round(canvas.clientHeight * dpr));
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-    }
-    preview.draw(view, canvas);
-  });
+  for (const c of canvases) { const v = preview.maps[+c.dataset.map]; if (v && c.clientWidth) drawPreview(v, c); }
 }
-
-function bindPreviewCanvas(canvas, mapOf) {
-  let last = null;
-  let pinch = 0;
-  let dragged = false;
-  canvas.addEventListener("pointerdown", (ev) => {
-    capturePointer(canvas, ev.pointerId);
-    last = { x: ev.clientX, y: ev.clientY };
-    dragged = false;
-    const view = preview.maps[mapOf()];
-    if (view) view.held = true;
+function drawScout(dt) {
+  const v = preview.maps[scoutMap];
+  if (!v) return;
+  preview.tick(dt);
+  drawPreview(v, $("map-max-canvas"));
+}
+function paintSimToggles() {
+  document.querySelectorAll("#sim-toggles [data-sim]").forEach((btn) => {
+    const on = +btn.dataset.sim === preview.simKind;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-pressed", on);
   });
-  canvas.addEventListener("pointermove", (ev) => {
-    const view = preview.maps[mapOf()];
-    if (!view || !last) return;
-    const dist = Math.hypot(ev.clientX - last.x, ev.clientY - last.y);
-    if (dist > 6) dragged = true;
-    if (preview.simKind >= 0 && canvas.id === "map-max-canvas" && view.draft) {
-      const hit = preview.hitTile(view, canvas, ev.clientX, ev.clientY);
-      if (hit) preview.moveDraft(view, hit.col, hit.row, TOWERS[preview.simKind].range);
+  $("btn-sim-clear").hidden = preview.simKind < 0;
+}
+async function openScout(map) {
+  const view = await loadPreview(map);
+  if (!view) return;
+  scoutMap = map;
+  preview.clearSims(view);
+  paintSimToggles();
+  $("map-max").hidden = false;
+  $("range-hint").hidden = stored("td.rangehint.v1") === "1";
+  audio.music(REGION_CUES[map], 0.5);
+  $("btn-max-close").focus({ preventScroll: true });
+}
+function closeScout() {
+  sfx("back");
+  $("map-max").hidden = true;
+  preview.clearSims(preview.maps[scoutMap]);
+  paintSimToggles();
+  audio.music("menu", 1);
+}
+function armSim(kind) {
+  const view = preview.maps[scoutMap];
+  if (!view) return;
+  if (view.draft) preview.commitDraft(view);
+  const hit = preview.centerTile(view, $("map-max-canvas"));
+  preview.setDraft(view, kind, hit.col, hit.row, TOWERS[kind].range);
+  paintSimToggles();
+  $("range-hint").hidden = true;
+  if (stored("td.rangehint.v1") !== "1") { store("td.rangehint.v1", "1"); noteSaved(); }
+}
+function bindScout() {
+  const c = $("map-max-canvas");
+  let from = null, pinch = 0, dragged = false;
+  const view = () => preview.maps[scoutMap];
+  const zoom = (k) => { const v = view(); if (v) v.dist = Math.max(10, Math.min(28, v.dist * k)); };
+  c.addEventListener("pointerdown", (ev) => { capturePointer(c, ev.pointerId); from = { x: ev.clientX, y: ev.clientY }; dragged = false; });
+  c.addEventListener("pointermove", (ev) => {
+    const v = view();
+    if (!v || !from) return;
+    if (Math.hypot(ev.clientX - from.x, ev.clientY - from.y) > 6) dragged = true;
+    if (preview.simKind >= 0 && v.draft) {
+      const hit = preview.hitTile(v, c, ev.clientX, ev.clientY);
+      if (hit) preview.moveDraft(v, hit.col, hit.row, TOWERS[preview.simKind].range);
       return;
     }
-    view.yaw -= (ev.clientX - last.x) * 0.008;
-    view.pitch = Math.max(0.45, Math.min(1.2, view.pitch + (ev.clientY - last.y) * 0.006));
-    last = { x: ev.clientX, y: ev.clientY };
+    v.yaw -= (ev.clientX - from.x) * 0.008;
+    v.pitch = Math.max(0.45, Math.min(1.2, v.pitch + (ev.clientY - from.y) * 0.006));
+    from = { x: ev.clientX, y: ev.clientY };
   });
-  canvas.addEventListener("pointerup", (ev) => {
-    const view = preview.maps[mapOf()];
-    if (view) view.held = false;
-    if (preview.simKind >= 0 && canvas.id === "map-max-canvas" && view && !dragged) {
-      const hit = preview.hitTile(view, canvas, ev.clientX, ev.clientY);
-      if (hit) {
-        if (view.draft) preview.moveDraft(view, hit.col, hit.row, TOWERS[preview.simKind].range);
-        else preview.setDraft(view, preview.simKind, hit.col, hit.row, TOWERS[preview.simKind].range);
-      }
+  c.addEventListener("pointerup", (ev) => {
+    const v = view();
+    if (preview.simKind >= 0 && v && from && !dragged) {
+      const hit = preview.hitTile(v, c, ev.clientX, ev.clientY);
+      if (hit) { preview.setDraft(v, preview.simKind, hit.col, hit.row, TOWERS[preview.simKind].range); sfx("click"); }
     }
-    last = null;
-    dragged = false;
+    from = null; dragged = false;
   });
-  canvas.addEventListener("wheel", (ev) => {
-    ev.preventDefault();
-    const view = preview.maps[mapOf()];
-    if (!view) return;
-    view.dist = Math.max(10, Math.min(28, view.dist * (ev.deltaY > 0 ? 1.08 : 0.92)));
-  }, { passive: false });
-  canvas.addEventListener("touchmove", (ev) => {
+  c.addEventListener("pointercancel", () => { from = null; });
+  c.addEventListener("wheel", (ev) => { ev.preventDefault(); zoom(ev.deltaY > 0 ? 1.08 : 0.92); }, { passive: false });
+  c.addEventListener("touchmove", (ev) => {
     if (ev.touches.length !== 2) return;
-    const view = preview.maps[mapOf()];
-    if (!view) return;
     const d = Math.hypot(ev.touches[0].clientX - ev.touches[1].clientX, ev.touches[0].clientY - ev.touches[1].clientY);
-    if (pinch) view.dist = Math.max(10, Math.min(28, view.dist * (pinch / Math.max(24, d))));
+    if (pinch) zoom(pinch / Math.max(24, d));
     pinch = d;
   }, { passive: true });
-  canvas.addEventListener("touchend", () => { pinch = 0; });
+  c.addEventListener("touchend", () => { pinch = 0; });
+  $("btn-sim-clear").onclick = () => { sfx("back"); preview.clearSims(view()); paintSimToggles(); };
+  $("btn-max-close").onclick = closeScout;
 }
 
-function bindSim(btn) {
-  btn.onclick = () => { armSim(+btn.dataset.sim); };
-}
+// ---------- settings ----------
+const shakeAllowed = () => !calm.matches && setting("shake");
 
-function bindCard(btn) {
-  btn.onclick = () => {
-    unlockAudio();
-    endRally();
-    if (handle) wasm.td_action(handle, 1, +btn.dataset.kind);
-    noteTutorial("tower");
-    const kind = +btn.dataset.kind;
-    if (paintedTheme && !seen3.towers.includes(kind) && localStorage.getItem("td.hint.v1")) showToast(tipText = `${TOWERS[kind].name}: ${TOWERS[kind].stats}`, 3000);
-    if (pendingPlot && board.painted) { const p = pendingPlot; pendingPlot = null; showGhost(+btn.dataset.kind, p.col, p.row); }
-  };
-  btn.addEventListener("pointerdown", (ev) => {
-    capturePointer(btn, ev.pointerId);
-    btn.dataset.drag = "1";
-  });
-  btn.addEventListener("pointerup", (ev) => {
-    if (btn.dataset.drag !== "1" || !handle || !world) return;
-    btn.dataset.drag = "0";
-    const hit = board.groundHit(ev.clientX, ev.clientY);
-    if (!hit || hit.col < 0 || hit.row < 0 || hit.col > 15 || hit.row > 9) return;
-    wasm.td_action(handle, 1, +btn.dataset.kind);
-    showGhost(+btn.dataset.kind, hit.col, hit.row);
-  });
+function paintSettings() {
+  levels.music = setting("music"); levels.effects = setting("effects");
+  applyVolume();
+  const on = setting("sound");
+  for (const id of ["btn-mute", "btn-title-sound"]) {
+    const b = $(id);
+    b.classList.toggle("muted", !on);
+    attr(b, "aria-label", on ? "Mute sound" : "Turn sound on");
+    attr(b, "title", on ? "Mute sound" : "Turn sound on");
+  }
+  text(label($("btn-mute")), on ? "Sound" : "Muted");
+  board.shakeEnabled = shakeAllowed();
+  if (!board.shakeEnabled) board.setShake(0);
 }
-
-function bindUi() {
-  document.getElementById("btn-play").onclick = () => {
-    unlockAudio();
-    document.getElementById("title").hidden = true;
-    camp.openModes();
-    playMusic("menu", 1);
-    paintMapDifficulty();
-  };
-  document.getElementById("btn-map-play").onclick = () => {
-    syncMapCarousel();
-    if (camp.quickLock(previewFocus)) return;
-    startGame(+document.getElementById("btn-map-play").dataset.start || 0, +document.getElementById("diff").value);
-  };
-  document.querySelectorAll("#diff-toggles [data-diff]").forEach((btn) => {
-    btn.onclick = () => {
-      document.getElementById("diff").value = btn.dataset.diff;
-      paintMapDifficulty();
-      syncMapCarousel();
-    };
-  });
-  const carousel = document.getElementById("map-carousel");
-  carousel.addEventListener("scroll", () => syncMapCarousel(), { passive: true });
-  document.querySelectorAll("#map-dots button").forEach((dot) => {
-    dot.onclick = () => {
-      const slide = carousel.querySelector(`.map-slide[data-map="${dot.dataset.dot}"]`);
-      slide?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
-    };
-  });
-  const sky = document.getElementById("map-sky");
-  document.getElementById("maps").addEventListener("pointermove", (ev) => {
-    const x = (ev.clientX / window.innerWidth - 0.5) * 16;
-    const y = (ev.clientY / window.innerHeight - 0.5) * 12;
-    sky.style.transform = `translate(${x}px, ${y}px) scale(1.06)`;
-  });
-  document.querySelectorAll("[data-max]").forEach((btn) => {
-    btn.onclick = () => {
-      previewFocus = +btn.dataset.max;
-      const view = preview.maps[previewFocus];
-      preview.clearSims(view);
-      applyTheme(isPainted(previewFocus)).catch(() => {});
-      paintSimToggles();
-      document.getElementById("map-max").hidden = false;
-      showRangeHint();
-      unlockAudio();
-      playMusic(biomeOf(previewFocus), 0.45);
-    };
-  });
-  document.querySelectorAll("[data-sim]").forEach(bindSim);
-  document.getElementById("btn-sim-clear").onclick = () => {
-    preview.clearSims(preview.maps[previewFocus]);
-    paintSimToggles();
-    showRangeHint();
-  };
-  document.getElementById("btn-max-close").onclick = () => {
-    document.getElementById("map-max").hidden = true;
-    preview.clearSims(preview.maps[previewFocus]);
-    paintSimToggles();
-    playMusic("menu", 1);
-  };
-  window.addEventListener("resize", () => {
-    if (!document.getElementById("maps").hidden) centerMapCarousel();
-  });
-  document.querySelectorAll(".map-live").forEach((canvas) => bindPreviewCanvas(canvas, () => +canvas.dataset.map));
-  bindPreviewCanvas(document.getElementById("map-max-canvas"), () => previewFocus);
-  document.getElementById("btn-settings").onclick = () => {
-    paintAchievements();
-    document.getElementById("settings").hidden = false;
-  };
-  document.getElementById("btn-settings-close").onclick = () => { document.getElementById("settings").hidden = true; };
-  document.getElementById("opt-endless").onclick = () => { setSetting("endless", !setting("endless")); paintSettings(); };
-  document.getElementById("opt-sound").onclick = () => { setSetting("sound", !setting("sound")); paintSettings(); };
-  document.getElementById("opt-shake").onclick = () => {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    setSetting("shake", !setting("shake"));
-    paintShakeToggle();
-  };
+function flipSound() {
+  audio.unlockAudio();
+  setSetting("sound", !setting("sound"));
   paintSettings();
-  document.getElementById("btn-aim").onclick = () => wasm.td_action(handle, 11, 0);
-  document.getElementById("btn-meteor").onclick = () => {
-    endRally();
-    if (!aimingMeteor && hudScratch.quest && !hudScratch.quest.charges) { showToast(`Meteor is ready in ${camp.meteorWait(hudScratch.quest)} seconds.`); return; }
-    aimingMeteor = !aimingMeteor;
-    document.getElementById("btn-meteor").classList.toggle("active", aimingMeteor);
-    if (aimingMeteor) {
-      if (paintedTheme) {
-        clearGhost();
-        document.getElementById("btn-hint").hidden = true;
-        document.getElementById("btn-hint-skip").hidden = true;
-      }
-      document.getElementById("hint").hidden = false;
-      document.getElementById("hint-text").textContent = "Tap the road to drop the meteor.";
-    } else endMeteorHint();
-  };
-  document.getElementById("btn-guard").onclick = () => {
-    if (paintedTheme) {
-      const before = refreshHud();
-      const gold = before?.gold ?? 0, lives = before?.lives ?? 0;
-      if (before?.quest && !before.quest.guardCost) {
-        const ward = parseWorld(copyOut(wasm.td_world_len, wasm.td_world_copy, "world")).ward;
-        if (ward > 0) { showToast("Guard is already holding."); return; }
-        if (before.quest.guardWait > 0) { showToast(`Guard is ready in ${Math.ceil(before.quest.guardWait * 30)} seconds.`); return; }
-        wasm.td_action(handle, 13, 0);
-        const after = parseHud(copyOut(wasm.td_hud_len, wasm.td_hud_copy, "hud"));
-        buzz(16);
-        unlockAch("guard");
-        showToast(after.lives > lives ? "Aegis restored lives and shields your towers" : "Aegis shields your towers for 15 seconds");
-        return;
-      }
-      wasm.td_action(handle, 13, 0);
-      const after = parseHud(copyOut(wasm.td_hud_len, wasm.td_hud_copy, "hud"));
-      if (after.gold >= gold) { showToast(world?.ward > 0 ? "Guard is already holding." : "Guard costs 35 gold."); return; }
-      buzz(16);
-      unlockAch("guard");
-      showToast(after.lives > lives ? "Guard restored lives and shields your towers" : after.lives < after.maxLives ? "Guard shields your towers. Lives mend once every five waves." : "Guard shields your towers for 10 seconds");
-      return;
-    }
-    wasm.td_action(handle, 13, 0);
-    buzz(16);
-    unlockAch("guard");
-    showToast("Guard restored lives");
-  };
-  document.getElementById("btn-share").onclick = () => shareGame();
-  document.getElementById("btn-share-title").onclick = () => shareGame();
-  document.getElementById("btn-place-ok").onclick = () => commitPlace();
-  document.getElementById("btn-place-no").onclick = () => {
-    clearGhost();
-    if (handle) wasm.td_action(handle, 10, 0);
-  };
-  document.querySelectorAll(".dock .tower-card").forEach(bindCard);
-  buildDock((card, attr) => (attr === "kind" ? bindCard(card) : bindSim(card)));
+  sfx("toggle");
+}
+let installPrompt = null;
+window.addEventListener("beforeinstallprompt", (ev) => { ev.preventDefault(); installPrompt = ev; });
+window.addEventListener("appinstalled", () => { installPrompt = null; });
+
+// ---------- wiring ----------
+function bindUi() {
+  const press = (id, fn, sound = "click") => { $(id).onclick = (ev) => { if (sound) sfx(sound); fn(ev); }; };
+  $("title-version").textContent = `v${VERSION}`;
+  press("btn-play", () => { audio.unlockAudio(); $("title").hidden = true; camp.openModes(); }, "march");
+  press("btn-title-book", openBook, "");
+  press("btn-title-settings", () => camp.openSettings(), "page");
+  press("btn-title-sound", flipSound, "");
+  press("btn-share-title", shareGame);
+  press("btn-mute", flipSound, "");
+  press("btn-fatal", () => location.reload(), "");
+
+  const q = stored("td.quality");
+  if (QUALITIES.some(([k]) => k === q)) board.setQuality(q);
+  paintSettings();
+  calm.addEventListener?.("change", paintSettings);
+
+  buildDock((card, kind) => (kind === "kind" ? bindCard(card) : (card.onclick = () => armSim(+card.dataset.sim))));
   buildInspect({ spec: pickSpec, rally: toggleRally });
+  bindScout();
   board.onBoss = () => showToast("Interrupted!");
   board.onCue = runCue;
   buildRunUi({
-    choose: (i) => { wasm.td_action(handle, ACT.CHOOSE, i); buzz(16); refreshHud(); },
-    toast: showToast,
-    opened: () => { clearGhost(); endRally(); if (aimingMeteor) document.getElementById("btn-meteor").click(); document.getElementById("toast").hidden = true; },
-    again: () => { document.getElementById("banner").hidden = true; startGame(runInfo.map, runInfo.diff, newSeed()); },
+    choose: (i) => { act(ACT.CHOOSE, i); buzz(16); refreshHud(); },
+    picked: () => sfx("boon_pick"),
+    toast: showToast, sfx,
+    opened: () => { sfx("boon_open"); clearGhost(); endRally(); if (aimingMeteor) { stopAiming(); endPrompt(); } $("toast").hidden = true; },
   });
-  document.getElementById("btn-pause").onclick = () => wasm.td_action(handle, 7, 0);
-  document.getElementById("btn-speed").onclick = () => {
-    const hud = refreshHud();
-    wasm.td_action(handle, 6, hud ? (hud.speed % 3) + 1 : 1);
-  };
-  document.getElementById("btn-wave").onclick = () => { wasm.td_action(handle, 5, 0); noteTutorial("wave"); };
-  document.getElementById("btn-upgrade").onclick = () => {
-    const upLabel = document.getElementById("btn-upgrade").querySelector(".btn-label").textContent;
-    if (upLabel === "Locked") { showToast(hudScratch.quest ? "Unlock this tower's specializations in the Armory." : "Find a Royal Charter among your boons to specialize."); return; }
-    if (upLabel === "Max") return;
-    if (armed !== "upgrade") {
-      armed = "upgrade";
-      document.getElementById("btn-upgrade").querySelector(".btn-label").textContent = "OK";
-      return;
-    }
+
+  press("btn-pause", () => act(7), "toggle");
+  press("btn-speed", () => { const hud = parseHud(); act(6, hud ? (hud.speed % 3) + 1 : 1); }, "toggle");
+  press("btn-book", openBook, "");
+  press("btn-close-book", closeBook, "");
+  $("compendium").addEventListener("click", (ev) => { if (ev.target.id === "compendium") closeBook(); });
+  press("btn-menu", openBattleMenu, "");
+  press("btn-wave", () => { act(5); noteTutorial("wave"); }, "");
+  press("btn-meteor", aimMeteor, "");
+  press("btn-guard", castGuard, "");
+  press("btn-aim", () => act(11), "toggle");
+  press("btn-place-ok", commitPlace, "");
+  press("btn-place-no", () => { clearGhost(); act(10); }, "back");
+  $("preview").onclick = (ev) => { const chip = ev.target.closest("[data-tip]"); if (chip) { sfx("click"); showToast(chip.dataset.tip, 3600); } };
+
+  press("btn-upgrade", () => {
+    const now = label($("btn-upgrade")).textContent;
+    if (now === "Locked") { refuse(hudScratch.quest ? "Unlock this tower's specializations in the Armory." : "Find a Royal Charter among your boons to specialize."); return; }
+    if (now === "Max") return;
+    if (hudScratch.sel.upgrade > hudScratch.gold) { act(3); return; }
+    if (armed !== "upgrade") { armed = "upgrade"; sfx("click"); refreshHud(); return; }
     armed = null;
-    wasm.td_action(handle, 3, 0);
-  };
-  document.getElementById("btn-sell").onclick = () => {
-    if (armed !== "sell") {
-      armed = "sell";
-      document.getElementById("btn-sell").querySelector(".btn-label").textContent = "OK";
-      return;
-    }
+    act(3);
+  }, "");
+  press("btn-sell", () => {
+    if (armed !== "sell") { armed = "sell"; sfx("click"); refreshHud(); return; }
     armed = null;
-    wasm.td_action(handle, 4, 0);
-  };
-  let bookPaused = false;
-  document.getElementById("btn-book").onclick = () => {
-    // hold the battle while the player reads up on counters
-    bookPaused = !!paintedTheme && running && !hudScratch.paused;
-    if (bookPaused) wasm.td_action(handle, 7, 0);
-    endRally();
-    fillCompendium();
-    document.getElementById("compendium").hidden = false;
-    document.getElementById("hud").hidden = true;
-  };
-  document.getElementById("btn-close-book").onclick = () => {
-    document.getElementById("compendium").hidden = true;
-    document.getElementById("hud").hidden = camp.inCampMenu();
-    camp.bookClosed();
-    if (bookPaused) { bookPaused = false; wasm.td_action(handle, 7, 0); }
-    if (portraitStop) portraitStop();
-    portraitStop = null;
-    portraitTurn++;
-  };
-  const leaveBattle = () => {
-    running = false;
-    hideRunUi();
-    if (paintedTheme) { clearGhost(); endRally(); document.getElementById("hint").hidden = true; }
-    if (aimingMeteor) { aimingMeteor = false; document.getElementById("btn-meteor").classList.remove("active"); }
-    document.getElementById("hud").hidden = true;
-    document.getElementById("toast").hidden = true;
-    playMusic("menu");
-  };
-  const leaveToMenu = () => {
-    leaveBattle();
-    if (runInfo) camp.openModes(); else openMaps();
-  };
-  document.getElementById("btn-menu").onclick = () => {
-    if (!camp.inQuest()) { leaveToMenu(); return; }
-    const hud = refreshHud();
-    let held = false;
-    camp.askLeave(hud, () => { held = !hud.paused; if (held) wasm.td_action(handle, 7, 0); }, () => { if (held) wasm.td_action(handle, 7, 0); });
-  };
+    act(4);
+  }, "");
+  press("btn-hint", () => { if (hintSteps[hintStep]?.wait === "next") advanceTutorial(); });
+  press("btn-hint-skip", finishTutorial, "back");
+
   camp.buildCamp({
     start: startGame,
     leave: () => { leaveBattle(); camp.resetQuest(false); },
-    title: () => { document.getElementById("title").hidden = false; },
-    quick: () => { openMaps(); paintMapDifficulty(); },
-    leaveMaps: () => { document.getElementById("maps").hidden = true; previewOn = false; },
-    settings: () => document.getElementById("btn-settings").click(),
-    book: () => { fillCompendium(); document.getElementById("compendium").hidden = false; },
-    sfx: (name) => playSfx(name),
+    title: () => { $("title").hidden = false; audio.music("menu", 1); startTitle(); },
+    book: openBook,
+    sfx, buzz,
+    music: (cue) => audio.music(cue, 1),
+    stinger: (cue) => audio.stinger(cue),
+    endStinger: () => audio.endSting(1.8),
     reload: reloadGame,
-    buzz,
+    share: shareGame,
+    level: (name, v) => { levels[name] = v; audio.unlockAudio(); applyVolume(); },
+    settingsChanged: paintSettings,
+    quality: () => board.quality,
+    setQuality: (k) => { board.setQuality(k); store("td.quality", k); },
+    canInstall: () => !!installPrompt,
+    install: () => { installPrompt?.prompt(); installPrompt = null; },
+    preview: loadPreview, drawPreviews, scout: openScout,
   });
   startSync({
     changed: () => camp.accountChanged(),
     applied: () => {
       const book = loadJSON("td.compendium.v3", { towers: [], enemies: [] });
-      seen3.towers = book.towers || []; seen3.enemies = book.enemies || [];
+      seen.towers = book.towers || []; seen.enemies = book.enemies || [];
       paintSettings();
-      paintMapDifficulty();
-      if (!document.getElementById("maps").hidden) syncMapCarousel();
-      if (!document.getElementById("settings").hidden) paintAchievements();
-      if (localStorage.getItem("td.hint.v1") && !aimingMeteor && !rallying) document.getElementById("hint").hidden = true;
+      if (stored("td.hint.v1") && !aimingMeteor && !rallying) $("hint").hidden = true;
       camp.reloadProgress();
     },
   });
   camp.accountChanged();
-  if (new URLSearchParams(location.search).has("test")) window.__camp = camp.campDebug;
-  document.getElementById("btn-mute").onclick = () => { setSetting("sound", !setting("sound")); paintSettings(); };
-  const cycleQuality = () => {
-    const order = ["high", "medium", "low"];
-    const next = order[(order.indexOf(board.quality) + 1) % 3];
-    board.setQuality(next);
-    const label = next === "high" ? "Quality" : next === "medium" ? "Medium" : "Low";
-    document.getElementById("btn-quality").querySelector(".btn-label").textContent = label;
-    if (paintedTheme && !document.getElementById("hud").hidden) showToast(`Quality: ${next[0].toUpperCase()}${next.slice(1)}`);
-    const settingsQuality = document.getElementById("btn-quality-settings");
-    if (settingsQuality) settingsQuality.textContent = `Quality: ${label}`;
-  };
-  document.getElementById("btn-quality").onclick = cycleQuality;
-  document.getElementById("btn-quality-settings").onclick = cycleQuality;
-  document.getElementById("btn-build").onclick = () => document.getElementById("dock").classList.toggle("open");
-  document.getElementById("btn-hint").onclick = () => {
-    if (hintSteps[hintStep]?.wait === "next") advanceTutorial();
-  };
-  document.getElementById("btn-hint-skip").onclick = () => finishTutorial();
-  document.getElementById("btn-banner-maps").onclick = () => {
-    document.getElementById("banner").hidden = true;
-    leaveToMenu();
-  };
-  window.addEventListener("resize", () => board.resize());
+  if (query.has("test")) { window.__camp = camp.campDebug; window.__audio = audio; }
+  window.addEventListener("resize", () => { board.resize(); placeToast(); placeHint(); });
 }
 
-// Takes up a waiting update, if there is one, and reloads.
-async function reloadGame() {
-  try {
-    const reg = await navigator.serviceWorker?.getRegistration();
-    if (reg && !reg.waiting) await Promise.race([reg.update(), new Promise((r) => setTimeout(r, 4000))]).catch(() => {});
-    const next = reg?.waiting || reg?.installing;
-    if (next) {
-      navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true });
-      const skip = () => { if (next.state === "installed") next.postMessage("skipWaiting"); };
-      next.addEventListener("statechange", skip); skip();
-      setTimeout(() => location.reload(), 8000);
-      return;
-    }
-  } catch { /* reload anyway */ }
-  location.reload();
-}
-
-async function registerSW() {
-  if (!("serviceWorker" in navigator)) return;
-  const reg = await navigator.serviceWorker.register("/sw.js");
-  reg.addEventListener("updatefound", () => {
-    const sw = reg.installing;
-    sw?.addEventListener("statechange", () => {
-      if (sw.state === "installed" && navigator.serviceWorker.controller) document.getElementById("update").hidden = false;
-    });
-  });
-  document.getElementById("btn-update").onclick = () => { reg.waiting?.postMessage("skipWaiting"); location.reload(); };
-}
-
-function shakeAllowed() {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
-  return setting("shake");
-}
-
-function paintSettings() {
-  for (const name of ["endless", "sound"]) {
-    const box = document.getElementById(`opt-${name}`), on = setting(name);
-    box.setAttribute("aria-checked", on ? "true" : "false");
-    box.classList.toggle("on", on);
-  }
-  muted = !setting("sound");
-  setSfxGain(muted ? 0 : 1);
-  applyMusicGain();
-  document.getElementById("btn-mute").querySelector(".btn-label").textContent = muted ? "Muted" : "Sound";
-  document.getElementById("btn-mute").classList.toggle("muted", muted);
-  paintShakeToggle();
-}
-
-function paintShakeToggle() {
-  const box = document.getElementById("opt-shake");
-  if (!box) return;
-  const on = shakeAllowed();
-  box.setAttribute("aria-checked", on ? "true" : "false");
-  box.classList.toggle("on", on);
-  board.shakeEnabled = on;
-  if (!on) board.setShake(0);
-}
-
-function inspectStats(sel) {
-  const range = sel.range.toFixed(0);
-  if (sel.kind === 4) {
-    const buff = Math.round((0.18 + sel.tier * 0.08) * 100);
-    return `+${buff}% damage\nRange ${range}`;
-  }
-  if (sel.kind === 1) return `Damage ${sel.damage.toFixed(0)} · Splash\nRange ${range}`;
-  if (sel.kind === 2) {
-    const slow = Math.round(Math.min(0.75, 0.45 + sel.tier * 0.1) * 100);
-    return `Damage ${sel.damage.toFixed(0)} · Slow ${slow}%\nRange ${range}`;
-  }
-  return `Damage ${sel.damage.toFixed(0)}\nRange ${range}`;
-}
-
+// ---------- placing the tower panel ----------
 function rectsOverlap(a, b, gap = 8) {
   return !(a.right + gap <= b.left || a.left >= b.right + gap || a.bottom + gap <= b.top || a.top >= b.bottom + gap);
 }
@@ -1607,9 +1117,7 @@ function placeInspect(hud) {
   const dock = document.getElementById("dock");
   const dockBox = dock && getComputedStyle(dock).display !== "none" ? dock.getBoundingClientRect() : null;
   const rail = document.getElementById("actions")?.getBoundingClientRect();
-  const actions = paintedTheme ? null : rail;
-  const build = document.getElementById("btn-build");
-  const buildBox = paintedTheme ? rail : build && getComputedStyle(build).display !== "none" ? build.getBoundingClientRect() : null;
+  const buildBox = rail;
   const confirm = document.getElementById("place-confirm");
   const confirmBox = confirm && !confirm.hidden ? confirm.getBoundingClientRect() : null;
   const toast = document.getElementById("toast");
@@ -1618,14 +1126,13 @@ function placeInspect(hud) {
   sheet.hidden = false;
   const viewW = window.innerWidth;
   const portraitSheet = viewW <= 820 && window.innerHeight >= viewW;
-  const railReserve = paintedTheme ? 8 : actions ? Math.max(72, Math.ceil(viewW - actions.left + 10)) : 80;
-  sheet.style.maxWidth = portraitSheet ? `${Math.max(200, viewW - railReserve - 12)}px` : "";
+  sheet.style.maxWidth = portraitSheet ? `${Math.max(200, viewW - 20)}px` : "";
   sheet.style.minWidth = portraitSheet ? "0" : "";
   const box = sheet.getBoundingClientRect();
   const w = box.width;
   const h = box.height;
   const viewH = window.innerHeight;
-  const sysTop = paintedTheme && viewH > 500 && viewW <= 820 ? document.getElementById("sysbar").getBoundingClientRect().bottom + 8 : 0;
+  const sysTop = viewH > 500 && viewW <= 820 ? document.getElementById("sysbar").getBoundingClientRect().bottom + 8 : 0;
   const minTop = Math.max(safe.top, topbar ? topbar.bottom + 8 : safe.top, sysTop);
   const floor = Math.min(
     dockBox ? dockBox.top - 10 : viewH - safe.bottom,
@@ -1638,7 +1145,7 @@ function placeInspect(hud) {
   const selectedBox = towerScreenBox(tower);
   const sys = document.getElementById("sysbar");
   const sysBox = sys && !sys.hidden ? sys.getBoundingClientRect() : null;
-  const blockers = [topbar, dockBox, actions, buildBox, sysBox, confirmBox, toastBox, ...towerBoxes].filter(Boolean);
+  const blockers = [topbar, dockBox, buildBox, sysBox, confirmBox, toastBox, ...towerBoxes].filter(Boolean);
   const at = board.screenOf(tower.col, tower.row);
   const rightRoom = viewW - safe.right - selectedBox.right;
   const leftRoom = selectedBox.left - safe.left;
@@ -1690,12 +1197,6 @@ function placeInspect(hud) {
       : Math.max(safe.left, selectedBox.left - w - 12);
     top = Math.max(minTop, Math.min(floor - h, at.y - h / 2));
   }
-  if (actions) {
-    const placedNow = { left, top, right: left + w, bottom: top + h };
-    if (rectsOverlap(placedNow, actions, 8)) {
-      left = Math.max(safe.left, actions.left - w - 10);
-    }
-  }
   const placedFinal = { left, top, right: left + w, bottom: top + h };
   const rangeBox = {
     left: selectedBox.left - 36,
@@ -1705,7 +1206,7 @@ function placeInspect(hud) {
   };
   if (rectsOverlap(placedFinal, rangeBox, 4) || (dockBox && rectsOverlap(placedFinal, dockBox, 4))) {
     const rightSlot = rangeBox.right + 12;
-    const railLeft = actions ? actions.left - 10 : viewW - safe.right;
+    const railLeft = viewW - safe.right;
     if (rightSlot + w <= railLeft) {
       left = rightSlot;
       top = Math.max(minTop, Math.min(floor - h, at.y - h / 2));
@@ -1713,223 +1214,223 @@ function placeInspect(hud) {
       left = selectedBox.left - w - 12;
       top = Math.max(minTop, Math.min(floor - h, at.y - h / 2));
     } else {
-      top = Math.max(minTop, (dockBox ? dockBox.top - 8 : floor) - h);
-      left = Math.max(safe.left, Math.min(railLeft - w, safe.left));
+      top = Math.max(minTop, floor - h);
+      left = portrait ? Math.max(safe.left, (viewW - w) / 2) : Math.max(safe.left, Math.min(railLeft - w, safe.left));
     }
-  }
-  if (actions && left + w > actions.left - 8) {
-    left = Math.max(safe.left, actions.left - w - 10);
   }
   sheet.style.left = `${Math.round(left)}px`;
   sheet.style.top = `${Math.round(top)}px`;
   sheet.style.visibility = "visible";
 }
 
-function endMeteorHint() {
-  if (!paintedTheme) return;
-  document.getElementById("btn-hint-skip").hidden = false;
-  if (localStorage.getItem("td.hint.v1")) document.getElementById("hint").hidden = true;
-  else paintTutorial();
-}
-
-function buzz(ms) {
-  if (navigator.vibrate) navigator.vibrate(ms);
-}
-
-function recordWin(hud) {
-  const stars = hud.lives >= 15 ? 3 : hud.lives >= 8 ? 2 : 1;
-  const key = `td.stars.${hud.map}.${hud.diff}`;
-  const prev = Number(localStorage.getItem(key) || 0);
-  if (stars > prev) localStorage.setItem(key, String(stars));
-  paintMapDifficulty();
-  const wins = Number(localStorage.getItem("td.wins") || 0) + 1;
-  localStorage.setItem("td.wins", String(wins));
-  noteSaved();
-  unlockAch("hold");
-  if (stars >= 3) unlockAch("stars");
-  document.querySelectorAll(".map-card").forEach((card) => {
-    const n = Number(localStorage.getItem(`td.stars.${card.dataset.map}.${hud.diff}`) || 0);
-    let mark = card.querySelector(".stars");
-    if (!mark) {
-      mark = document.createElement("div");
-      mark.className = "stars glass";
-      card.append(mark);
+// ---------- updates ----------
+// Takes up a waiting update, if there is one, and reloads.
+async function reloadGame() {
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    if (reg && !reg.waiting) await Promise.race([reg.update(), new Promise((r) => setTimeout(r, 4000))]).catch(() => {});
+    const next = reg?.waiting || reg?.installing;
+    if (next) {
+      navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true });
+      const skip = () => { if (next.state === "installed") next.postMessage("skipWaiting"); };
+      next.addEventListener("statechange", skip); skip();
+      setTimeout(() => location.reload(), 8000);
+      return;
     }
-    mark.textContent = n ? "★".repeat(n) : "";
-  });
+  } catch { /* reload anyway */ }
+  location.reload();
 }
 
-function flyCoin() {
-  const host = document.getElementById("coins");
-  const chip = document.getElementById("gold").getBoundingClientRect();
-  const coin = document.createElement("img");
-  coin.src = icon("coin");
-  coin.className = "coin-fly";
-  coin.style.left = `${window.innerWidth * 0.5}px`;
-  coin.style.top = `${window.innerHeight * 0.55}px`;
-  host.append(coin);
-  requestAnimationFrame(() => {
-    coin.style.transform = `translate(${chip.left - window.innerWidth * 0.5}px, ${chip.top - window.innerHeight * 0.55}px)`;
-    coin.style.opacity = "0.2";
-  });
-  setTimeout(() => coin.remove(), 560);
+async function registerSW() {
+  if (!("serviceWorker" in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.register("/sw.js");
+    if (!reg) return;
+    const offer = () => { if (navigator.serviceWorker.controller) $("update").hidden = false; };
+    if (reg.waiting) offer();
+    reg.addEventListener("updatefound", () => {
+      const sw = reg.installing;
+      sw?.addEventListener("statechange", () => { if (sw.state === "installed") offer(); });
+    });
+    $("btn-update").onclick = reloadGame;
+    // keep the music for offline play, in the one format this browser uses
+    const ready = await navigator.serviceWorker.ready;
+    if (!navigator.connection?.saveData) setTimeout(() => audio.audioFiles().then((keep) => ready.active?.postMessage({ keep })).catch(() => {}), 6000);
+  } catch { /* the game runs without it */ }
 }
+
+// ---------- feedback ----------
+function buzz(ms) { if (navigator.vibrate && navigator.userActivation?.hasBeenActive !== false) navigator.vibrate(ms); }
 
 async function shareGame() {
-  const wave = document.getElementById("wave")?.textContent || "";
-  const data = {
-    title: "TD",
-    text: paintedTheme ? (wave ? `I held the realm through wave ${wave}.` : "Hold the realm in a medieval tower defense.") : wave ? `I held the island through wave ${wave}.` : "Tower defense on a floating island.",
-    url: location.origin + "/",
-  };
-  if (runInfo && !document.getElementById("hud").hidden) {
-    data.text = `I reached wave ${wave} on seed ${runInfo.seed}. Can you hold longer?`;
-    data.url = runUrl(runInfo.seed, runInfo.map, runInfo.diff);
+  const hud = hudScratch, data = { title: "TD", text: "Hold the realm in TD, a medieval tower defense.", url: location.origin + "/" };
+  if (battle?.run) {
+    data.text = `I reached wave ${hud.wave} on seed ${battle.seed}. Can you hold longer?`;
+    data.url = runUrl(battle.seed, battle.map, battle.diff);
+  } else if (battle) {
+    data.text = hud.phase === 1 ? `I held ${MAPS[battle.map]} on ${DIFFS[battle.diff]} with ${hud.lives} lives to spare.` : `I held ${MAPS[battle.map]} through ${Math.max(0, hud.wave - 1)} waves. Can you do better?`;
   }
   try {
-    if (navigator.share) await navigator.share(data);
-    else await navigator.clipboard.writeText(`${data.text} ${data.url}`);
-  } catch {}
+    if (navigator.share) { await navigator.share(data); return; }
+    await navigator.clipboard.writeText(`${data.text} ${data.url}`);
+    showToast("Link copied");
+  } catch (err) { if (err?.name !== "AbortError") showToast("Could not share from this browser"); }
 }
 
-const ACHIEVEMENTS = [
-  { id: "tower", label: "First tower: place a tower" },
-  { id: "hold", label: "First hold: win a map" },
-  { id: "stars", label: "Three stars: earn 3 stars on a map" },
-  { id: "meteor", label: "Skyfall: cast Meteor" },
-  { id: "guard", label: "Second wind: call Guard" },
-  { id: "endless", label: "Endless: reach wave 25" },
-  { id: "book", label: "Field notes: unlock every compendium entry" },
-];
-
-function achDone(id) {
-  return localStorage.getItem(`td.ach.${id}`) === "1";
-}
-
-function unlockAch(id) {
-  if (achDone(id)) return;
-  localStorage.setItem(`td.ach.${id}`, "1");
+function unlockAch(id, quiet = false) {
+  if (deedDone(id)) return;
+  store(`td.ach.${id}`, "1");
   noteSaved();
-  const row = ACHIEVEMENTS.find((item) => item.id === id);
-  if (row) showToast(row.label.replace(/:.*$/, " unlocked"));
+  const d = DEEDS.find((x) => x.id === id);
+  if (d && !quiet) { deeds.push(d); if (deeds.length === 1) showDeed(); }
+}
+const deeds = [];
+function showDeed() {
+  const d = deeds[0], el = $("deed");
+  if (!d) return;
+  el.querySelector("img").src = d.icon;
+  el.querySelector("b").textContent = d.label;
+  el.hidden = false;
+  bump(el, "in");
+  sfx("achieve", { delay: 0.3 });
+  setTimeout(() => { el.hidden = true; deeds.shift(); showDeed(); }, 3200);
 }
 
+// The lowest edge of the controls along the top of the screen.
+function hudTop() {
+  const topbar = document.querySelector(".topbar").getBoundingClientRect();
+  const sys = innerHeight <= 500 || innerWidth <= 820 ? $("sysbar").getBoundingClientRect().bottom : 0;
+  const bar = $("runbar");
+  const run = bar && !bar.hidden && innerWidth <= 820 && innerHeight > 500 ? bar.getBoundingClientRect().bottom : 0;
+  return Math.max(topbar.bottom, sys, run);
+}
 function placeToast() {
-  const toast = document.getElementById("toast");
-  if (!toast || toast.hidden) return;
-  const topbar = document.querySelector(".topbar")?.getBoundingClientRect();
-  const preview = document.getElementById("preview")?.getBoundingClientRect();
-  const sys = paintedTheme && (window.innerHeight <= 500 || window.innerWidth <= 820) ? document.getElementById("sysbar").getBoundingClientRect().bottom : 0;
-  const bar = document.getElementById("runbar");
-  const runTop = bar && !bar.hidden && window.innerWidth <= 820 && window.innerHeight > 500 ? bar.getBoundingClientRect().bottom : 0;
-  const top = Math.max(topbar ? topbar.bottom : 0, sys, runTop, preview && !paintedTheme ? preview.bottom : 0) + 8;
-  toast.style.top = `${Math.round(top)}px`;
-  if (lastInspectHud) placeInspect(lastInspectHud);
+  const toast = $("toast");
+  if (toast.hidden) return;
+  const over = $("hud").hidden || camp.inDialog();
+  const hint = $("hint"), hb = !over && !hint.hidden ? hint.getBoundingClientRect() : null;
+  const below = hb && (innerWidth <= 820 || innerHeight <= 500 || hb.right + 8 > innerWidth - 12 - toast.offsetWidth) ? hb.bottom : 0;
+  toast.style.top = over ? "" : `${Math.round(Math.max(hudTop(), below) + 8)}px`;
+  toast.classList.toggle("over", over);
+  if (lastInspectHud && !over) placeInspect(lastInspectHud);
 }
-
-function showToast(text, ms = 2200) {
-  const toast = document.getElementById("toast");
-  if (!toast) return;
+function placeHint() {
+  const hint = $("hint");
+  if (hint.hidden) return;
+  hint.style.top = innerWidth <= 820 && innerHeight > 500 ? `${Math.round(hudTop() + 10)}px` : "";
+}
+function showToast(msg, ms = 2200, tone = "") {
+  const toast = $("toast");
+  if (!msg) return;
   toast.hidden = false;
-  toast.textContent = text;
+  toast.textContent = msg;
+  toast.className = `toast ${tone}`;
+  bump(toast, "in");
   placeToast();
   clearTimeout(showToast.timer);
   showToast.timer = setTimeout(() => { toast.hidden = true; }, ms);
 }
 
-function paintAchievements() {
-  document.getElementById("achievements").innerHTML = ACHIEVEMENTS.map((row) => (
-    `<div>${achDone(row.id) ? "Done · " : ""}${row.label}</div>`
-  )).join("");
-}
-
-function startTutorial() {
-  const hint = document.getElementById("hint");
-  if (!hint || localStorage.getItem("td.hint.v1")) return;
+// ---------- tutorial ----------
+let hintStep = 0;
+const hintSteps = [
+  { text: coarse ? "Drag the ground to look around. Pinch to zoom." : "Drag the ground to look around. Scroll to zoom.", wait: "next" },
+  { text: `Pick ${TOWERS[DOCK_ORDER[0]].name} from the build bar.`, wait: "tower" },
+  { text: "Tap a build plot beside the road, then confirm.", wait: "place" },
+  { text: "Sound the horn when you are ready for the first wave.", wait: "wave" },
+  { text: "", wait: "meteor" },
+];
+function startTutorial(quest) {
+  hintSteps[4].text = quest ? "Meteor is free and recharges. Tap Meteor, then tap the road." : "Meteor costs 45 gold. Tap Meteor, then tap the road.";
+  if (stored("td.hint.v1")) return;
   hintStep = 0;
-  hint.hidden = false;
+  $("hint").hidden = false;
   paintTutorial();
 }
-
 function paintTutorial() {
   const step = hintSteps[hintStep];
   if (!step) return finishTutorial();
-  document.getElementById("hint-text").textContent = step.text;
-  document.getElementById("btn-hint").hidden = step.wait !== "next";
-  document.getElementById("btn-hint").textContent = "Next";
+  $("hint-text").textContent = step.text;
+  $("btn-hint").hidden = step.wait !== "next";
+  placeHint();
+  requestAnimationFrame(placeHint);
 }
-
 function noteTutorial(event) {
-  if (localStorage.getItem("td.hint.v1")) return;
-  if (hintSteps[hintStep]?.wait === event) advanceTutorial();
+  if (!stored("td.hint.v1") && hintSteps[hintStep]?.wait === event) advanceTutorial();
 }
-
 function advanceTutorial() {
   hintStep += 1;
   if (hintStep >= hintSteps.length) finishTutorial();
   else paintTutorial();
 }
-
 function finishTutorial() {
-  localStorage.setItem("td.hint.v1", "1");
+  store("td.hint.v1", "1");
   noteSaved();
-  document.getElementById("hint").hidden = true;
+  $("hint").hidden = true;
 }
 
-function showStars() {
-  const diff = +document.getElementById("diff").value;
-  document.querySelectorAll(".map-card").forEach((card) => {
-    const n = Number(localStorage.getItem(`td.stars.${card.dataset.map}.${diff}`) || 0);
-    let mark = card.querySelector(".stars");
-    if (!mark) {
-      mark = document.createElement("div");
-      mark.className = "stars glass";
-      card.append(mark);
+// ---------- title ----------
+// Motes of light drift up through the title painting.
+let titleRaf = 0;
+function startTitle() {
+  cancelAnimationFrame(titleRaf);
+  const c = document.querySelector(".title-fx"), g = c.getContext("2d");
+  g.clearRect(0, 0, c.width, c.height);
+  if (calm.matches) return;
+  const motes = Array.from({ length: 46 }, () => ({ x: Math.random(), y: Math.random(), s: 0.4 + Math.random(), p: Math.random() * 6.28 }));
+  let prev = performance.now();
+  const tick = (now) => {
+    if ($("title").hidden) return;
+    const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+    if (c.width !== innerWidth || c.height !== innerHeight) { c.width = innerWidth; c.height = innerHeight; }
+    g.clearRect(0, 0, c.width, c.height);
+    g.globalCompositeOperation = "lighter";
+    for (const m of motes) {
+      m.y -= dt * 0.018 * m.s; m.p += dt * 1.3;
+      if (m.y < -0.05) { m.y = 1.05; m.x = Math.random(); }
+      const x = (m.x + Math.sin(m.p * 0.5) * 0.015) * c.width, y = m.y * c.height, r = 3 + m.s * 6;
+      const a = (0.25 + 0.3 * Math.sin(m.p * 1.7)) * Math.min(1, m.y * 2.5);
+      if (a <= 0) continue;
+      const gr = g.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, `rgba(255,226,150,${a})`); gr.addColorStop(1, "rgba(255,190,90,0)");
+      g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
     }
-    mark.textContent = n ? "★".repeat(n) : "";
-  });
+    titleRaf = requestAnimationFrame(tick);
+  };
+  titleRaf = requestAnimationFrame(tick);
+}
+
+// ---------- boot ----------
+function fatal(err) {
+  console.error(err);
+  if (/WebGL2/.test(String(err?.message))) $("fatal-text").textContent = "This browser cannot draw the battlefield. TD needs WebGL 2.";
+  $("loading").hidden = true;
+  $("fatal").hidden = false;
 }
 
 async function boot() {
+  const run = runFromQuery(query), mapParam = query.get("map");
+  const direct = run || (["0", "1", "2"].includes(mapParam) ? { map: +mapParam, diff: 1 } : null);
+  if (direct) { $("title").hidden = true; $("loading").hidden = false; }
   bindUi();
   bindCamera();
-  window.addEventListener("pointerdown", () => unlockAudio(), { once: true });
-  const blockChrome = (ev) => ev.preventDefault();
-  document.addEventListener("contextmenu", blockChrome);
-  document.addEventListener("selectstart", blockChrome);
-  document.addEventListener("dragstart", blockChrome);
-  document.querySelectorAll("img").forEach((img) => { img.draggable = false; });
-  await board.ready;
+  // sound may only start from a gesture
+  for (const type of ["pointerdown", "pointerup", "touchend", "keydown", "click"]) {
+    window.addEventListener(type, () => { if (!audio.audioRunning() && setting("sound")) audio.unlockAudio(); }, true);
+  }
+  audio.music("menu", 1);
+  const block = (ev) => { if (!ev.target.closest?.("input")) ev.preventDefault(); };
+  document.addEventListener("contextmenu", block);
+  document.addEventListener("selectstart", block);
+  document.addEventListener("dragstart", block);
+  if (!direct) startTitle();
   window.__tdBoard = board;
-  window.__tdPreview = preview;
-  await applyTheme(true);
-  const upgrade = document.getElementById("btn-upgrade").querySelector(".btn-icon");
-  const sell = document.getElementById("btn-sell").querySelector(".btn-icon");
-  if (upgrade) upgrade.dataset.fallback = upgrade.src;
-  if (sell) sell.dataset.fallback = sell.src;
-  if (new URLSearchParams(location.search).has("carve")) {
-    board.goal.pitch = 0.52;
-    board.pitch = 0.52;
-    board.userZoomed = true;
-    board.goal.dist = 14;
-  }
-  await loadWasm();
+  await Promise.all([board.ready, loadWasm()]);
   wasmLoaded();
-  const mapParam = new URLSearchParams(location.search).get("map");
-  const run = runFromQuery(new URLSearchParams(location.search));
-  if (run) {
-    document.getElementById("title").hidden = true;
-    await startGame(run.map, run.diff, run.seed);
-  } else if (mapParam != null && ["0", "1", "2"].includes(mapParam)) {
-    document.getElementById("title").hidden = true;
-    await startGame(+mapParam, +document.getElementById("diff").value);
-  }
+  $("title").classList.add("ready");
+  if (direct) await startGame(direct.map, direct.diff, direct.seed);
+  else setTimeout(() => audio.warmAudio(), 800);
   registerSW();
   requestAnimationFrame(frame);
 }
-boot().catch((err) => {
-  console.error(err);
-  const banner = document.getElementById("banner");
-  banner.hidden = false;
-  document.getElementById("banner-title").textContent = "Could not start";
-});
+boot().catch(fatal);

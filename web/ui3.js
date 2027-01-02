@@ -1,7 +1,7 @@
-// Interface pieces that only exist on v3 battlefields: the seven tower dock,
-// specialization choices, rally orders, wave preview and the compendium.
+// Interface of the battlefield: the tower dock, specialization choices,
+// rally orders, wave preview and the compendium.
 import { ROSTER_TOWERS, ROSTER_FOES, DAMAGE_NAMES } from "./roster.js";
-import { TOWER_ART, ENEMY_ART, loadAtlas } from "./art3.js";
+import { TOWER_ART, ENEMY_ART, loadAtlas, towerIconUrl } from "./art3.js";
 import { thumb } from "./rig3.js";
 import { UPGRADES } from "./campdefs.js";
 import { hasPerk, perkIndex } from "./progress3.js";
@@ -16,7 +16,6 @@ export const ui3Ready = loadAtlas().then((a) => { atlas = a; }).catch(() => {});
 const pic = (key, size) => (atlas ? thumb(atlas, key, size) : "");
 
 export const towers3 = ROSTER_TOWERS.map((t) => ({ name: t.name, stats: t.role, range: t.tiers[0].range }));
-export const foes3 = ROSTER_FOES.map((e) => ({ name: e.name, stats: e.threat }));
 export const towerName = (kind, level) => (level > 2 ? ROSTER_TOWERS[kind].specs[level - 3].name : ROSTER_TOWERS[kind].name);
 
 function hitText(d, dmg = d.dmg) {
@@ -104,16 +103,16 @@ export function stats3(sel, run) {
 // ---------- dock ----------
 export function buildDock(bind) {
   for (const [host, attr] of [[$("dock"), "kind"], [$("sim-toggles"), "sim"]]) {
-    const proto = host.querySelector(".tower-card");
-    for (let k = 5; k < ROSTER_TOWERS.length; k++) {
-      const card = proto.cloneNode(true);
-      card.dataset[attr] = k;
-      card.classList.add("v3-only");
-      card.querySelectorAll("img").forEach((i) => { i.draggable = false; });
+    for (const k of DOCK_ORDER) {
+      const t = ROSTER_TOWERS[k], card = document.createElement("button");
+      card.type = "button"; card.className = "btn btn-tower tower-card"; card.dataset[attr] = k;
+      card.setAttribute("aria-label", t.name); card.title = `${t.name}: ${t.role}`;
+      if (attr === "sim") card.setAttribute("aria-pressed", "false");
+      card.innerHTML = `<span class="btn-frame"><img class="btn-icon" src="${towerIconUrl(k)}" alt="" draggable="false"></span><span class="btn-label">${t.name}</span>`
+        + (attr === "kind" ? `<span class="btn-cost"><img src="/ui/v3/icon-coin.webp" alt=""><b>${t.tiers[0].cost}</b></span>` : "");
       host.insertBefore(card, host.querySelector("#btn-sim-clear"));
       bind(card, attr);
     }
-    host.querySelectorAll(".tower-card").forEach((c) => { c.style.setProperty("--order", DOCK_ORDER.indexOf(+c.dataset[attr])); });
   }
 }
 
@@ -131,8 +130,8 @@ export function buildInspect(handlers) {
   rally.id = "btn-rally";
   rally.hidden = true;
   rally.setAttribute("aria-label", "Move rally point");
+  rally.title = "Move rally point";
   rally.querySelector(".btn-icon").src = "/ui/v3/icon-rally.webp";
-  rally.querySelector(".btn-icon").removeAttribute("data-icon");
   rally.querySelector(".btn-label").textContent = "Rally";
   $("btn-aim").after(rally);
   rally.onclick = handlers.rally;
@@ -140,12 +139,11 @@ export function buildInspect(handlers) {
 
 export function paintInspect3(hud, armed, rallying) {
   const sel = hud.sel, fork = $("fork"), rally = $("btn-rally");
-  const on = !!hud.v3;
-  $("btn-aim").hidden = on && (sel.kind === BANNER || sel.kind === BARRACKS);
-  rally.hidden = !(on && sel.kind === BARRACKS);
+  $("btn-aim").hidden = sel.kind === BANNER || sel.kind === BARRACKS;
+  rally.hidden = sel.kind !== BARRACKS;
   rally.classList.toggle("active", !!rallying);
-  $("inspect").classList.toggle("rallying", on && !!rallying);
-  const open = on && sel.tier === 2 && (sel.specA > 0 || sel.specB > 0);
+  $("inspect").classList.toggle("rallying", !!rallying);
+  const open = sel.tier === 2 && (sel.specA > 0 || sel.specB > 0);
   $("btn-upgrade").hidden = open;
   fork.hidden = !open;
   $("inspect").classList.toggle("forking", open);
@@ -175,16 +173,17 @@ let shownPreview = "";
 export function paintPreview3(el, hud) {
   const r = hud.run;
   const key = hud.waveActive ? "" : `${hud.map}:${hud.wave}:${hud.preview.join(",")}:${!!atlas}:${r ? r.elites + "" + r.caravan : ""}`;
-  el.hidden = hud.waveActive || !hud.preview.some(Boolean);
+  el.hidden = hud.waveActive || hud.phase !== 0 || !hud.preview.some(Boolean);
   if (key === shownPreview) return;
   shownPreview = key;
   if (!key) return;
   const items = hud.preview.map((n, i) => ({ n, i })).filter((o) => o.n).sort((a, b) => ROSTER_FOES[b.i].hp - ROSTER_FOES[a.i].hp);
-  el.innerHTML = items.map(({ n, i }) => `<span class="foe-chip${ROSTER_FOES[i].boss ? " boss" : ""}" title="${ROSTER_FOES[i].name}: ${ROSTER_FOES[i].counter}"><img src="${pic(ENEMY_ART[i].key, 72)}" alt="${ROSTER_FOES[i].name}"><b>${n}</b></span>`).join("")
+  el.innerHTML = items.map(({ n, i }) => `<button type="button" class="foe-chip${ROSTER_FOES[i].boss ? " boss" : ""}" data-tip="${foeTip(i)}" title="${ROSTER_FOES[i].name}: ${ROSTER_FOES[i].counter}" aria-label="${n} ${ROSTER_FOES[i].name}. Counter: ${ROSTER_FOES[i].counter}"><img src="${pic(ENEMY_ART[i].key, 72)}" alt=""><b>${n}</b></button>`).join("")
     + (r?.caravan ? `<span class="foe-chip loot" title="Treasure caravan"><img src="${pic("caravan", 72)}" alt="Treasure caravan"></span>` : "")
     + (r?.elites ? `<span class="foe-chip elite" title="Elite foes"><img src="${pic("p-skull", 48)}" alt="Elites"><b>${r.elites} elite</b></span>` : "");
   el.setAttribute("aria-label", `Next wave: ${items.map(({ n, i }) => `${n} ${ROSTER_FOES[i].name}`).join(", ")}`);
 }
+export const foeTip = (i) => `${ROSTER_FOES[i].name}: ${ROSTER_FOES[i].threat} Counter: ${ROSTER_FOES[i].counter}`;
 export function resetPreview3(el) { shownPreview = ""; el.removeAttribute("aria-label"); }
 
 // ---------- compendium ----------
@@ -200,12 +199,8 @@ function foeFacts(e) {
 }
 
 // `marks`, when given, says which entries the campaign holds locked or new.
-export function fillBook3(root, show, marks = null) {
-  const panel = $("compendium").querySelector(".panel");
-  let info = $("book-info");
-  if (!info) { info = document.createElement("div"); info.id = "book-info"; $("portrait").after(info); }
-  info.hidden = false;
-  panel.classList.add("book3");
+export function fillBook3(root, show, marks = null, turn = () => {}) {
+  const panel = $("compendium").querySelector(".panel"), info = $("book-info");
   const lock = '<img class="book-lock" src="/ui/v3/camp/lock.webp" alt="">';
   const markOf = (enemy, i) => (marks ? (enemy ? marks.foe(i) : marks.tower(i)) : {});
   const entry = (enemy, i, name, key) => {
@@ -239,7 +234,7 @@ export function fillBook3(root, show, marks = null) {
     panel.classList.toggle("shut", !!held);
     info.innerHTML = `<h3>${towerName(i, level)}</h3>${held}<p>${level > 2 ? t.specs[level - 3].blurb : `Tier ${level + 1}. ${t.role}`}</p>${facts([...base, ...range, ...traits(i, d), level ? `Upgrade ${d.cost} gold` : `${d.cost} gold`])}${perks}
       <div class="book-levels">${[0, 1, 2, 3, 4].map((l) => `<button type="button" data-level="${l}" class="${l === level ? "on" : ""}${l > 2 ? " spec" : ""}${specMark(l).locked ? " shut" : ""}${specMark(l).fresh ? " fresh" : ""}" aria-label="${l > 2 ? t.specs[l - 3].name : `Tier ${l + 1}`}${specMark(l).locked ? ", locked" : ""}" title="${l > 2 ? t.specs[l - 3].name : `Tier ${l + 1}`}"><img src="${pic(`${t.key}-${l}`, 96)}" alt="">${specMark(l).locked ? lock : ""}</button>`).join("")}</div>`;
-    info.querySelectorAll("[data-level]").forEach((b) => { b.onclick = () => towerPage(i, +b.dataset.level); });
+    info.querySelectorAll("[data-level]").forEach((b) => { b.onclick = () => { turn(); towerPage(i, +b.dataset.level); }; });
     show(i, false, level);
   };
   const foePage = (i) => {
@@ -250,17 +245,12 @@ export function fillBook3(root, show, marks = null) {
     show(i, true, 0);
   };
   root.querySelectorAll(".entry").forEach((btn) => {
-    btn.onclick = () => {
+    btn.onclick = (ev) => {
+      if (ev.isTrusted) turn();
       root.querySelectorAll(".entry.on").forEach((b) => b.classList.remove("on"));
       btn.classList.add("on");
       if (btn.dataset.enemy === "1") foePage(+btn.dataset.kind); else towerPage(+btn.dataset.kind, 0);
     };
   });
   (root.querySelector(".entry:has(.book-new)") || root.querySelector(".entry")).click();
-}
-
-export function clearBook3() {
-  const info = $("book-info");
-  if (info) info.hidden = true;
-  $("compendium").querySelector(".panel").classList.remove("book3");
 }

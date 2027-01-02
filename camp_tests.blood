@@ -34,7 +34,7 @@ test "every stage stands on a sound map" {
         let d = stage_def(s)
         assert (d.hero >= 0) == (s % 4 == 3)
         let g = new_game(quest_id(s, Q_STORY), 1, 5)
-        assert g.b.q.on && g.b.q.stage == s && !g.endless && g.painted
+        assert g.b.q.on && g.b.q.stage == s && !g.endless
         assert v3_last(g) == d.waves && g.lives == 20
         roads_meet(g)
         if d.hero >= 0 {

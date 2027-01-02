@@ -17,6 +17,7 @@ export function openStore(path, { sessionDays = 180, now = Date.now } = {}) {
     PRAGMA busy_timeout = 5000;
     PRAGMA journal_mode = DELETE;
     PRAGMA synchronous = FULL;
+    PRAGMA secure_delete = ON;
     CREATE TABLE IF NOT EXISTS accounts (
       sub TEXT PRIMARY KEY, epoch TEXT NOT NULL, doc TEXT NOT NULL,
       created INTEGER NOT NULL, updated INTEGER NOT NULL
@@ -44,6 +45,7 @@ export function openStore(path, { sessionDays = 180, now = Date.now } = {}) {
     putAccount: q("UPDATE accounts SET doc = ?, updated = ? WHERE sub = ?"),
     device: q("SELECT seq FROM devices WHERE sub = ? AND device = ?"),
     putDevice: q("INSERT INTO devices (sub, device, seq, seen) VALUES (?, ?, ?, ?) ON CONFLICT (sub, device) DO UPDATE SET seq = excluded.seq, seen = excluded.seen"),
+    dropAccount: ["accounts", "sessions", "devices"].map((t) => q(`DELETE FROM ${t} WHERE sub = ?`)),
     trimDevices: q("DELETE FROM devices WHERE sub = ?1 AND device NOT IN (SELECT device FROM devices WHERE sub = ?1 ORDER BY seen DESC, rowid DESC LIMIT ?2)"),
   };
   const life = sessionDays * DAY;
@@ -105,6 +107,8 @@ export function openStore(path, { sessionDays = 180, now = Date.now } = {}) {
         return { epoch: id, doc: out, updated };
       });
     },
+    // Erases everything kept for an account and signs out all its devices.
+    forget(sub) { tx(() => { for (const d of S.dropAccount) d.run(sub); }); },
     ping() { q("SELECT 1").get(); },
     close() { db.close(); },
   };

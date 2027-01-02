@@ -524,7 +524,6 @@ pub fn run_open_chest(mut g: Game) -> bool {
     earn(mut g, gold)
     push_float(mut g, g.b.run.chest_x, g.b.run.chest_y - 18.0, gold.to_i32(), 1)
     emit(mut g, EV_CHEST, 1, g.b.run.chest_x, g.b.run.chest_y, 0.0, 0.0, gold.to_f32())
-    push_sfx(mut g, SFX_UPGRADE)
     true
 }
 
@@ -579,7 +578,6 @@ pub fn run_choose(mut g: Game, i: u64) -> bool {
     let b = g.b.run.offer[i]
     g.b.run.offer.clear()
     grant(mut g, b)
-    push_sfx(mut g, SFX_UPGRADE)
     true
 }
 

@@ -1,5 +1,5 @@
 // Interface of the endless run: boon picks, weather, relics held and the
-// closing tally. The rules live in director.blood.
+// records kept. The rules live in director.blood.
 import { ROSTER_TOWERS, ROSTER_FOES, BOONS, WEATHER, AFFIXES } from "./roster.js";
 import { towerIconUrl } from "./art3.js";
 import { OFFER_TOWER, GEN_MAP } from "./wire3.js";
@@ -48,7 +48,7 @@ export function buildRunUi(handlers) {
   $("hud").append(bar);
   bar.onclick = (ev) => {
     const el = ev.target.closest("[data-tip]");
-    if (el) H.toast(el.dataset.tip, 3600);
+    if (el) { H.sfx?.("click"); H.toast(el.dataset.tip, 3600); }
   };
   const pick = document.createElement("div");
   pick.id = "boons"; pick.className = "overlay"; pick.hidden = true;
@@ -66,14 +66,6 @@ export function buildRunUi(handlers) {
     const i = "123".indexOf(ev.key);
     if (i >= 0 && ev.key.length === 1) choose(i);
   });
-  const tally = document.createElement("p");
-  tally.id = "banner-tally"; tally.hidden = true;
-  $("banner-title").after(tally);
-  const again = document.createElement("button");
-  again.id = "btn-again"; again.type = "button"; again.className = "btn btn-pill play"; again.hidden = true;
-  again.textContent = "New run";
-  again.onclick = () => H.again();
-  $("btn-share").before(again);
 }
 
 function choose(i) {
@@ -81,6 +73,7 @@ function choose(i) {
   if (!card) return;
   pick.classList.add("chosen");
   card.classList.add("picked");
+  H.picked?.();
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const g = gen, done = () => { if (g !== gen) return; pick.classList.remove("chosen"); H.choose(i); };
   if (still) done(); else setTimeout(done, 380);
@@ -89,7 +82,7 @@ function choose(i) {
 export function resetRunUi() {
   shown = shownBar = ""; lastWeather = -1; gen++; cues = []; told = new Set();
   $("boons").hidden = true; $("boons").classList.remove("chosen");
-  $("runbar").hidden = true; $("banner-tally").hidden = true; $("btn-again").hidden = true; $("btn-banner-maps").textContent = "Maps";
+  $("runbar").hidden = true;
   document.body.classList.remove("in-run");
 }
 export function hideRunUi() { $("boons").hidden = true; shown = ""; }
@@ -160,13 +153,9 @@ export function runRecord() {
 }
 export function recordRun(hud) {
   let best = runRecord();
-  const record = hud.wave > best.wave;
+  const record = hud.wave > best.wave && best.runs > 0;
   best = { wave: Math.max(best.wave, hud.wave), score: Math.max(best.score, hud.run.score), runs: best.runs + 1 };
-  localStorage.setItem("td.run.v1", JSON.stringify(best));
+  try { localStorage.setItem("td.run.v1", JSON.stringify(best)); } catch { /* storage is full or blocked */ }
   noteSaved();
-  $("banner-title").textContent = `Fell on wave ${hud.wave}`;
-  $("banner-tally").textContent = `Score ${hud.run.score}. ${record && best.runs > 1 ? "A new best!" : `Best: wave ${best.wave}.`}`;
-  $("banner-tally").hidden = false;
-  $("btn-again").hidden = false;
-  $("btn-banner-maps").textContent = "Menu";
+  return { ...best, record };
 }

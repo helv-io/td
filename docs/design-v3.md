@@ -1,6 +1,6 @@
 # TD v3 design
 
-TD v3 turns the game into a hand-painted medieval fantasy tower defense. This doc records what the best-loved games in the genre do well and how v3 applies it. `docs/DESIGN.md` describes v2, whose rules and renderer remain in the tree until the release milestone removes them.
+TD v3 turns the game into a hand-painted medieval fantasy tower defense. This doc records what the best-loved games in the genre do well and how v3 applies it.
 
 ## Rollout
 
@@ -13,9 +13,7 @@ TD v3 turns the game into a hand-painted medieval fantasy tower defense. This do
 | 5 | Sign in with Google, the progress store in the container, and sync across devices |
 | 6 | Audio, UI polish, removal of the v2 rules and renderer, v3.0.0 release |
 
-Each report closes with desktop and phone screenshots. Milestone 3 shows every map, generated maps, and a boon pick. Milestone 4 shows mode select, the overworld, a stage intro, the upgrade screen, an unlock reveal, and a Legendary battle. Milestone 5 shows the signed-out, sign-in, and synced states.
-
-All three maps run the v3 roster and battle rules in `battle.blood`.
+All six milestones are done. Each report closed with desktop and phone screenshots. Milestone 3 shows every map, generated maps, and a boon pick. Milestone 4 shows mode select, the overworld, a stage intro, the upgrade screen, an unlock reveal, and a Legendary battle. Milestone 5 shows the signed-out, sign-in, and synced states. Milestone 6 shows the title, settings, Quick Play, and the battle menu.
 
 ## What the best games do well
 
@@ -83,8 +81,8 @@ The compendium is open from the start so players can look up a counter before th
 - Waves are authored per map as groups with their own entrance, count, spacing, and delay.
 - A baseline threat curve tracks expected player spending. Each wave has a stress value, so the campaign climbs in a sawtooth: build up, spike, breather. `tools/gen_roster.py` pulls each authored wave toward that curve and keeps small per-wave corrections found by the simulation.
 - A new monster debuts alone or in a small group, then returns mixed with others two or three waves later.
-- The next wave's makeup is shown as portraits before it arrives. Arrows mark each entrance it will use, and chevrons trace the flight path when flyers are coming.
-- The first wave waits for the player. Later waves can be called early for bonus gold.
+- The next wave's makeup is shown as portraits before it arrives, and a tap on one names its counter. Arrows mark each entrance it will use, and chevrons trace the flight path when flyers are coming.
+- The first wave waits for the player. Later waves can be called early for bonus gold, which the horn shows beside a dial of the time left.
 
 ### Economy
 
@@ -414,17 +412,26 @@ The climb is steep because each top tier perk is large and outcomes swing sharpl
 Sign in with Google is optional. It opens from a portrait plaque on mode select, a button on the overworld, and Settings. The dialog shows what an account keeps, and once signed in, the state of sync and a ledger of the player's deeds. The spoils screen confirms that a battle was synced.
 
 - **Sign-in.** Google Identity Services runs in popup mode and loads only when the dialog opens. The browser posts the ID token to `/api/auth/google`. The server checks its RS256 signature against Google's published keys, its issuer, its audience, and its expiry, then sets an HttpOnly session cookie that renews with use.
-- **Storage.** One SQLite file on a Docker volume holds a record per Google `sub`. The record carries campaign progress and unlocks, Run records, Quick Play stars and wins, achievements, seen hints and compendium entries, and the settings for sound, screen shake, and Endless. Graphics quality and the "new" marks in the compendium stay on each device.
+- **Storage.** One SQLite file on a Docker volume holds a record per Google `sub`. The record carries campaign progress and unlocks, Run records, Quick Play stars and wins, achievements, seen hints and compendium entries, and the settings for sound, volume, screen shake, and Endless. Graphics quality and the "new" marks in the compendium stay on each device.
 - **Offline first.** The game always writes to `localStorage`. Changes go out a moment later, and again on reconnect, on return to the tab, and when moving between menus.
 - **Merge.** Each device remembers the copy it last shared with the server, and the server lays that device's changes over the current record (`web/merge3.js`). Stars and bests keep the higher value. Unlocks are unioned. Renown and tallies add up, so battles fought offline on two devices both count, while a first clear or a purchase made on both counts once. Settings take the newer change. A reset raises a generation counter, so an old device cannot bring erased progress back. Each request carries a sequence number and is applied once even if it is resent.
 - **Joining.** On first sign-in, guest progress on the device merges into the account. Settings the account already has win.
 - **Signing out** sends what is left and clears the account's progress from the device, so it cannot leak into another account. It returns on the next sign-in. If changes cannot be sent, the game asks first.
+- **Deleting.** Delete my data erases the account, its sessions, and its device records from the server at once. The device keeps its progress as guest progress. `/privacy` and `/terms` explain this in plain words.
 - **Signed-out play** is unchanged and stays on the device.
 - **Service.** `server/` is a small Node service with no dependencies, behind nginx in the same image under `/api/`. The service worker never touches `/api/`. Without `GOOGLE_CLIENT_ID` the service does not start and sign-in stays hidden. `README.md` lists the deployment settings.
 
-## Music for milestone 6
+## Interface
 
-The current tracks were written for the low-poly islands of v2, and one of them is a desert theme. Milestone 6 gives each cue below a slot and plays the nearest v2 track until its file arrives.
+Every screen shares one kit of walnut plaques, parchment panels, and brass-rimmed buttons. The title sets the crest in the open sky of a painted valley, with a separate painting for upright screens. Settings gathers sound, music and effects volume, screen shake, graphics, and achievements. Quick Play lays the three hero maps side by side. Each battle opens with a title card and has a menu to resume, change settings, restart, or leave, and every mode ends on the same kind of spoils panel.
+
+## Audio
+
+### Music
+
+`CUES` in `web/sound3.js` gives each cue below a slot. `tools/audio/import_music.py` installs the files. Until a cue has its file it borrows from a neighboring cue, and failing that from the nearest v2 track. `unlock` falls back on a sound effect.
+
+Loops crossfade. A loop that is left picks up where it stopped, except `boss`, which starts over. Campaign battles play their region's cue, and Legendary keeps its own theme through its dragons. `victory` and `defeat` replace the loop, and a run that sets a new best ends on `victory`. `unlock` plays over a lowered loop. The loop also steps back under menus and the biggest sounds.
 
 Generate every cue as instrumental music with no vocals. Lengths are for the generated take. Loops are cut on the beat afterwards, so they should hold one tempo and steady energy from start to end. Deliver `.ogg` (Opus) and `.m4a` (AAC), loops near -16 LUFS and stingers near -14 LUFS.
 
@@ -439,9 +446,15 @@ Generate every cue as instrumental music with no vocals. Lengths are for the gen
 | `run` | Run mode battles | 120 s loop | 120 BPM, A minor | instrumental, no vocals, restless medieval roguelike adventure music, galloping fiddle and mandolin ostinato, shawm melody, hand percussion and war drums, mysterious journey into unknown wilds, sly and driving, steady tempo, consistent energy throughout, no breakdown, no fade out |
 | `boss` | Dragon waves | 90 s loop | 138 BPM, C minor | instrumental, no vocals, ferocious medieval orchestral dragon battle, pounding war drums and timpani, blaring low brass, frantic strings, wordless choir stabs, fire and fury, steady fast tempo, consistent energy throughout, no breakdown, no fade out |
 | `legendary` | Legendary gauntlet | 120 s loop | 128 BPM, B minor | instrumental, no vocals, epic dark medieval orchestral last stand, relentless string ostinato, massive war drums, heroic yet desperate brass theme, tolling bells, wordless choir, blood red dusk over the final siege, steady tempo, consistent energy throughout, no breakdown, no fade out |
-| `victory` | Battle won | 10 s stinger | 110 BPM, D major | instrumental, no vocals, short triumphant medieval victory fanfare, herald trumpets and horns, snare roll, lute strum, joyful final chord |
+| `victory` | Battle won, or a new best run | 10 s stinger | 110 BPM, D major | instrumental, no vocals, short triumphant medieval victory fanfare, herald trumpets and horns, snare roll, lute strum, joyful final chord |
 | `defeat` | Battle lost | 10 s stinger | 60 BPM, D minor | instrumental, no vocals, short somber medieval defeat lament, solo cello and mournful horn, slow descending phrase, single low drum |
 | `unlock` | Unlock reveal | 10 s stinger | 100 BPM, G major | instrumental, no vocals, short magical medieval reward reveal, rising harp glissando, shimmering bells, bright brass swell into a glorious chord |
+
+### Sound effects
+
+Nearly a hundred effects, most with several takes, are layered from CC0 recordings and synthesis and packed into one sprite sheet per format. Every tower family and specialization has its own firing and impact sound, arrows clank off plate, and each monster falls in its own way. Horns and war drums call waves, and a dragon's inhale warns of its attack. Quiet ambience for each land, rain, and gale sits under the music.
+
+Combat sounds come from the same events the renderer draws, panned across the view. The engine limits how often and how many times one sound plays, thins crowds, and keeps room for important sounds.
 
 ## Art direction
 
@@ -462,7 +475,7 @@ Storybook gouache with chunky, slightly exaggerated proportions, seen from a ste
 | Horde | `#5d6b1a` `#8e1717` `#ecd8b5` |
 | UI | walnut `#2a170c`, brass `#c99a45`, cream text `#fbe9c0` |
 
-- **UI.** Painted walnut plaques, brass and iron rims, parchment panels. Grenze, a sturdy roman with blackletter roots, sets all HUD text.
+- **UI.** Painted walnut plaques, brass and iron rims, parchment panels. Grenze, a sturdy roman with blackletter roots, sets all text.
 - **Camera.** The default view shows the painting exactly. Drag pans, pinch or wheel zooms, and two-finger or right drag tilts within a narrow range. Portrait phones open zoomed on the entrance half of the map, and painted forest above and below fills the screen.
 
 ## Pipeline
@@ -477,6 +490,7 @@ Storybook gouache with chunky, slightly exaggerated proportions, seen from a ste
 8. `balance.blood` holds the commander that plays maps headlessly. `sweep.blood` measures win rates with `blood run --release main`.
 9. `tools/campdefs.py` and the measured tuning in `tools/camptune.json` compile to `camp_defs.blood` and `web/campdefs.js`. `campaign.blood` runs campaign battles, `career.blood` simulates careers, `web/camp3.js` draws the menus, and `web/progress3.js` stores progress. `tools/art/menu.py` prepares the menu art.
 10. `server/` verifies Google sign-ins and stores progress. `web/merge3.js` holds the merge rules for both sides, `web/sync3.js` syncs in the background, and `web/account3.js` draws the account dialog.
+11. `web/game.js` runs the frame loop and input, `web/menu3.js` builds the remaining menus, `web/sound3.js` chooses sounds, and `web/audio.js` plays them. `tools/art/brand.py` prepares the title art, logo, icons, and share image.
 
 ## Sources
 

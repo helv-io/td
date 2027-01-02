@@ -4,7 +4,7 @@
 // sent when the connection returns.
 import { ROSTER_TOWERS, ROSTER_FOES } from "./roster.js";
 import * as P from "./progress3.js";
-import { SCHEMA, MAP_KEYS, ACHIEVEMENTS, HINTS, SETTINGS, cleanDoc, merge, sameDoc, hasProgress } from "./merge3.js";
+import { SCHEMA, MAP_KEYS, ACHIEVEMENTS, HINTS, SETTINGS, isLevel, cleanDoc, merge, sameDoc, hasProgress } from "./merge3.js";
 
 const LINK_KEY = "td.sync.v1", CONFIG_KEY = "td.sync.config", STAMP_KEY = "td.stamps.v1";
 const RUN_KEY = "td.run.v1", BOOK_KEY = "td.compendium.v3";
@@ -17,15 +17,19 @@ const getJSON = (k) => { try { return JSON.parse(get(k)); } catch { return null;
 const putJSON = (k, v) => put(k, v == null ? null : JSON.stringify(v));
 
 // ---------- settings ----------
+const stored = (name, v) => (isLevel(name) ? String(v) : v ? "1" : "0");
 export function setting(name) {
   const v = get(`td.${name}`);
-  return v == null ? SETTINGS[name] : v === "1";
+  if (v == null) return SETTINGS[name];
+  if (!isLevel(name)) return v === "1";
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : SETTINGS[name];
 }
 export function setSetting(name, on) {
   if (get(`td.${name}`) != null && setting(name) === on) return;
   const stamps = getJSON(STAMP_KEY) || {};
   stamps[name] = Math.max(Date.now(), (stamps[name] || 0) + 1);
-  put(`td.${name}`, on ? "1" : "0");
+  put(`td.${name}`, stored(name, on));
   putJSON(STAMP_KEY, stamps);
   P.noteSaved();
 }
@@ -63,7 +67,7 @@ function writeLocal(d, { keepFresh = true } = {}) {
   const stamps = {};
   for (const k of Object.keys(SETTINGS)) {
     const s = d.settings[k];
-    put(`td.${k}`, s ? (s.on ? "1" : "0") : null);
+    put(`td.${k}`, s ? stored(k, s.on) : null);
     if (s?.at) stamps[k] = s.at;
   }
   putJSON(STAMP_KEY, Object.keys(stamps).length ? stamps : null);
@@ -285,6 +289,31 @@ export async function signOut(force = false) {
   H.applied();
   changed();
   return true;
+}
+
+// Erases the account from the server and signs this device out. The progress
+// stays here as guest progress. Returns "" or the reason it failed.
+export async function deleteAccount() {
+  clearTimeout(timer);
+  if (running) await running;
+  try {
+    await exclusive(async () => {
+      const l = readLink();
+      if (!l) return;
+      try { await api("/api/account/delete", { account: l.user.id }); } catch (err) {
+        if (err.status === 401 || err.code === "other_account") { writeLink({ ...l, expired: true }); throw new Failure(401, "expired"); }
+        throw err;
+      }
+      writeLink(null);
+    });
+  } catch (err) {
+    changed();
+    return err.code || "error";
+  }
+  trouble = ""; retry = 0; joined = null;
+  clearTimeout(timer);
+  changed();
+  return "";
 }
 
 // ---------- start ----------

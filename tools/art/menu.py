@@ -17,7 +17,7 @@ PAINTINGS = {  # source: (name, width, quality)
     "armory-bg": ("armory", 1280, 80), "reveal-bg": ("reveal", 1280, 82), "legend-art": ("legend", 1280, 84),
     "chronicle": ("chronicle", 720, 84),
 }
-SMALL = {"star", "renown", "lock", "heroic", "iron", "crown", "back", "gear", "armory", "boss", "dice", "map", "laurel", "shield", "key", "dove", "quill"}
+SMALL = {"star", "renown", "lock", "heroic", "iron", "crown", "back", "gear", "armory", "boss", "dice", "map", "laurel", "shield", "key", "dove", "quill", "lute", "herald", "letter", "again", "lens", "easel"}
 SKIP = {"horn", "walls", "spoils", "sign"}
 
 

@@ -121,6 +121,15 @@ export function createApp({ clientId = "", store = null, verifyToken = null, ses
       setCookie(req, res, "");
       return { ok: true };
     },
+    "POST /api/account/delete": async (req, res) => {
+      const sub = signedIn(req, res);
+      syncs(sub);
+      const { account } = await readBody(req);
+      if (account !== accountId(sub)) throw new HttpError(409, "other_account");
+      store.forget(sub);
+      setCookie(req, res, "");
+      return { ok: true };
+    },
     "POST /api/sync": async (req, res) => {
       const sub = signedIn(req, res);
       syncs(sub);

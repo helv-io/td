@@ -1,11 +1,11 @@
-// Painted 2.5D battlefield renderer. Implements the same surface as the
-// legacy Board in render3d.js so game.js can drive either.
+// WebGL2 renderer for the painted battlefield. game.js drives it through
+// board.js.
 import { Batch, program, texture } from "./gl2d.js";
 import { PAINTED_MAPS, loadAtlas, loadImage, mapUrl } from "./art3.js";
 import { battle } from "./battle3.js";
 import { field } from "./field3.js";
 
-const SPAN = 1.02; // legacy camera units per tile, kept for game.js
+const SPAN = 1.02; // camera units per tile, as game.js measures them
 const BASE_DIST = 20;
 const BASE_PITCH = 0.9;
 const MAX_LIGHTS = 16;
@@ -145,7 +145,7 @@ function glyphCanvas() {
   const c = document.createElement("canvas");
   c.width = 64 * GLYPHS.length; c.height = 80;
   const ctx = c.getContext("2d");
-  ctx.font = "800 64px Grenze, Nunito, serif";
+  ctx.font = "800 64px Grenze, serif";
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
   ctx.lineJoin = "round";
   [...GLYPHS].forEach((ch, i) => {
@@ -160,7 +160,6 @@ function glyphCanvas() {
 export class PaintedBoard {
   constructor(canvas) {
     this.canvas = canvas;
-    this.painted = true;
     const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, premultipliedAlpha: true, powerPreference: "high-performance" });
     if (!gl) throw new Error("WebGL2 unavailable");
     this.gl = gl;
@@ -175,7 +174,6 @@ export class PaintedBoard {
     this.st = { r: 1, g: 1, b: 1, a: 1, flash: 0, add: 0, frost: 0, sil: 0 };
     this.goal = { yaw: 0, pitch: BASE_PITCH, dist: BASE_DIST, tx: 8, tz: 4.5 };
     this.cam = { ...this.goal };
-    this.camera = { position: { x: 8, y: 10, z: 4.5 } };
     this.vel = { tx: 0, tz: 0 };
     this.dragging = false;
     this.userZoomed = false;
@@ -223,7 +221,7 @@ export class PaintedBoard {
   }
 
   // ---------- setup ----------
-  async buildMap(tiles, map, layout) {
+  async buildMap(map, layout) {
     await this.ready;
     this.reset();
     const maxTex = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE);
@@ -352,14 +350,13 @@ export class PaintedBoard {
   }
 
   nudgePan(dx, dz) { this.goal.tx += dx; this.goal.tz += dz; this.clampTarget(); }
-  snapCamera() { Object.assign(this.cam, this.goal); this.syncLegacyCam(); }
-  panWorld(dx, dz) { this.goal.tx += dx; this.goal.tz += dz; this.clampTarget(); this.cam.tx = this.goal.tx; this.cam.tz = this.goal.tz; this.syncLegacyCam(); }
+  snapCamera() { Object.assign(this.cam, this.goal); }
+  panWorld(dx, dz) { this.goal.tx += dx; this.goal.tz += dz; this.clampTarget(); this.cam.tx = this.goal.tx; this.cam.tz = this.goal.tz; }
   fling(vx, vz) {
     if (this.reduced) return;
     const s = Math.hypot(vx, vz), c = s > 18 ? 18 / s : 1;
     this.vel.tx = vx * c; this.vel.tz = vz * c;
   }
-  syncLegacyCam() { this.camera.position.x = this.cam.tx; this.camera.position.z = this.cam.tz; }
 
   updateCamera(dt) {
     if (!this.dragging && Math.hypot(this.vel.tx, this.vel.tz) > 0.02) {
@@ -370,7 +367,6 @@ export class PaintedBoard {
     }
     const t = this.dragging ? 1 : 1 - Math.pow(0.0008, dt);
     for (const key of ["pitch", "dist", "tx", "tz"]) this.cam[key] += (this.goal[key] - this.cam[key]) * t;
-    this.syncLegacyCam();
     this.shakeX = this.shakeY = 0;
     if (this.shakeEnabled && this.shake > 0.002 && this.shakeAge < 0.25) {
       this.shakeAge += dt;
@@ -436,11 +432,20 @@ export class PaintedBoard {
     return { x: this.sx(c.x + fx) + r.left, y: this.sy(c.y + fy) + r.top };
   }
 
+  // How a sound at a point of the simulation reaches the listener: panned
+  // across the view and quieter outside it.
+  hear(x, y) {
+    this.prep();
+    const c = 1 / this.def.scale;
+    const u = (this.sx(x * c) - this.W / 2) / (this.W / 2), v = (this.sy(y * c) - this.H / 2) / (this.H / 2);
+    const out = Math.max(0, Math.abs(u) - 1, Math.abs(v) - 1);
+    return { pan: clamp(u, -1, 1) * 0.6, vol: Math.max(0.35, 1 - out * 0.6) };
+  }
+
   // ---------- marks ----------
   markPlot(col, row) { this.clearMarks(); this.marked = this.plotByCell.get(col + row * 16) || null; }
   clearMarks() { this.marked = null; this.rangeKey = ""; this.ghost = null; this.range = null; this.buildOn = false; }
   setBuildGrid(on) { this.buildOn = !!on; }
-  syncBuildGrid() {}
   showRange(col, row, range) {
     const c = this.cellCenter(col, row);
     this.range = { x: c.x, y: c.y, r: range / this.def.scale, born: this.range ? this.range.born : this.time };

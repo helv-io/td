@@ -14,8 +14,9 @@ export const SCHEMA = 1;
 export const MAP_KEYS = ["greenvale", "ironridge", "frostmere"];
 export const ACHIEVEMENTS = ["tower", "hold", "stars", "meteor", "guard", "endless", "book"];
 export const HINTS = ["hint", "rangehint"];
-// Synced settings and their defaults.
-export const SETTINGS = { shake: true, endless: false, sound: true };
+// Synced settings and their defaults. A number is a level from 0 to 100.
+export const SETTINGS = { shake: true, endless: false, sound: true, music: 60, effects: 80 };
+export const isLevel = (k) => typeof SETTINGS[k] === "number";
 
 const FLAGS = [...ACHIEVEMENTS, ...HINTS];
 const QUICK = MAP_KEYS.flatMap((m) => [0, 1, 2].map((d) => `${m}.${d}`));
@@ -50,7 +51,7 @@ export function cleanDoc(raw) {
   const settings = {};
   for (const k of Object.keys(SETTINGS)) {
     const s = obj(set[k]);
-    if (typeof s.on === "boolean") settings[k] = { on: s.on, at: count(s.at, 8.64e15) };
+    if (isLevel(k) ? Number.isFinite(s.on) : typeof s.on === "boolean") settings[k] = { on: isLevel(k) ? count(Math.round(s.on), 100) : s.on, at: count(s.at, 8.64e15) };
   }
   return {
     v: SCHEMA,

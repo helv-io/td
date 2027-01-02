@@ -1,38 +1,23 @@
-// Chooses the renderer for each map: the painted v3 battlefield where one
-// exists, the legacy 3D island elsewhere. Each renderer owns a canvas.
-import { PAINTED_MAPS, ENEMY_ART, loadAtlas, loadImage, mapUrl, towerIconUrl } from "./art3.js";
+// The battlefield as the game sees it. The renderer loads with the first
+// battle, so the menus open without it.
+import { ENEMY_ART, loadAtlas, loadImage, mapUrl } from "./art3.js";
 import { drawTower2d, towerBounds } from "./rig3.js";
 import { poses } from "./anim3.js";
-import { GEN_MAP } from "./wire3.js";
-
-export const isPainted = (map) => !!PAINTED_MAPS[map] || (map >= GEN_MAP && map < 1000);
-
-let legacy = null;
-const loadLegacy = () => (legacy ||= import("./render3d.js"));
 
 export class Board {
   constructor(canvas) {
-    this.legacyCanvas = canvas;
-    this.paintedCanvas = document.createElement("canvas");
-    this.paintedCanvas.id = "view-painted";
-    this.paintedCanvas.className = "view";
-    this.paintedCanvas.hidden = true;
-    canvas.after(this.paintedCanvas);
-    this.canvases = [canvas, this.paintedCanvas];
+    this.canvas = canvas;
     this.impl = null;
-    this.paintedImpl = null;
-    this.legacyImpl = null;
     this.idle = { goal: { yaw: 0, pitch: 0.8, dist: 20, tx: 8, tz: 5 }, vel: { tx: 0, tz: 0 } };
-    this.quality = matchMedia("(max-width: 820px)").matches ? "medium" : "high";
+    this.chosenQuality = "";
     this._shake = true;
     this.ready = loadAtlas().catch(() => null);
   }
 
   get active() { return this.impl || this.idle; }
-  get painted() { return !!this.impl?.painted; }
+  get quality() { return this.chosenQuality || this.impl?.quality || "high"; }
   get goal() { return this.active.goal; }
   get vel() { return this.active.vel; }
-  get camera() { return this.impl?.camera; }
   get fps() { return this.impl?.fps || 60; }
   get dragging() { return this.active.dragging; }
   set dragging(v) { this.active.dragging = v; }
@@ -42,52 +27,35 @@ export class Board {
   set rangeKey(v) { this.active.rangeKey = v; }
   get shakeEnabled() { return this._shake; }
   set shakeEnabled(v) { this._shake = v; if (this.impl) this.impl.shakeEnabled = v; }
-  set pitch(v) { if (this.impl) this.impl.pitch = v; }
 
-  async buildMap(tiles, map, layout) {
-    let impl;
-    if (isPainted(map) && layout) {
-      if (!this.paintedImpl) {
-        const { PaintedBoard } = await import("./painted.js");
-        this.paintedImpl = new PaintedBoard(this.paintedCanvas);
-        this.paintedImpl.onBoss = this._onBoss;
-        this.paintedImpl.onCue = this._onCue;
-        if (this.chosenQuality) { this.paintedImpl.userQuality = true; this.paintedImpl.setQuality(this.chosenQuality); }
-      }
-      impl = this.paintedImpl;
-    } else {
-      if (!this.legacyImpl) {
-        const { Board: Legacy } = await loadLegacy();
-        this.legacyCanvas.hidden = false;
-        this.legacyImpl = new Legacy(this.legacyCanvas);
-        await this.legacyImpl.ready;
-        if (this.chosenQuality) this.legacyImpl.setQuality(this.chosenQuality);
-      }
-      impl = this.legacyImpl;
+  async buildMap(map, layout) {
+    if (!this.impl) {
+      const { PaintedBoard } = await import("./painted.js");
+      this.canvas.hidden = false;
+      const impl = (this.impl = new PaintedBoard(this.canvas));
+      impl.onBoss = this._onBoss;
+      impl.onCue = this._onCue;
+      impl.shakeEnabled = this._shake;
+      if (this.chosenQuality) { impl.userQuality = true; impl.setQuality(this.chosenQuality); }
     }
-    this.impl = impl;
-    impl.shakeEnabled = this._shake;
-    this.paintedCanvas.hidden = !impl.painted;
-    this.legacyCanvas.hidden = !!impl.painted;
-    impl.resize();
-    await impl.buildMap(tiles, map, layout);
+    this.canvas.hidden = false;
+    this.impl.resize();
+    await this.impl.buildMap(map, layout);
   }
 
-  snapDusk() { if (this.painted) { this.impl.dusk = this.impl.duskGoal; this.impl.snapField(); } }
+  snapDusk() { if (this.impl) { this.impl.dusk = this.impl.duskGoal; this.impl.snapField(); } }
 
-  set rallying(v) { if (this.paintedImpl) this.paintedImpl.rallying = v; }
-  set onCue(fn) { this._onCue = fn; if (this.paintedImpl) this.paintedImpl.onCue = fn; }
-  set onBoss(fn) { this._onBoss = fn; if (this.paintedImpl) this.paintedImpl.onBoss = fn; }
+  set rallying(v) { if (this.impl) this.impl.rallying = v; }
+  set onCue(fn) { this._onCue = fn; if (this.impl) this.impl.onCue = fn; }
+  set onBoss(fn) { this._onBoss = fn; if (this.impl) this.impl.onBoss = fn; }
 
   setQuality(q) {
-    this.quality = this.chosenQuality = q;
-    if (this.paintedImpl) this.paintedImpl.userQuality = true;
-    this.paintedImpl?.setQuality(q);
-    this.legacyImpl?.setQuality(q);
+    this.chosenQuality = q;
+    if (this.impl) { this.impl.userQuality = true; this.impl.setQuality(q); }
   }
 
   setHud(hud) {
-    if (!this.painted) return;
+    if (!this.impl) return;
     this.impl.paused = !!hud.paused || hud.phase !== 0;
     this.impl.speed = hud.speed || 1;
     if (hud.quest) this.impl.setWave(hud.wave, hud.maxWave, hud.quest.variant === 3 ? 0.45 : 0);
@@ -98,20 +66,13 @@ export class Board {
 }
 
 for (const name of ["sync", "render", "resize", "clampTarget", "nudgePan", "snapCamera", "panWorld", "fling", "groundWorld",
-  "groundHit", "screenOf", "clearMarks", "setBuildGrid", "syncBuildGrid", "showRange", "setGhost", "setShake", "hoverAt", "meteor", "markPlot"]) {
+  "groundHit", "screenOf", "clearMarks", "setBuildGrid", "showRange", "setGhost", "setShake", "hoverAt", "meteor", "markPlot", "hear"]) {
   Board.prototype[name] = function (...args) { return this.impl?.[name]?.(...args); };
 }
 
-export async function towerIcon(kind, painted) {
-  if (painted) return towerIconUrl(kind);
-  return (await loadLegacy()).towerIcon(kind);
-}
-
-export async function portrait(canvas, kind, isEnemy, painted, level = 2) {
-  // a canvas that held a WebGL context cannot take a 2D one, or the reverse
+export async function portrait(canvas, kind, isEnemy, level = 2) {
   const fresh = canvas.cloneNode(false);
   canvas.replaceWith(fresh);
-  if (!painted) { fresh.width = fresh.height = 280; return (await loadLegacy()).portrait(fresh, kind, isEnemy); }
   fresh.width = fresh.height = 480;
   const [atlas, bg] = await Promise.all([loadAtlas(), loadImage(mapUrl(0, true))]);
   const { image, sprites } = atlas;

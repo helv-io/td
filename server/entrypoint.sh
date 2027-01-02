@@ -29,12 +29,19 @@ fi
 
 run_as=""
 if [ "$(id -u)" = 0 ]; then
-  # the service runs unprivileged and owns its data
+  # The service runs unprivileged and owns its data. A bind-mounted host
+  # directory usually starts out owned by root, so it is handed over here.
   chown td:td "$DATA_DIR" 2>/dev/null || true
+  chmod u+rwx "$DATA_DIR" 2>/dev/null || true
   for f in "$DATA_DIR"/td.sqlite*; do
-    if [ -e "$f" ]; then chown td:td "$f" 2>/dev/null || true; fi
+    if [ -e "$f" ]; then chown td:td "$f" 2>/dev/null || true; chmod u+rw "$f" 2>/dev/null || true; fi
   done
   run_as="setpriv --reuid=td --regid=td --clear-groups"
+  if ! $run_as sh -c 'p="$1/.td-probe"; : > "$p" && rm -f "$p" && { [ ! -e "$1/td.sqlite" ] || [ -w "$1/td.sqlite" ]; }' _ "$DATA_DIR" 2>/dev/null; then
+    # some mounts refuse a change of owner
+    echo "td: warning: $DATA_DIR cannot be handed to the td user, so the progress service runs as root" >&2
+    run_as=""
+  fi
 fi
 
 cat > "$conf" <<'EOF'

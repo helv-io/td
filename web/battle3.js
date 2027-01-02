@@ -68,7 +68,7 @@ export const battle = {
 
   // ---------- simulation sync ----------
   sync(world, dt) {
-    if (!this.S || !this.path.length || !world.v3) return;
+    if (!this.S || !this.path.length) return;
     const k = this.k2c, c = 1 / this.def.scale;
     const simDt = this.paused ? 0 : dt * (this.speed || 1);
     this.simDt = simDt;

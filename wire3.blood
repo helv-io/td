@@ -1,8 +1,23 @@
 namespace td
 
-// Wire format for v3 battles. The leading sections match the legacy layout in
-// world.blood and render.blood; a v3 extension follows them. web/wire3.js
-// reads it back.
+// Wire format for battles. web/wire3.js reads it back.
+
+priv fn w_u8(mut b: Vec<u8>, v: u8) { b.push(v) }
+
+priv fn w_u16(mut b: Vec<u8>, v: u16) {
+    b.push((v & 255).to_u8())
+    b.push((v >> 8).to_u8())
+}
+
+priv fn w_u32(mut b: Vec<u8>, v: u32) {
+    b.push((v & 255).to_u8())
+    b.push(((v >> 8) & 255).to_u8())
+    b.push(((v >> 16) & 255).to_u8())
+    b.push(((v >> 24) & 255).to_u8())
+}
+
+priv fn w_f32(mut b: Vec<u8>, v: f32) { w_u32(mut b, v.to_bits()) }
+
 
 priv fn foe_flags(f: Foe) -> u8 {
     let m: u8 = 0
@@ -16,11 +31,10 @@ priv fn foe_flags(f: Foe) -> u8 {
     m
 }
 
-pub fn v3_world(mut g: Game) {
+pub fn build_world(mut g: Game) {
     g.draw.clear()
-    w_u32(mut g.draw, 827802708)
+    w_u32(mut g.draw, 861357140)
     w_u32(mut g.draw, g.map_id)
-    for t in g.tiles { w_u8(mut g.draw, t) }
     w_u16(mut g.draw, v3_living(g).to_u16())
     for i in 0..g.b.foes.len() {
         let f = g.b.foes[i]
@@ -66,7 +80,6 @@ pub fn v3_world(mut g: Game) {
         w_f32(mut g.draw, b.tx / TILE)
         w_f32(mut g.draw, b.ty / TILE)
     }
-    w_u16(mut g.draw, 0)
     n = 0
     for f in g.floats {
         if f.alive { n += 1 }
@@ -80,7 +93,6 @@ pub fn v3_world(mut g: Game) {
         w_u32(mut g.draw, f.value.to_u32())
         w_f32(mut g.draw, f.life)
     }
-    w_u8(mut g.draw, 3)
     w_u32(mut g.draw, if g.b.run.on && (g.b.layout.len() > 0 || !g.b.q.on) { (g.b.run.seed & 0xFFFFFFFFu64).to_u32() } else { 0 })
     w_u16(mut g.draw, g.path_x.len().to_u16())
     for i in 0..g.path_x.len() {
@@ -183,7 +195,7 @@ pub fn v3_world(mut g: Game) {
     }
 }
 
-pub fn v3_hud(mut g: Game) {
+pub fn build_hud(mut g: Game) {
     g.hud.clear()
     w_u32(mut g.hud, g.gold)
     w_u32(mut g.hud, g.lives)
@@ -204,7 +216,6 @@ pub fn v3_hud(mut g: Game) {
     w_u32(mut g.hud, g.kills)
     w_u32(mut g.hud, g.leaked)
     w_f32(mut g.hud, g.shake)
-    for _ in 0..6 { w_u8(mut g.hud, 0) }
     let sel = selected(g)
     let k = if sel >= 0 { g.b.keeps[sel.to_u64()] } else { Keep {} }
     let def = quest_def(g, k.kind, k.level)
@@ -222,7 +233,6 @@ pub fn v3_hud(mut g: Game) {
     } else {
         w_u8(mut g.hud, 0)
     }
-    for i in 0..5 { w_u32(mut g.hud, keep_def(i.to_u8(), 0).cost) }
     w_u8(mut g.hud, V3_TOWERS)
     for i in 0..V3_TOWERS { w_u32(mut g.hud, v3_cost(g, i, 0)) }
     w_u8(mut g.hud, V3_FOES)

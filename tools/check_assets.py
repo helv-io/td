@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Stdlib checks for shipped assets: precache entries exist, painted art is
-precached, generated sources are current, and game copy has no long dashes."""
+"""Stdlib checks for shipped assets: the precache list is current, referenced
+art and sound exist, generated sources are current, and game copy has no long
+dashes."""
 import glob, json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "web")
 sys.path.insert(0, os.path.join(ROOT, "tools", "art"))
+sys.path.insert(0, os.path.join(ROOT, "tools", "audio"))
 sys.dont_write_bytecode = True
 import campdefs  # noqa: E402
 import gen_layout  # noqa: E402
 import gen_roster  # noqa: E402
+import import_music  # noqa: E402
 import kitdefs  # noqa: E402
+import precache  # noqa: E402
 
 
 def read(path):
@@ -18,18 +22,59 @@ def read(path):
         return f.read()
 
 
+def check_audio(front):
+    errors = []
+    audio = os.path.join(WEB, "assets", "audio")
+    sound = read("web/sound3.js")
+    names = lambda table: re.findall(r'"(\w+)"', re.search(rf"export const {table} = \[(.*?)\];", sound, re.S).group(1))
+    both = lambda base: [f"missing {os.path.relpath(base, WEB)}.{e}" for e in ("ogg", "m4a") if not os.path.isfile(f"{base}.{e}")]
+
+    effects, loops = names("EFFECTS"), names("LOOPS")
+    asked = set(re.findall(r'sfx\??\.?\("(\w+)"', front))
+    asked |= set(re.findall(r': "(\w+)"', re.search(r"const ACT_SOUND = \{(.*?)\};", front, re.S).group(1)))
+    asked |= set(re.findall(r'\}, "(\w+)"\);', read("web/game.js")))
+    errors += [f"sound effect {n} is not in EFFECTS in web/sound3.js" for n in sorted(asked - set(effects))]
+    if os.path.isfile(f"{audio}/fx/sfx.json"):
+        bank = json.loads(read("web/assets/audio/fx/sfx.json"))
+        errors += both(f"{audio}/fx/sfx") + both(f"{audio}/fx/amb")
+        errors += [f"sfx.json lacks effect {n}" for n in effects if not bank["cues"].get(n, {}).get("clips")]
+        errors += [f"sfx.json lacks loop {n}" for n in loops if n not in bank.get("loops", {})]
+        errors += [f"sfx.json holds unused effect {n}" for n in bank["cues"] if n not in effects]
+    else:
+        errors.append("missing web/assets/audio/fx/sfx.json")
+
+    music = json.loads(read("web/assets/audio/music/music.json"))
+    table = import_music.cues()
+    if len(table) != 12:
+        errors.append("could not read the twelve cues of CUES in web/sound3.js")
+    errors += [f"music.json lists unknown cue {n}" for n in music["cues"] if n not in table]
+    for n, (_, kin, old) in table.items():
+        if n in music["cues"]:
+            errors += both(f"{audio}/music/{n}")
+        elif os.path.exists(f"{audio}/music/{n}.ogg"):
+            errors.append(f"music cue {n} is not in music.json: run python3 tools/audio/import_music.py")
+        elif old and not any(k in music["cues"] for k in kin):
+            if old not in music["old"]:
+                errors.append(f"music cue {n} has nothing to play")
+            errors += both(f"{audio}/fallback/{old}")
+    return errors
+
+
 def main():
     errors = []
     sw = read("web/sw.js")
-    listed = re.findall(r'"(/[^"]*)"', sw[sw.index("PRECACHE"):sw.index("];")])
-    for url in listed:
-        if url not in ("/", "/td.wasm") and not os.path.isfile(WEB + url):
-            errors.append(f"sw.js precaches missing file {url}")
-    for pattern in ("assets/v3/**/*.*", "ui/v3/**/*.*", "*.js"):
-        for path in glob.glob(os.path.join(WEB, pattern), recursive=True):
-            url = "/" + os.path.relpath(path, WEB)
-            if url not in listed:
-                errors.append(f"{url} is not precached in sw.js")
+    if precache.render(sw) != sw:
+        errors.append("the precache list in web/sw.js is stale: run python3 tools/precache.py")
+
+    pages = [os.path.relpath(p, ROOT) for p in sorted(glob.glob(os.path.join(WEB, "*.js")) + glob.glob(os.path.join(WEB, "*.html")))]
+    front = "".join(read(p) for p in pages if p != "web/sw.js") + read("web/styles.css") + read("web/legal.css")
+    used = set(re.findall(r'(/(?:assets|ui|icons|fonts)/[\w/.-]+\.(?:webp|png|jpg|json|woff2))', front))
+    used |= set(re.findall(r'"src": "([^"]+)"', read("web/manifest.webmanifest")))
+    errors += [f"missing file {u}" for u in sorted(used) if not os.path.isfile(WEB + u)]
+
+    version = re.search(r'version: "([\d.]+)"', read("package.blood")).group(1)
+    if f'VERSION = "{version}"' not in read("web/menu3.js") or f'VERSION = "td-v{version}' not in sw:
+        errors.append(f"VERSION in web/menu3.js and web/sw.js must match {version} in package.blood")
 
     sprites = json.loads(read("web/assets/v3/atlas.json"))["sprites"]
     art = read("web/art3.js")
@@ -55,17 +100,18 @@ def main():
     errors += [f"missing boon icon {b[1]}" for b in kitdefs.BOONS if not os.path.isfile(f"{WEB}/ui/v3/boons/{b[1]}.webp")]
     errors += [f"missing weather icon {w[0]}" for w in kitdefs.WEATHER[1:] if not os.path.isfile(f"{WEB}/ui/v3/weather-{w[0]}.webp")]
 
-    camp = read("web/camp3.js") + read("web/account3.js")
+    camp = read("web/camp3.js") + read("web/account3.js") + read("web/menu3.js")
     icons = {u["key"] for u in campdefs.UPGRADES if not u["branch"]}
     icons |= set(re.findall(r'ic\("([\w-]+)"\)', camp)) | set(re.findall(r'icon: "([\w-]+)"', camp))
+    for pair in re.findall(r'ic\([^()"]*\? "([\w-]+)" : "([\w-]+)"\)', camp):
+        icons |= set(pair)
     errors += [f"missing campaign icon {k}" for k in sorted(icons) if not os.path.isfile(f"{WEB}/ui/v3/camp/{k}.webp")]
     errors += [f"missing stage art {s['key']}" for s in campdefs.STAGES if not os.path.isfile(f"{WEB}/assets/v3/realm/stages/{s['key']}.webp")]
-    errors += [f"missing menu art {u}" for u in sorted(set(re.findall(r'(/assets/v3/realm/[\w-]+\.webp)', camp + read("web/styles.css")))) if not os.path.isfile(WEB + u)]
 
     shared = read("web/merge3.js")
     listed_ach = re.findall(r'"(\w+)"', re.search(r"ACHIEVEMENTS = \[(.*?)\]", shared).group(1))
-    if listed_ach != re.findall(r'\{ id: "(\w+)", label:', read("web/game.js")):
-        errors.append("ACHIEVEMENTS in web/merge3.js and web/game.js differ")
+    if listed_ach != re.findall(r'\{ id: "(\w+)", label:', read("web/menu3.js")):
+        errors.append("ACHIEVEMENTS in web/merge3.js and DEEDS in web/menu3.js differ")
     if re.findall(r'"(\w+)"', re.search(r"MAP_KEYS = \[(.*?)\]", shared).group(1)) != re.findall(r'id: "(\w+)"', art):
         errors.append("MAP_KEYS in web/merge3.js and the maps in web/art3.js differ")
 
@@ -77,6 +123,12 @@ def main():
     if (const("METEOR_CD"), const("METEOR_CD") / const("COMETS_HASTE"), const("AEGIS_CD"), const("AEGIS_WARD")) != (45, 36, 30, 15):
         errors.append("spell timings in campaign.blood changed: update meteorWait and paintSpells in web/camp3.js")
 
+    battle = read("battle.blood")
+    if "V3_BREAK: f32 = 14.0" not in battle or "(g.countdown * 2.0)" not in battle:
+        errors.append("the early call bonus in battle.blood changed: update paintWave in web/game.js")
+
+    errors += check_audio(front)
+
     if gen_layout.render() != read("layouts.blood"):
         errors.append("layouts.blood is stale: run python3 tools/art/gen_layout.py")
 
@@ -84,8 +136,7 @@ def main():
         if render() != read(path):
             errors.append(f"{path} is stale: run python3 tools/gen_roster.py")
 
-    for path in glob.glob(os.path.join(WEB, "*.js")) + [os.path.join(WEB, "index.html")]:
-        rel = os.path.relpath(path, ROOT)
+    for rel in pages:
         if re.search("[\u2013\u2014]", read(rel)):
             errors.append(f"{rel} contains an em or en dash")
 

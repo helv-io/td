@@ -1,5 +1,4 @@
-// Map previews. Painted maps draw on a 2D canvas; legacy maps fall through
-// to the 3D MapPreview, which loads only when one of them is shown.
+// Live previews of the hero maps for Quick Play, drawn on a 2D canvas.
 import { PAINTED_MAPS, TOWER_ART, ENEMY_ART, loadAtlas, loadImage, mapUrl } from "./art3.js";
 import { drawTower2d } from "./rig3.js";
 
@@ -9,20 +8,11 @@ export class Previews {
   constructor() {
     this.maps = [];
     this.simKind = -1;
-    this.legacy = null;
     this.still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
 
-  async load(map, tiles, layout) {
+  async load(map, layout) {
     if (this.maps[map]) return this.maps[map];
-    if (!PAINTED_MAPS[map] || !layout) {
-      if (!this.legacy) {
-        const { MapPreview } = await import("./preview.js");
-        this.legacy ||= new MapPreview();
-      }
-      this.maps[map] = await this.legacy.load(map, tiles);
-      return this.maps[map];
-    }
     const def = PAINTED_MAPS[map];
     const [atlas, img] = await Promise.all([loadAtlas(), loadImage(mapUrl(map, true))]);
     const k = 64 / def.scale;
@@ -37,7 +27,7 @@ export class Previews {
     });
     const path = lanes[0], d = path.len;
     const plots = layout.plots.map((p) => ({ col: p.col, row: p.row, x: p.x * k, y: p.y * k }));
-    this.maps[map] = { painted: true, def, atlas, img, path, lanes, len: d, plots, yaw: 0, pitch: 0.8, dist: 18.5, t: 0, sims: [], draft: null, walkers: [] };
+    this.maps[map] = { def, atlas, img, path, lanes, len: d, plots, yaw: 0, pitch: 0.8, dist: 18.5, t: 0, sims: [], draft: null, walkers: [] };
     return this.maps[map];
   }
 
@@ -73,7 +63,6 @@ export class Previews {
   }
 
   draw(v, canvas) {
-    if (!v.painted) return this.legacy.draw(v, canvas);
     const ctx = canvas.getContext("2d");
     const w = canvas.width, h = canvas.height;
     const c = this.view(v, w, h);
@@ -125,14 +114,12 @@ export class Previews {
   }
 
   tick(dt) {
-    this.legacy?.tick(dt);
-    for (const v of this.maps) if (v?.painted && !v.asleep && !this.still) v.t += dt;
+    for (const v of this.maps) if (v && !this.still) v.t += dt;
   }
 
   plot(v, col, row) { return v.plots.find((p) => p.col === col && p.row === row) || v.plots[0]; }
 
   hitTile(v, canvas, cx, cy) {
-    if (!v.painted) return this.legacy.hitTile(v, canvas, cx, cy);
     const r = canvas.getBoundingClientRect();
     const c = this.view(v, r.width, r.height);
     const x = (cx - r.left - r.width / 2) / c.zoom + c.cx, y = (cy - r.top - r.height / 2) / c.zoom + c.cy;
@@ -146,29 +133,24 @@ export class Previews {
   }
 
   centerTile(v, canvas) {
-    if (!v.painted) return this.legacy.centerTile(v, canvas);
     const r = canvas.getBoundingClientRect();
     return this.hitTile(v, canvas, r.left + r.width / 2, r.top + r.height / 2);
   }
 
   async setDraft(v, kind, col, row, range) {
     this.simKind = kind;
-    if (!v.painted) return this.legacy.setDraft(v, kind, col, row, range);
     if (!v.touched && !this.still) { v.yaw -= (Math.sin(v.t * 0.15) * 0.6) * 2; v.touched = true; }
     v.draft = { kind, col, row, range };
   }
   moveDraft(v, col, row, range) {
-    if (!v.painted) return this.legacy.moveDraft(v, col, row, range);
     if (v.draft) Object.assign(v.draft, { col, row, range });
   }
   commitDraft(v) {
-    if (!v.painted) return this.legacy.commitDraft(v);
     if (v.draft) { v.sims.push(v.draft); v.draft = null; }
   }
   clearSims(v) {
     this.simKind = -1;
     if (!v) return;
-    if (!v.painted) return this.legacy.clearSims(v);
     v.sims = []; v.draft = null; v.touched = false; v.yaw = 0; v.pitch = 0.8; v.dist = 18.5;
   }
 }

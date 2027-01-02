@@ -9,7 +9,7 @@ await page.waitForTimeout(1600);
 await page.locator('.dock .tower-card[data-kind="0"]').click();
 const spot = await page.evaluate(() => {
   const plot = window.__tdBoard.impl?.plots?.[4];
-  return plot ? window.__tdBoard.screenOf(plot.col, plot.row) : window.__tdBoard.screenOf(6, 6);
+  return window.__tdBoard.screenOf(plot.col, plot.row);
 });
 await page.mouse.click(spot.x, spot.y);
 await page.waitForTimeout(200);
@@ -23,7 +23,7 @@ const pause = await page.evaluate(() => ({
   label: document.getElementById("btn-pause").querySelector(".btn-label").textContent,
   icon: document.getElementById("btn-pause").querySelector(".btn-icon").getAttribute("src"),
 }));
-if (pause.label !== "Play" || !/icon-play\.(png|webp)$/.test(pause.icon)) {
+if (pause.label !== "Play" || !/icon-play\.webp$/.test(pause.icon)) {
   console.error("pause button did not switch to Play", pause);
   process.exit(1);
 }

@@ -112,6 +112,26 @@ test("sign in, sync across two devices, sign out", async () => {
   assert.equal((await desk.call("/api/session")).body.account, desk.user.id);
 });
 
+test("deleting an account erases it everywhere", async () => {
+  const a = client(), b = client(), other = client();
+  await a.signIn("erase-me-7007"); await b.signIn("erase-me-7007"); await other.signIn("8008");
+  await a.sync({ run: { runs: 4 } }); await b.sync({}); await other.sync({ run: { runs: 2 } });
+  assert.equal((await client().call("/api/account/delete", { account: a.user.id })).status, 401);
+  assert.equal((await a.call("/api/account/delete", { account: other.user.id })).status, 409);
+  assert.equal((await a.call("/api/account/delete", { account: a.user.id }, { "sec-fetch-site": "cross-site" })).status, 403);
+  assert.ok(readFileSync(join(dir, "td.sqlite")).includes("erase-me-7007"));
+  assert.equal((await a.call("/api/account/delete", { account: a.user.id })).status, 200);
+  assert.equal(a.cookie, "");
+  assert.equal(store.read("erase-me-7007"), null);
+  assert.ok(!readFileSync(join(dir, "td.sqlite")).includes("erase-me-7007"), "nothing of it stays in the file");
+  assert.equal((await b.call("/api/sync", b.request({ run: { runs: 5 } }))).status, 401);
+  assert.equal(store.read("erase-me-7007"), null);
+  assert.equal((await other.sync(other.base)).run.runs, 2);
+  const again = client();
+  await again.signIn("erase-me-7007");
+  assert.equal((await again.sync({})).run.runs, 0);
+});
+
 test("a repeated request is applied once", async () => {
   const c = client();
   await c.signIn("3003");

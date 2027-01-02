@@ -25,7 +25,7 @@ pub const A_ROAR: u8 = 4
 pub const A_BREATH: u8 = 5
 pub const A_RAGE: u8 = 6
 
-// events for the renderer
+// events for the renderer and for sound
 pub const EV_HIT: u8 = 1
 pub const EV_BLOCK: u8 = 2
 pub const EV_BLAST: u8 = 3
@@ -239,16 +239,15 @@ pub struct Battle {
     pub sandbox: bool
 }
 
-pub fn new_battle(on: bool, sandbox: bool, road_x: Vec<f32>, road_y: Vec<f32>, sky_x: Vec<f32>, sky_y: Vec<f32>) -> Battle {
-    let n = if on { 1u64 } else { 0u64 }
+pub fn new_battle(sandbox: bool, road_x: Vec<f32>, road_y: Vec<f32>, sky_x: Vec<f32>, sky_y: Vec<f32>) -> Battle {
     Battle {
-        foes: Vec.filled<Foe>(V3_MAX_FOES * n, Foe {}),
-        keeps: Vec.filled<Keep>(24 * n, Keep {}),
-        bolts: Vec.filled<Bolt>(V3_MAX_BOLTS * n, Bolt {}),
-        squad: Vec.filled<Soldier>(24 * V3_SQUAD * n, Soldier {}),
-        zones: Vec.filled<Zone>(24 * n, Zone {}),
-        events: Vec.filled<Event>(96 * n, Event {}),
-        graves: Vec.filled<Grave>(16 * n, Grave {}),
+        foes: Vec.filled<Foe>(V3_MAX_FOES, Foe {}),
+        keeps: Vec.filled<Keep>(24, Keep {}),
+        bolts: Vec.filled<Bolt>(V3_MAX_BOLTS, Bolt {}),
+        squad: Vec.filled<Soldier>(24 * V3_SQUAD, Soldier {}),
+        zones: Vec.filled<Zone>(24, Zone {}),
+        events: Vec.filled<Event>(96, Event {}),
+        graves: Vec.filled<Grave>(16, Grave {}),
         road: resample(road_x, road_y),
         road_b: [],
         road_c: [],
@@ -632,7 +631,6 @@ priv fn slay(mut g: Game, i: u64, dmg: f32, dtype: u8) {
     earn(mut g, gold)
     if gold > 0 { push_float(mut g, f.x, f.y - 18.0, gold.to_i32(), 1) }
     emit(mut g, EV_DEATH, f.kind, f.x, f.y, dtype.to_f32(), 0.0, f.uid.to_f32())
-    push_sfx(mut g, SFX_DEATH)
     if !f.def.fly && !f.def.undead && !f.def.heavy {
         let slot = g.kills.to_u64() % g.b.graves.len()
         g.b.graves[slot] = Grave { dist: f.dist, x: f.x, y: f.y, t: 8.0, lane: f.lane }
@@ -802,7 +800,7 @@ pub fn v3_upgrade(mut g: Game, i: u64, branch: u8) -> bool {
     g.b.keeps[i].burst = 0
     if k.kind == T_BARRACKS { muster(mut g, i) }
     refresh_auras(mut g)
-    push_sfx(mut g, SFX_UPGRADE)
+    push_sfx(mut g, if next >= 3 { SFX_SPEC } else { SFX_UPGRADE })
     true
 }
 
@@ -943,7 +941,6 @@ priv fn fire_keep(mut g: Game, i: u64, def: KeepDef) -> bool {
     let mark = g.b.q.on && quest_fire(mut g, i)
     if def.chain > 0 {
         zap(mut g, i, def, first)
-        push_sfx(mut g, SFX_FROST)
         return true
     }
     let freeze = def.freeze > 0 && g.b.keeps[i].shots % def.freeze.to_u32() == 0
@@ -957,13 +954,6 @@ priv fn fire_keep(mut g: Game, i: u64, def: KeepDef) -> bool {
             if def.volley > 3 { launch(mut g, i, def, first, false) }
         }
     }
-    push_sfx(mut g, match k.kind {
-        0 => SFX_BOLT,
-        1 => SFX_MORTAR,
-        2 => SFX_FROST,
-        6 => SFX_MORTAR,
-        _ => SFX_LANCE,
-    })
     true
 }
 
@@ -1073,7 +1063,6 @@ priv fn tick_bolts(mut g: Game, dt: f32) {
         if b.def.splash > 0.0 {
             let code = b.kind * 5 + b.level
             emit(mut g, if b.freeze { EV_FREEZE } else { EV_BLAST }, code, done.tx, done.ty, 0.0, 0.0, b.def.splash)
-            if b.def.lob && b.kind == T_CATAPULT && !b.shard { push_sfx(mut g, SFX_BOOM) }
             for i in 0..g.b.foes.len() {
                 let f = g.b.foes[i]
                 if !f.alive || !within(done.tx, done.ty, f.x, f.y, b.def.splash + (if f.def.heavy { 14.0 } else { 0.0 })) { continue }
@@ -1145,7 +1134,7 @@ pub fn v3_rally(mut g: Game, i: u64, x: f32, y: f32) -> bool {
     g.b.keeps[i].lane = n.0
     set_rally(mut g, i, n.1)
     for s in 0..g.b.stride { disengage(mut g, i * g.b.stride + s) }
-    push_sfx(mut g, SFX_CLICK)
+    push_sfx(mut g, SFX_RALLY)
     true
 }
 
@@ -1324,7 +1313,6 @@ priv fn tick_squad(mut g: Game, dt: f32) {
                 if g.b.squad[si].swing <= 0.0 {
                     let dmg = def.dmg * might(g, k)
                     emit(mut g, EV_MELEE, k.level, s.x, s.y, f.x, f.y, def.cleave)
-                    push_sfx(mut g, SFX_HIT)
                     let _ = strike(mut g, ti, dmg, D_PHYS, 0.0)
                     if def.cleave > 0.0 {
                         for j in 0..g.b.foes.len() {
@@ -1422,7 +1410,6 @@ priv fn unleash(mut g: Game, i: u64) {
                 emit(mut g, EV_RAM, 0, f.x, f.y, k.x, k.y, f.aim.to_f32())
                 disable(mut g, f.aim.to_u64(), 4.0)
                 g.shake = 0.03
-                push_sfx(mut g, SFX_BOOM)
             }
         },
         4 => {
@@ -1443,7 +1430,6 @@ priv fn unleash(mut g: Game, i: u64) {
                 for n in 0..4 { summon(mut g, E_GOBLIN, mul, f.dist - 40.0 - n.to_f32() * 20.0, f.lane) }
             }
             g.shake = 0.04
-            push_sfx(mut g, SFX_WAVE)
         },
         5 => {
             g.b.foes[i].state_t = 1.1
@@ -1456,7 +1442,6 @@ priv fn unleash(mut g: Game, i: u64) {
                 for si in 0..g.b.squad.len() {
                     if g.b.squad[si].alive && within(f.x, f.y, g.b.squad[si].x, g.b.squad[si].y, 70.0) { hurt_soldier(mut g, si, 80.0 * f.mul) }
                 }
-                push_sfx(mut g, SFX_BOOM)
             }
         },
         6 => {
@@ -1468,7 +1453,6 @@ priv fn unleash(mut g: Game, i: u64) {
                 if g.b.squad[si].alive && within(f.x, f.y, g.b.squad[si].x, g.b.squad[si].y, 90.0) { hurt_soldier(mut g, si, 120.0 * f.mul) }
             }
             g.shake = 0.04
-            push_sfx(mut g, SFX_WAVE)
         },
         _ => {},
     }
@@ -1607,10 +1591,8 @@ priv fn tick_foes(mut g: Game, dt: f32) {
             if f.def.leak == 0 { continue }
             g.lives = if g.lives > f.def.leak { g.lives - f.def.leak } else { 0 }
             g.leaked += 1
-            push_sfx(mut g, SFX_LEAK)
             if g.lives == 0 {
                 g.phase = PHASE_LOSE
-                push_sfx(mut g, SFX_LOSE)
                 return
             }
         }
@@ -1685,9 +1667,9 @@ priv fn tick_wave(mut g: Game, dt: f32) {
         }
         if g.wave >= v3_last(g) && !g.endless {
             g.phase = PHASE_WIN
-            push_sfx(mut g, SFX_WIN)
         } else {
             g.countdown = V3_BREAK
+            push_sfx(mut g, SFX_CLEARED)
             earn(mut g, if g.b.q.on { quest_bonus(g) } else { v3_clear_bonus(g.wave) })
             if g.b.run.on { run_end_wave(mut g) }
         }
@@ -1755,7 +1737,7 @@ pub fn v3_meteor(mut g: Game) {
         wound(mut g, i, dmg, D_FIRE, false)
     }
     g.shake = 0.035
-    push_sfx(mut g, SFX_BOOM)
+    push_sfx(mut g, SFX_METEOR)
 }
 
 // Guard mends a few lives once in five waves, never past the starting count,
@@ -1775,7 +1757,6 @@ pub fn v3_guard(mut g: Game) {
         if g.b.squad[si].alive { g.b.squad[si].hp = g.b.squad[si].max_hp }
     }
     emit(mut g, EV_WARD, 0, 0.0, 0.0, 0.0, 0.0, 10.0)
-    push_sfx(mut g, SFX_UPGRADE)
 }
 
 pub fn v3_select(mut g: Game, col: i32, row: i32) {
@@ -1786,7 +1767,7 @@ pub fn v3_select(mut g: Game, col: i32, row: i32) {
     }
 }
 
-// Returns false for actions shared with the legacy rules.
+// Returns false for the actions sim.blood handles.
 pub fn v3_action(mut g: Game, act: u32, arg: i32) -> bool {
     let sel = selected(g)
     let i = if sel >= 0 { sel.to_u64() } else { 0 }

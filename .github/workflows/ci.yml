@@ -16,7 +16,7 @@ jobs:
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld llvm python3-pil ffmpeg
+          sudo apt-get install -y clang lld llvm
           curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.30
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Pin Blood
@@ -28,11 +28,10 @@ jobs:
           python3 tools/check_assets.py
           blood test --all-reaching
           node --test server/*.test.mjs
-      - name: Build WASM and assets
+      - name: Build WASM
         run: |
-          python3 tools/gen_art.py
-          python3 tools/gen_audio.py
           blood build --target wasm32-unknown-unknown --emit cdylib -o web/td.wasm
+          node --test tools/*.test.mjs
       - name: Build image
         run: docker build -t td:ci .
       - name: Smoke test image

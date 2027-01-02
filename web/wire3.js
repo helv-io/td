@@ -1,4 +1,4 @@
-// Decoders for the v3 extension written by wire3.blood. Positions arrive in
+// Decoders for the snapshots written by wire3.blood. Positions arrive in
 // tiles (64 simulation units) except events, which stay in simulation units.
 
 export const FOE = { WALK: 0, FIGHT: 1, WINDUP: 2, CAST: 3, BONES: 4, RISE: 5 };
@@ -10,6 +10,8 @@ export const EV = {
   WARD: 21, FIRE: 22, LEAK: 23, CRIT: 24, LOOT: 25, CHEST: 26, CARAVAN: 27, GATE: 28, PERK: 29,
 };
 export const ACT = { SPEC: 14, RALLY: 15, CHOOSE: 16, CHEST: 17, KIT_LO: 18, KIT_HI: 19, CLEARED: 26 };
+// Cues pushed by the simulation, see defs.blood.
+export const SFX = { 1: "click", 2: "place", 3: "upgrade", 4: "sell", 5: "wave", 6: "spec", 7: "cleared", 8: "rally", 9: "meteor", 10: "invalid" };
 export const CARAVAN = 13, OFFER_TOWER = 100, GEN_MAP = 100, QUEST_MAP = 300, CHAMPION = 16;
 export const questId = (stage, variant = 0) => QUEST_MAP + stage * 4 + variant;
 export const SEG = { NONE: 0, STRAIGHT: 1, CURVE: 2, TEE: 3, CROSS: 4, END: 5, BRIDGE: 6 };
@@ -21,6 +23,7 @@ function reader(bytes, o) {
     u8: () => bytes[o++],
     u16: () => { const x = v.getUint16(o, true); o += 2; return x; },
     u32: () => { const x = v.getUint32(o, true); o += 4; return x; },
+    i32: () => { const x = v.getInt32(o, true); o += 4; return x; },
     f32: () => { const x = v.getFloat32(o, true); o += 4; return x; },
     skip: (n) => { o += n; },
   };
@@ -45,10 +48,24 @@ function readGen({ u8, u16 }) {
   return g;
 }
 
-// Reads everything after the legacy sections of a world snapshot.
-export function readWorld3(bytes, offset, world) {
-  const R = reader(bytes, offset);
+export const newWorld = () => ({ map: 0, enemies: [], towers: [], shots: [], floats: [], layout: null });
+
+// Fills `world` from a snapshot, reusing its entries from frame to frame.
+export function readWorld(bytes, world) {
+  if (bytes.byteLength < 8) return null;
+  const R = reader(bytes, 0);
   const { u8, u16, u32, f32, skip } = R;
+  if (u32() !== 0x33574454) return null;
+  const list = (key, n, read) => {
+    const out = (world[key] ||= []);
+    out.length = n;
+    for (let i = 0; i < n; i++) read((out[i] ||= {}));
+  };
+  world.map = u32();
+  list("enemies", u16(), (e) => { e.id = u8(); e.kind = u8(); e.x = f32(); e.y = f32(); e.dist = f32(); e.hp = f32(); e.max = f32(); e.flash = f32(); e.slow = f32(); });
+  list("towers", u16(), (t) => { t.id = u8(); t.kind = u8(); t.tier = u8(); t.col = u8(); t.row = u8(); t.x = f32(); t.y = f32(); t.angle = f32(); });
+  list("shots", u16(), (s) => { s.kind = u8(); s.x = f32(); s.y = f32(); s.tx = f32(); s.ty = f32(); });
+  list("floats", u16(), (f) => { f.kind = u8(); f.x = f32(); f.y = f32(); f.value = u32(); f.life = f32(); });
   const seed = u32(), key = `${world.map}:${seed}`;
   let layout = layouts.get(key);
   const fresh = !layout;
@@ -70,7 +87,6 @@ export function readWorld3(bytes, offset, world) {
   if (ng) { if (fresh) layout.gen = { ...readGen(R), seed }; else skip(ng); }
   if (fresh) layouts.set(key, layout);
   world.layout = layout;
-  world.v3 = true;
   world.time = f32();
   world.ward = f32();
   for (const e of world.enemies) {
@@ -86,11 +102,6 @@ export function readWorld3(bytes, offset, world) {
     const f = u8(); s.air = !!(f & 1); s.freeze = !!(f & 2); s.shard = !!(f & 4); s.mark = !!(f & 8);
     s.sx = f32(); s.sy = f32(); s.t = f32(); s.dur = f32();
   }
-  const list = (key, n, read) => {
-    const out = (world[key] ||= []);
-    out.length = n;
-    for (let i = 0; i < n; i++) read((out[i] ||= {}));
-  };
   list("soldiers", u16(), (s) => {
     s.id = u8(); s.level = u8();
     const f = u8(); s.state = f & 3; s.swing = !!(f & 4); s.face = f & 8 ? -1 : 1;
@@ -101,9 +112,26 @@ export function readWorld3(bytes, offset, world) {
   return world;
 }
 
-export function readHud3(bytes, offset, hud) {
-  const { u8, u32, f32 } = reader(bytes, offset);
-  hud.v3 = true;
+export const newHud = () => ({
+  gold: 0, lives: 0, wave: 0, maxWave: 0, phase: 0, speed: 1, paused: 0, waveActive: 0, countdown: 0,
+  selectedKind: -1, selectedTower: -1, map: 0, diff: 0, kills: 0, leaked: 0, shake: 0,
+  preview: [], costs: [], hasSel: 0, run: null, quest: null,
+  sel: { kind: 0, tier: 0, mode: 0, upgrade: 0, sell: 0, damage: 0, range: 0, cooldown: 0 },
+});
+
+export function readHud(bytes, hud) {
+  const { u8, u32, i32, f32, skip } = reader(bytes, 0);
+  hud.gold = u32(); hud.lives = u32(); hud.wave = u32(); hud.maxWave = u32();
+  hud.phase = u8(); hud.speed = u8(); hud.paused = u8(); hud.waveActive = u8();
+  hud.countdown = f32(); hud.selectedKind = i32(); hud.selectedTower = i32();
+  skip(9); // hovered cell
+  hud.map = u32(); hud.diff = u32(); hud.kills = u32(); hud.leaked = u32(); hud.shake = f32();
+  hud.hasSel = u8();
+  if (hud.hasSel) {
+    const s = hud.sel;
+    s.kind = u8(); s.tier = u8(); s.mode = u8(); s.upgrade = u32(); s.sell = u32();
+    s.damage = f32(); s.range = f32(); s.cooldown = f32();
+  }
   const nt = u8();
   hud.costs.length = nt;
   for (let i = 0; i < nt; i++) hud.costs[i] = u32();

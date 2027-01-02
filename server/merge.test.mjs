@@ -131,6 +131,15 @@ test("settings take the newer change", () => {
   assert.deepEqual(merge(off, null, on).settings, { shake: off.settings.shake, endless: on.settings.endless });
 });
 
+test("volume levels sync like other settings", () => {
+  const s = (settings) => cleanDoc({ settings });
+  assert.deepEqual(s({ music: { on: 250, at: 1 }, effects: { on: -4, at: 1 }, shake: { on: 40, at: 1 } }).settings, { music: { on: 100, at: 1 }, effects: { on: 0, at: 1 } });
+  assert.deepEqual(s({ music: { on: true, at: 1 }, effects: { on: "9", at: 1 } }).settings, {});
+  const base = s({ music: { on: 60, at: 100 } }), low = s({ music: { on: 0, at: 200 } });
+  assert.equal(merge(base, base, low).settings.music.on, 0);
+  assert.equal(merge(low, base, base).settings.music.on, 0);
+});
+
 test("merging is stable", () => {
   const a = player().win(0).win(1).buy("mark").doc;
   const b = player(a).win(2).doc;

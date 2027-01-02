@@ -8,15 +8,15 @@ import { ACT, questId } from "./wire3.js";
 import { newSeed, runFromQuery, runRecord } from "./run3.js";
 import { DOCK_ORDER, towerFacts } from "./ui3.js";
 import * as P from "./progress3.js";
-import { accountChip, accountButton, accountLine, accountShown, accountLabel, signedIn, accountActs, mountAccount, paintAccount, warmAccount } from "./account3.js";
+import { accountChip, accountButton, accountLine, accountShown, accountLabel, accountActs, mountAccount, paintAccount, warmAccount } from "./account3.js";
 import { refresh as refreshSync } from "./sync3.js";
+import { buildMenus, MAPS } from "./menu3.js";
 
 const $ = (id) => document.getElementById(id);
 const ic = (n) => `/ui/v3/camp/${n}.webp`;
 const img = (src, cls = "") => `<img ${cls ? `class="${cls}" ` : ""}src="${src}" alt="" draggable="false">`;
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const MAPS = ["Greenvale", "Ironridge", "Frostmere"];
 const TRIAL_INFO = [
   { name: "Story", icon: "shield" },
   { name: "Heroic", icon: "heroic" },
@@ -57,16 +57,24 @@ function layer(id, cls, before) {
 }
 
 // ---------- setup ----------
-let screens = {}, dialog = null, onAct = {};
+let screens = {}, dialog = null, onAct = {}, menus = null;
+const SCREENS = ["modes", "realm", "armory", "quick"];
+const SCREEN_MUSIC = { modes: "menu", quick: "menu", realm: "realm", armory: "armory" };
+// What each control sounds like. "" leaves the sound to its handler.
+const ACT_SOUND = {
+  back: "back", close: "back", "m-stay": "back", "acct-stay": "back", campaign: "map", armory: "door", shop: "door", run: "page", quick: "page",
+  legend: "page", settings: "page", "m-settings": "page", account: "page", "set-account": "page", book: "", rdice: "dice",
+  rdiff: "toggle", rdepth: "toggle", qdiff: "toggle", quality: "toggle", up: "select", foe: "select",
+  fight: "march", lgo: "march", rgo: "march", again: "march", onward: "",
+  node: "", trial: "", buy: "", flip: "", qmap: "", qgo: "",
+};
 export function buildCamp(handlers) {
   H = handlers;
   loadAtlas().then((a) => { atlas = a; repaint(); }).catch(() => {});
-  screens.modes = layer("modes", "c-screen", "settings");
-  screens.realm = layer("realm", "c-screen", "settings");
-  screens.armory = layer("armory", "c-screen", "settings");
-  screens.dialog = layer("c-dialog", "c-modal", "settings");
-  screens.spoils = layer("spoils", "c-modal", "settings");
-  screens.reveal = layer("reveal", "c-modal", "settings");
+  for (const k of SCREENS) screens[k] = layer(k, "c-screen", "compendium");
+  screens.spoils = layer("spoils", "c-modal", "compendium");
+  screens.dialog = layer("c-dialog", "c-modal", "compendium");
+  screens.reveal = layer("reveal", "c-modal", "compendium");
   for (const k of ["dialog", "spoils", "reveal"]) { screens[k].setAttribute("role", "dialog"); screens[k].setAttribute("aria-modal", "true"); }
   screens.realm.innerHTML = `<div class="realm-view"><div class="realm-map"><img class="realm-art" alt="" draggable="false"><canvas class="realm-fx"></canvas><div class="realm-nodes"></div></div></div><div class="realm-shade"></div><div class="realm-hud"></div><div class="c-note" role="status" hidden></div>`;
   bindPan(screens.realm.querySelector(".realm-view"));
@@ -75,8 +83,9 @@ export function buildCamp(handlers) {
     const b = ev.target.closest("[data-act]");
     // a tap meant for the battlefield must not leave the spoils unseen
     if (k === "spoils" && performance.now() - spoilsAt < 600) return;
-    if (!b) { if (k === "dialog" && ev.target === el) closeDialog(); return; }
-    H.sfx("click");
+    if (!b) { if (k === "dialog" && ev.target === el) { H.sfx("back"); closeDialog(); } return; }
+    const sound = ACT_SOUND[b.dataset.act] ?? "click";
+    if (sound) H.sfx(sound);
     onAct[b.dataset.act]?.(b, ev);
   });
   window.addEventListener("keydown", onKey, true);
@@ -90,60 +99,41 @@ export function buildCamp(handlers) {
   intro.id = "quest-intro"; intro.hidden = true; intro.setAttribute("aria-live", "polite");
   $("hud").append(intro);
 
-  // settings: wipe the campaign
-  const reset = document.createElement("button");
-  reset.id = "btn-reset"; reset.type = "button"; reset.className = "btn btn-pill play";
-  reset.textContent = "Reset campaign";
-  $("btn-settings-close").before(reset);
-  reset.onclick = () => {
-    if (!reset.dataset.sure) { reset.dataset.sure = "1"; reset.textContent = signedIn() ? "Erase on every device?" : "Erase all progress?"; return; }
-    save = P.resetProgress(save);
-    disarmReset();
-    reset.textContent = "Campaign reset";
-    focusAt = null;
-    repaint();
-  };
-  $("btn-settings-close").addEventListener("click", disarmReset);
-  const acct = document.createElement("button");
-  acct.id = "btn-account"; acct.type = "button"; acct.className = "btn btn-pill play"; acct.hidden = true;
-  acct.onclick = () => { $("btn-settings-close").click(); H.sfx("click"); openAccount(); };
-  document.querySelector("#settings .screen-ribbon").after(acct);
-  const back = document.createElement("button");
-  back.type = "button"; back.id = "btn-maps-back"; back.className = "c-round"; back.setAttribute("aria-label", "Back");
-  back.innerHTML = `<span class="c-round-frame">${img(ic("back"))}</span>`;
-  back.onclick = () => { H.sfx("click"); H.leaveMaps(); openModes(); };
-  document.querySelector(".map-ribbon-slot").replaceWith(back);
-  const note = document.createElement("p");
-  note.id = "quick-note"; note.hidden = true;
-  $("btn-map-play").before(note);
+  menus = buildMenus({
+    H, ic, img, stars, round, button, ribbon, closeBtn, onAct, screens, still,
+    show, hideCamp, openDialog, closeDialog, openAccount, quickLock, showSpoils,
+    repaintDialog: () => dialog?.paint?.(),
+    onClosed: (fn) => { dialog.closed = fn; },
+    resetCampaign: () => { save = P.resetProgress(save); focusAt = null; repaint(); },
+  });
 }
-function disarmReset() { const r = $("btn-reset"); delete r.dataset.sure; r.textContent = "Reset campaign"; }
+export const openSettings = () => menus.openSettings();
+export const openQuick = (map) => menus.openQuick(map);
+export const quickEnds = (hud, r) => menus.quickEnds(hud, r);
+export const runEnds = (hud, r) => menus.runEnds(hud, r);
 
 function onKey(ev) {
   const top = ["reveal", "spoils", "dialog"].find((k) => !screens[k].hidden);
-  const menu = ["armory", "realm", "modes"].find((k) => !screens[k].hidden);
+  const menu = SCREENS.find((k) => !screens[k].hidden);
   if (!top && !menu) return;
-  if (!$("settings").hidden || !$("compendium").hidden) {
-    if (ev.key === "Escape") $(!$("settings").hidden ? "btn-settings-close" : "btn-close-book").click();
-    ev.stopPropagation();
-    return;
-  }
+  if (!$("compendium").hidden || !$("map-max").hidden) return;
   // battle shortcuts stay out of the menus
   ev.stopPropagation();
   if (ev.key === "Enter" && ev.target.id === "run-seed") { ev.preventDefault(); onAct.rgo(); return; }
   if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches?.('li[data-act]')) { ev.preventDefault(); ev.target.click(); }
   if (ev.key !== "Escape") return;
+  ev.preventDefault();
   if (top === "reveal") nextReveal(true);
-  else if (top === "dialog") closeDialog();
-  else if (!top) onAct.back?.();
+  else if (top === "dialog") { H.sfx("back"); closeDialog(); }
+  else if (!top) { H.sfx("back"); onAct.back?.(); }
 }
 
 function show(name) {
-  for (const k of ["modes", "realm", "armory"]) screens[k].hidden = k !== name;
+  for (const k of SCREENS) screens[k].hidden = k !== name;
   closeDialog();
   document.body.classList.toggle("in-menu", !!name);
   if (name !== "realm") stopFx();
-  if (name) refreshSync();
+  if (name) { refreshSync(); H.music(SCREEN_MUSIC[name]); }
 }
 export function hideCamp() {
   show(null);
@@ -151,12 +141,14 @@ export function hideCamp() {
   stopReveal();
 }
 export const inCampMenu = () => document.body.classList.contains("in-menu");
+export const inDialog = () => !!screens.dialog && ["dialog", "spoils", "reveal"].some((k) => !screens[k].hidden);
 function repaint() {
   if (!screens.modes) return;
   if (!screens.modes.hidden) paintModes(true);
   if (!screens.realm.hidden) paintRealm();
   if (!screens.armory.hidden) paintArmory();
-  if (dialog?.paint) dialog.paint();
+  if (dialog?.paint && !screens.dialog.matches(".settings")) dialog.paint();
+  menus?.repaint();
   paintAccount();
 }
 
@@ -198,9 +190,9 @@ export function accountChanged() {
   swap(".acct-slot-round", accountButton());
   swap(".acct-slot-line", accountLine());
   screens.modes.classList.toggle("has-acct", accountShown());
-  if (accountShown() && $("btn-account").hidden) warmAccount();
-  $("btn-account").hidden = !accountShown();
-  $("btn-account").textContent = accountLabel();
+  const label = accountShown() ? accountLabel() : "";
+  if (label && !accountChanged.label) warmAccount();
+  if (label !== accountChanged.label) { accountChanged.label = label; menus?.repaint(); }
   paintAccount();
 }
 Object.assign(onAct, accountActs, { account: () => openAccount() });
@@ -208,15 +200,15 @@ Object.assign(onAct, accountActs, { account: () => openAccount() });
 Object.assign(onAct, {
   back: () => {
     if (!screens.armory.hidden) openRealm();
-    else if (!screens.realm.hidden) openModes();
+    else if (!screens.realm.hidden || !screens.quick.hidden) openModes();
     else { show(null); H.title(); }
   },
   close: () => closeDialog(),
-  settings: () => H.settings(),
+  settings: () => openSettings(),
   book: () => H.book(),
   campaign: () => openRealm(),
   run: () => openRun(),
-  quick: () => { show(null); H.quick(); },
+  quick: () => openQuick(),
   armory: () => openArmory(),
 });
 
@@ -224,7 +216,13 @@ Object.assign(onAct, {
 let returnFocus = null;
 function openDialog(cls, label, paint) {
   if (screens.dialog.hidden) returnFocus = document.activeElement;
-  dialog = { paint: () => { screens.dialog.innerHTML = paint(); screens.dialog.setAttribute("aria-label", label); } };
+  let drawn = false;
+  dialog = { paint: () => {
+    screens.dialog.innerHTML = paint(); screens.dialog.setAttribute("aria-label", label);
+    // only the first drawing pops in
+    if (drawn) screens.dialog.firstElementChild?.classList.add("still");
+    drawn = true;
+  } };
   screens.dialog.className = `camp c-modal ${cls}`;
   dialog.paint();
   screens.dialog.hidden = false;
@@ -319,21 +317,6 @@ export function quickLock(map) {
   try { for (let d = 0; d < 3; d++) if (+localStorage.getItem(`td.stars.${map}.${d}`) > 0) return ""; } catch { /* no storage */ }
   return `Reach ${STAGES[i].name} in the campaign`;
 }
-export function paintQuick(map) {
-  document.querySelectorAll(".map-slide").forEach((s) => {
-    const why = quickLock(+s.dataset.map);
-    s.classList.toggle("quick-locked", !!why);
-    let lock = s.querySelector(".quick-lock");
-    if (why && !lock) { lock = document.createElement("div"); lock.className = "quick-lock"; lock.innerHTML = img(ic("lock")); s.querySelector(".map-frame").append(lock); }
-    if (lock) lock.hidden = !why;
-    s.querySelector(".map-max").hidden = !!why;
-  });
-  const why = quickLock(map);
-  $("quick-note").hidden = !why;
-  $("quick-note").textContent = why;
-  $("btn-map-play").disabled = !!why;
-}
-
 // ---------- overworld ----------
 const MW = 1280, MH = 720;
 const pan = { x: 0, y: 0, s: 1, W: 0, H: 0, dragged: false, top: 0, bot: 0 };
@@ -348,6 +331,7 @@ export function openRealm() {
   paintRealm();
   fitRealm(false);
   startFx();
+  if (opened > 0) H.sfx("ready", { delay: 1.5 });
 }
 
 function fitRealm(keep) {
@@ -477,7 +461,8 @@ function note(text) {
 
 onAct.node = (b) => {
   const i = +b.dataset.i, n = P.cleared(save);
-  if (i > n) { note(`Clear ${STAGES[n].name} to march on.`); return; }
+  if (i > n) { H.sfx("invalid"); note(`Clear ${STAGES[n].name} to march on.`); return; }
+  H.sfx("page");
   openStage(i);
 };
 onAct.legend = () => openLegend();
@@ -635,7 +620,8 @@ function openStage(i, v = 0) {
 }
 onAct.trial = (b) => {
   const v = +b.dataset.v;
-  if (v && !P.trialDone(save, pick.i, 0)) { screens.dialog.querySelector(".stage-score small").textContent = "Win the story battle to open challenges"; return; }
+  if (v && !P.trialDone(save, pick.i, 0)) { H.sfx("invalid"); screens.dialog.querySelector(".stage-score small").textContent = "Win the story battle to open challenges"; return; }
+  H.sfx("toggle");
   pick.v = v; dialog.paint();
   screens.dialog.querySelector(`.trial[data-v="${v}"]`).focus({ preventScroll: true });
 };
@@ -680,7 +666,6 @@ function fight(stage, variant, seed = newSeed()) {
   H.start(questId(stage, variant), 1, seed, [[ACT.KIT_LO, lo], [ACT.KIT_HI, hi], [ACT.CLEARED, P.cleared(save)]]);
 }
 export const inQuest = () => !!battle;
-export const questMusic = () => (battle ? (battle.variant === P.LEGENDARY ? -1 : STAGES[battle.stage].region) : -1);
 
 export function resetQuest(on) {
   if (!on) battle = null;
@@ -692,6 +677,7 @@ export function resetQuest(on) {
     const b = $(id), c = b.querySelector(".btn-cost");
     b.classList.remove("cooling", "charged"); b.style.removeProperty("--cd");
     c.hidden = false; c.querySelector("img").hidden = false;
+    if (id === "btn-meteor") { b.setAttribute("aria-label", "Meteor"); b.title = "Meteor"; }
     c.lastChild.textContent = id === "btn-meteor" ? "45" : "35";
   }
 }
@@ -702,26 +688,31 @@ export function questBegins(hud) {
   if (!q || !battle) return;
   const legend = q.variant === P.LEGENDARY, s = STAGES[q.stage];
   const name = legend ? MAPS[hud.map] : s.name, info = TRIAL_INFO[q.variant];
+  battle.title = legend ? `Legendary: ${name}` : q.variant ? `${info.name}: ${name}` : name;
   document.body.classList.add("in-quest");
   document.body.classList.toggle("in-legend", legend);
   const chip = $("quest-chip");
   chip.innerHTML = `${img(ic(info.icon))}<span>${legend ? "Legendary" : q.variant ? `${info.name}: ${name}` : name}</span>`;
   chip.dataset.tip = chip.title = legend ? `Legendary on ${name}. Survive ${hud.maxWave} waves.` : `${name}. ${q.variant === 0 ? s.twist : q.variant === 1 ? "Heroic challenge." : "Iron challenge."}`;
   chip.hidden = false;
+  showIntro(legend ? "Legendary" : q.variant ? `${info.name} challenge` : `Stage ${q.stage + 1}`, name, legend || q.variant ? `${hud.maxWave} waves. ${hud.lives} lives.` : s.twist, legend || q.variant > 0 || s.boss);
+}
+// The title card that opens a battle.
+export function showIntro(over, name, line, red = false) {
   const intro = $("quest-intro");
-  intro.innerHTML = `<em>${legend ? "Legendary" : q.variant ? `${info.name} challenge` : `Stage ${q.stage + 1}`}</em>${ribbon(name, legend || q.variant > 0 || s.boss)}<p>${legend ? `${hud.maxWave} waves. ${hud.lives} lives.` : q.variant ? `${hud.maxWave} waves. ${hud.lives} lives.` : s.twist}</p>`;
+  intro.innerHTML = `<em>${over}</em>${ribbon(name, red)}<p>${line}</p>`;
   intro.hidden = false;
   clearTimeout(questBegins.t);
   questBegins.t = setTimeout(() => { intro.hidden = true; }, 3200);
 }
+// The title card gives way once the player gets to work.
+export function hideIntro(hud) { if (hud.wave > 0 || hud.hasSel || hud.selectedKind >= 0) $("quest-intro").hidden = true; }
 
 let shownSpell = "";
 // Seconds until Meteor is ready. Twin Comets recharges a quarter faster.
 export const meteorWait = (q) => Math.ceil(q.recharge * (q.maxCharges > 1 ? 36 : 45));
 export function paintSpells(hud, ward) {
   const q = hud.quest, m = $("btn-meteor"), g = $("btn-guard");
-  // the title card gives way once the player gets to work
-  if (hud.wave > 0 || hud.hasSel || hud.selectedKind >= 0) $("quest-intro").hidden = true;
   m.style.setProperty("--cd", q.recharge.toFixed(3));
   g.style.setProperty("--cd", q.guardWait.toFixed(3));
   m.classList.toggle("poor", !q.charges);
@@ -736,26 +727,27 @@ export function paintSpells(hud, ward) {
   set(m, ms ? `${ms}s` : q.maxCharges > 1 ? `x${q.charges}` : "", false);
   m.classList.toggle("charged", q.charges > 0);
   m.setAttribute("aria-label", ms ? `Meteor, ready in ${ms} seconds` : `Meteor, ${q.charges} ready`);
+  m.title = m.getAttribute("aria-label");
   set(g, gs ? `${gs}s` : q.guardCost ? `${q.guardCost}` : "", !gs);
 }
 
 export function meetFoe(kind) { return battle ? P.meet(save, kind) : false; }
 
-// Leaving a battle under way keeps the renown of the waves cleared.
-export function askLeave(hud, hold, release) {
-  if (!battle || battle.settled || hud.phase !== 0 || hud.wave === 0) { leave(); return; }
-  hold();
-  const q = { ...hud.quest };
-  openDialog("ask", "Retreat", () => `<div class="c-panel ask-panel"><h2>Retreat?</h2>
-    <p class="c-lede">${q.renown ? `You keep ${q.renown} renown for the ${q.cleared} ${q.cleared === 1 ? "wave" : "waves"} cleared.` : "No waves cleared yet, so no renown."}</p>
-    <div class="c-row">${button("close", "Stay", "blue")}${button("retreat", "Retreat", "red")}</div></div>`);
-  let gone = false;
-  dialog.closed = () => { if (!gone) release(); };
-  onAct.retreat = () => {
-    gone = true; battle.settled = true;
-    if (q.cleared > 0) P.settle(save, q, false);
-    leave();
-  };
+// The menu inside a battle. Leaving a campaign battle under way keeps the
+// renown of the waves cleared. `o` describes any other battle.
+export function battleMenu(hud, o) {
+  const where = hud.maxWave ? `Wave ${hud.wave} of ${hud.maxWave}` : `Wave ${hud.wave}`;
+  const sub = `${where}. ${hud.lives} ${hud.lives === 1 ? "life" : "lives"} left.`;
+  if (!battle) { menus.openBattleMenu({ ...o, sub }); return; }
+  const q = { ...hud.quest }, b = battle, live = hud.wave > 0;
+  const kept = q.renown ? `You keep ${q.renown} renown for the ${q.cleared} ${q.cleared === 1 ? "wave" : "waves"} cleared.` : "No waves cleared yet, so no renown.";
+  const bank = () => { b.settled = true; if (q.cleared > 0) P.settle(save, q, false); };
+  menus.openBattleMenu({
+    ...o, sub, title: b.title || "Battle", leave: "Retreat", restart: "Restart",
+    leaveNote: live ? kept : "", restartNote: live ? kept : "",
+    quit: () => { bank(); leave(); },
+    again: () => { bank(); fight(b.stage, b.variant); },
+  });
 }
 function leave() {
   battle = null;
@@ -787,25 +779,33 @@ export function questEnds(hud) {
   const acts = won
     ? `${button("home", "Map", next ? "wood" : "blue c-go")}${shop}${next ? button("next", "Next stage", "blue c-go") : ""}`
     : `${button("home", "Map", "wood")}${shop}${button("again", "Retry", "blue c-go")}`;
-  screens.spoils.className = `camp c-modal ${won ? "won" : "lost"}${legend ? " legend" : ""}`;
-  screens.spoils.setAttribute("aria-label", title);
-  screens.spoils.innerHTML = `<div class="c-panel spoils-panel">
-    <div class="stage-head">${ribbon(title, !won || legend)}</div>
-    ${won ? (r.variant === 0 ? stars(r.stars, "huge") : `<div class="spoils-crest">${img(ic(legend ? "crown" : "star"))}</div>`) : `<div class="spoils-crest">${img(ic("boss"))}</div>`}
+  showSpoils(`${won ? "won" : "lost"}${legend ? " legend" : ""}`, title,
+    won ? (r.variant === 0 ? stars(r.stars, "huge") : `<div class="spoils-crest">${img(ic(legend ? "crown" : "star"))}</div>`) : `<div class="spoils-crest">${img(ic("boss"))}</div>`, `
     <p class="c-lede">${sub}</p>
     <ul class="spoils-list">
       <li><span>${won ? "Battle won" : "Waves cleared"}</span><b>${r.pay}</b></li>
       ${r.bonus ? `<li><span>${r.first ? (r.variant ? "First clear" : "First clear and stars") : "New stars"}</span><b>${r.bonus}</b></li>` : ""}
       <li class="sum"><span>${img(ic("renown"))}Renown</span><b data-count="${total}">+${total}</b></li>
     </ul>
-    ${!won && !can ? `<p class="c-sub">Renown is yours to keep. Spend it in the Armory.</p>` : ""}
+    ${!won && !can ? `<p class="c-sub">Renown is yours to keep. Spend it in the Armory.</p>` : ""}`, acts, won ? (r.variant === 0 ? r.stars : 1) : 0, legend);
+  countUp(screens.spoils.querySelector("[data-count]"), total);
+  if (total) H.sfx("tally", { delay: 0.5 });
+  return r;
+}
+// The panel that closes any battle. Each of `chimes` stars lands with a note.
+function showSpoils(cls, title, crest, body, acts, chimes = 0, red = false) {
+  closeDialog();
+  screens.spoils.className = `camp c-modal ${cls}`;
+  screens.spoils.setAttribute("aria-label", title);
+  screens.spoils.innerHTML = `<div class="c-panel spoils-panel">
+    <div class="stage-head">${ribbon(title, red || cls.startsWith("lost"))}</div>
+    ${crest}${body}
     <div class="acct-slot-line">${accountLine()}</div>
     <div class="c-row">${acts}</div></div>`;
   screens.spoils.hidden = false;
   spoilsAt = performance.now();
-  countUp(screens.spoils.querySelector("[data-count]"), total);
+  for (let i = 0; i < chimes; i++) H.sfx("star", { delay: 0.4 + i * 0.26, rate: [1, 1.26, 1.5][i] });
   screens.spoils.querySelector(".c-go")?.focus({ preventScroll: true });
-  return r;
 }
 function countUp(el, n) {
   if (still() || !n) return;
@@ -871,6 +871,7 @@ onAct.up = (b) => {
 onAct.buy = (b) => {
   if (!P.buy(save, chosen)) { b.classList.remove("nope"); void b.offsetWidth; b.classList.add("nope"); H.sfx("invalid"); return; }
   const u = chosen;
+  H.sfx("forge");
   revealAll([{ type: "up", u }], () => {
     paintArmory();
     screens.armory.querySelector(`.up[data-u="${u}"]`)?.focus({ preventScroll: true });
@@ -913,7 +914,7 @@ function showReveal(r) {
       ${button("onward", "Continue", `${d.red ? "red" : "blue"} c-go`)}</div></div>`;
   el.hidden = false;
   rv.at = performance.now();
-  H.sfx("upgrade"); H.buzz(30);
+  H.stinger("unlock"); H.buzz(30);
   el.querySelector(".c-go").focus({ preventScroll: true });
   stageReveal(d);
 }
@@ -921,6 +922,7 @@ function nextReveal(force) {
   if (screens.reveal.hidden || (!force && performance.now() - rv.at < 500)) return;
   if (rv.queue.length) { screens.reveal.hidden = true; void screens.reveal.offsetWidth; showReveal(rv.queue.shift()); return; }
   stopReveal();
+  H.endStinger();
   screens.reveal.hidden = true; screens.reveal.innerHTML = "";
   const then = rv.then; rv.then = null; then?.();
 }
@@ -1033,4 +1035,4 @@ export function bookMarks() {
 export function bookClosed() { if (!screens.realm.hidden) paintRealm(); }
 
 // Test hook: `?test` exposes the campaign to scripted checks.
-export const campDebug = { get save() { return save; }, set(raw) { save = P.saveProgress(P.clean(raw)); focusAt = null; repaint(); }, fight, reveal: (list) => revealAll(list, () => {}), openRealm, openArmory, openStage, openLegend, openModes, openAccount };
+export const campDebug = { get save() { return save; }, set(raw) { save = P.saveProgress(P.clean(raw)); focusAt = null; repaint(); }, fight, reveal: (list) => revealAll(list, () => {}), openRealm, openArmory, openStage, openLegend, openModes, openAccount, openSettings, openQuick };

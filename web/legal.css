@@ -1,0 +1,33 @@
+/* The privacy and terms pages. */
+@font-face { font-family: "Grenze"; src: url("/fonts/grenze.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+* { box-sizing: border-box; }
+html { background: #1c110a; }
+body { margin: 0; min-height: 100vh; padding: max(20px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom)); font: 500 20px/1.4 Grenze, Georgia, serif; color: #3a2414; }
+body::before { content: ""; position: fixed; inset: -20px; z-index: -1; background: #1c110a url("/assets/v3/title.webp") center / cover; filter: blur(7px) brightness(.45) saturate(.9); }
+@media (max-aspect-ratio: 4/5) { body::before { background-image: url("/assets/v3/title-tall.webp"); } }
+header, main, footer { max-width: 720px; margin-inline: auto; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+header img { display: block; width: 84px; height: auto; filter: drop-shadow(0 4px 6px rgba(0,0,0,.6)); }
+main { border: 24px solid transparent; border-image: url("/ui/v3/camp/panel.webp") 130 fill / 56px stretch; background: #fae9bc padding-box; padding: 10px 22px 14px; filter: drop-shadow(0 12px 20px rgba(0,0,0,.6)); }
+h1 { margin: 0; font-size: 44px; line-height: 1; color: #3a1f0c; }
+h2 { margin: 26px 0 6px; font-size: 26px; line-height: 1.1; color: #8a4c10; }
+p, ul { margin: 0 0 10px; }
+ul { padding-left: 22px; }
+li { margin-bottom: 6px; }
+li::marker { color: #b98a3e; }
+b { font-weight: 700; color: #2e1808; }
+.date { margin-top: 6px; font-size: 16px; color: #7a5530; }
+a { color: #1f3a7a; text-underline-offset: 3px; }
+a:focus-visible { outline: 2px solid #c99a45; outline-offset: 3px; }
+.back { display: inline-grid; place-items: center; min-height: 50px; padding: 0 12px; border: 12px solid transparent; border-image: url("/ui/v3/camp/btn-blue.webp") 40 fill / 20px stretch; color: #ffeec4; font-size: 21px; font-weight: 700; line-height: 1; text-decoration: none; text-shadow: 0 2px 0 rgba(0,0,0,.55); filter: drop-shadow(0 4px 5px rgba(0,0,0,.45)); }
+.back:hover { filter: drop-shadow(0 4px 5px rgba(0,0,0,.45)) brightness(1.15); }
+footer { display: flex; justify-content: center; gap: 22px; margin-top: 14px; font-size: 18px; font-weight: 600; }
+footer a { color: #fbe9c0; padding: 6px 2px; }
+footer a[aria-current] { color: #ffd970; text-decoration: none; }
+@media (max-width: 560px) {
+  body { padding-inline: 8px; font-size: 18px; }
+  header img { width: 64px; }
+  main { border-width: 16px; border-image-width: 38px; padding: 10px 12px 8px; }
+  h1 { font-size: 36px; }
+  h2 { font-size: 23px; margin-top: 20px; }
+}

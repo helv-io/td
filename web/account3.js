@@ -106,16 +106,17 @@ const WHY = {
   slow_down: "Too many attempts. Wait a minute and try again.",
   storage: "This browser blocks storage, so it cannot stay signed in.",
   held: "That is a different account. Sign out here first to switch.",
+  expired: "Sign in again to delete your data.",
 };
 
 // ---------- dialog ----------
-let manual = false, view = null, H = null, problem = "", asking = "", leaving = false, clock = 0, drawn = "";
+let erased = false, manual = false, view = null, H = null, problem = "", asking = "", leaving = false, clock = 0, drawn = "";
 
 async function onCredential(credential) {
-  problem = ""; asking = "";
+  problem = ""; asking = ""; erased = false;
   const why = await S.signIn(credential);
   if (why && why !== "busy") { problem = WHY[why] || "Sign-in failed. Try again."; H?.sfx("invalid"); }
-  else if (!why) { H?.sfx("upgrade"); H?.buzz(20); }
+  else if (!why) { H?.sfx("achieve"); H?.buzz(20); }
   paintAccount();
   if (!why) view?.root.querySelector(".c-go")?.focus({ preventScroll: true });
 }
@@ -136,6 +137,8 @@ function ledger() {
   </ul>`;
 }
 
+const legal = `<p class="c-legal"><a href="/privacy" target="_blank">Privacy</a><a href="/terms" target="_blank">Terms</a></p>`;
+
 function guestTop() {
   const perk = (icon, head, text) => `<li>${img(icon)}<span><b>${head}</b>${text}</span></li>`;
   return `<h2>Keep your chronicle</h2>
@@ -144,16 +147,16 @@ function guestTop() {
       ${perk(ic("map"), "Campaign", "Stages, stars and challenges")}
       ${perk(ic("armory"), "Armory", "Unlocks, upgrades and renown")}
       ${perk(ic("laurel"), "Records", "Best runs and victories")}
-      ${perk(ic("gear"), "Settings", "Sound and screen shake")}
+      ${perk(ic("gear"), "Settings", "Sound, music and screen shake")}
     </ul>`;
 }
 function guestFoot(a) {
   const d = S.readLocal(), c = P.clean(d.campaign);
   const have = S.localHasProgress();
   const bits = [P.totalStars(c) && `${P.totalStars(c)} ${P.totalStars(c) === 1 ? "star" : "stars"}`, c.owned.length && `${c.owned.length} ${c.owned.length === 1 ? "upgrade" : "upgrades"}`, d.run.wave && `best run wave ${d.run.wave}`].filter(Boolean);
-  return `${problem ? `<p class="acct-problem" role="alert">${problem}</p>` : ""}
+  return `${problem ? `<p class="acct-problem" role="alert">${problem}</p>` : ""}${erased ? `<p class="acct-erased" role="status">Your data was deleted from the server. Your progress stays on this device.</p>` : ""}
     <p class="c-sub">${have ? `Progress on this device${bits.length ? ` (${bits.join(", ")})` : ""} joins your account.` : "You can keep playing offline. Progress syncs when you reconnect."}</p>
-    ${a.status === "joining" ? "" : `<button type="button" class="acct-link" data-act="close">Keep playing as guest</button>`}`;
+    ${a.status === "joining" ? "" : `<button type="button" class="acct-link" data-act="close">Keep playing as guest</button>`}${legal}`;
 }
 
 function userTop(a) {
@@ -168,11 +171,14 @@ function userFoot(a) {
   const err = problem ? `<p class="acct-problem" role="alert">${problem}</p>` : "";
   if (asking === "lost") return `<div class="acct-ask"><p><b>Some progress has not synced.</b> Signing out now loses it.</p>
     <div class="c-row">${button("acct-stay", "Stay signed in", "blue c-go")}${button("acct-force", "Sign out anyway", "red")}</div></div>`;
+  if (asking === "erase") return `<div class="acct-ask">${err}<p><b>Delete your data?</b> Everything kept for this account on the server is erased for good and every device is signed out. The progress on this device stays.</p>
+    <div class="c-row">${button("acct-stay", "Keep it", "blue c-go")}${button("acct-erase-now", leaving ? "Deleting..." : "Delete", "red", leaving ? "disabled" : "")}</div></div>`;
   if (asking) return `<div class="acct-ask"><p><b>Sign out?</b> Your progress stays safe in your account and returns when you sign in. This device goes back to guest play.</p>
     <div class="c-row">${button("acct-stay", "Stay", "blue c-go")}${button("acct-leave", leaving ? "Signing out..." : "Sign out", "red", leaving ? "disabled" : "")}</div></div>`;
   if (a.status === "expired") return `${err}<button type="button" class="acct-link" data-act="acct-out">Sign out of this device</button>`;
   const main = a.status === "outdated" ? button("acct-reload", "Reload", "blue c-go") : button("close", "Done", "blue c-go");
-  return `${err}<div class="c-row acct-acts">${button("acct-out", "Sign out", "wood")}${a.status === "outdated" ? "" : button("acct-sync", `${img(ic("dove"))}Sync now`, "wood")}${main}</div>`;
+  return `${err}<div class="c-row acct-acts">${button("acct-out", "Sign out", "wood")}${a.status === "outdated" ? "" : button("acct-sync", `${img(ic("dove"))}Sync now`, "wood")}${main}</div>
+    <p class="c-legal"><a href="/privacy" target="_blank">Privacy</a><a href="/terms" target="_blank">Terms</a><button type="button" data-act="acct-erase">Delete my data</button></p>`;
 }
 
 function drawGoogle(a) {
@@ -225,7 +231,21 @@ async function leave(force) {
   view?.root.querySelector(".c-go, .c-close")?.focus({ preventScroll: true });
 }
 
+async function erase() {
+  if (leaving) return;
+  leaving = true; problem = ""; paintAccount();
+  const why = await S.deleteAccount();
+  leaving = false; asking = "";
+  if (why) problem = WHY[why] || "Your data could not be deleted. Try again.";
+  else { erased = true; window.google?.accounts?.id?.disableAutoSelect?.(); }
+  if (why && why !== "expired") asking = "erase";
+  paintAccount();
+  view?.root.querySelector(".c-go, .c-close")?.focus({ preventScroll: true });
+}
+
 export const accountActs = {
+  "acct-erase": () => { asking = "erase"; problem = ""; paintAccount(); view.root.querySelector(".c-go")?.focus({ preventScroll: true }); },
+  "acct-erase-now": () => erase(),
   "acct-sync": async () => {
     // let the player see that something happened
     manual = true; paintAccount();
@@ -233,7 +253,7 @@ export const accountActs = {
     manual = false; paintAccount();
   },
   "acct-out": () => { asking = "out"; problem = ""; paintAccount(); view.root.querySelector(".c-go")?.focus({ preventScroll: true }); },
-  "acct-stay": () => { asking = ""; paintAccount(); view.root.querySelector(".c-go, .c-close")?.focus({ preventScroll: true }); },
+  "acct-stay": () => { asking = ""; problem = ""; paintAccount(); view.root.querySelector(".c-go, .c-close")?.focus({ preventScroll: true }); },
   "acct-leave": () => leave(false),
   "acct-force": () => leave(true),
   "acct-retry": () => paintAccount(),
@@ -242,7 +262,7 @@ export const accountActs = {
 
 // Fills `host` with the dialog. Returns what to call when it closes.
 export function mountAccount(host, handlers, chrome) {
-  H = handlers; problem = ""; asking = ""; drawn = "";
+  H = handlers; erased = false; problem = ""; asking = ""; drawn = "";
   host.innerHTML = `<div class="c-panel acct-panel">${chrome}
     <div class="acct-art">${img("/assets/v3/realm/chronicle.webp")}<i></i></div>
     <div class="acct-body"><div class="acct-top"></div>

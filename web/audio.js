@@ -1,176 +1,389 @@
-const VARIANTS = {
-  bolt: 4, hit: 4, click: 4,
-  mortar: 3, frost: 3, lance: 3, death: 3, coin: 3, place: 3,
-  upgrade: 3, sell: 3, wave: 3, invalid: 3, boom: 3, leak: 2,
-};
-const ACE = {
-  click: "ui_pluck",
-  invalid: "ui_stab",
-  wave: "wave_horn",
-  upgrade: "upgrade_sparkle",
-  frost: "frost_chime",
-  mortar: "boom",
-  boom: "boom",
-  death: "coin_jingle",
-  hit: "cymbal_hit",
-  leak: "rumble",
-  place: "war_drum",
-  sell: "coin_jingle",
-  win: "banner_fanfare",
-  lose: "monster_growl",
-};
-const ACE_COUNT = { cymbal_hit: 2 };
-const LIMITS = { bolt: 4, hit: 5, death: 3, click: 2, coin: 3, mortar: 3, boom: 2 };
+// Plays music, sound effects and ambience through Web Audio. Which sounds
+// belong where is decided in sound3.js.
+import { CUES, resolveCue } from "./sound3.js";
 
-let ctx = null;
-let sfxGain = null;
-let musicGain = null;
-const buffers = new Map();
-const voices = new Map();
-let musicName = "";
-let musicNode = null;
-let musicVol = 0.55;
+const FX = "/assets/audio/fx/", MUSIC = "/assets/audio/music/music.json";
+const MAX_VOICES = 28;
+// Loudness of each bus with its slider at the top.
+const MUSIC_TOP = 0.85, SFX_TOP = 1.0;
+// How far the loop steps back under a stinger and under a big moment.
+const UNDER_STING = 0.3, UNDER_HIT = 0.6;
+
+let ctx = null, master, sfxBus, musicBus, duckBus, ambBus;
+const vol = { on: true, music: 0.6, effects: 0.8 };
+let ext = "";
+const log = [];
+const note = (what) => { log.push(what); if (log.length > 400) log.shift(); };
 
 export function audioExt() {
-  const probe = document.createElement("audio");
-  const ogg = probe.canPlayType('audio/ogg; codecs="opus"');
+  if (ext) return ext;
+  const ogg = document.createElement("audio").canPlayType('audio/ogg; codecs="opus"');
   const apple = /iP(hone|ad|od)|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
   const safari = /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent);
-  if (!ogg || apple || safari) return "m4a";
-  return "ogg";
+  return (ext = !ogg || apple || safari ? "m4a" : "ogg");
 }
 
-export async function unlockAudioBus() {
-  if (!ctx) {
-    ctx = new AudioContext();
-    sfxGain = ctx.createGain();
-    musicGain = ctx.createGain();
-    sfxGain.connect(ctx.destination);
-    musicGain.connect(ctx.destination);
+// Sliders feel even when gain follows their square.
+const curve = (v) => v * v;
+const ramp = (param, v, t = 0.08) => { param.cancelScheduledValues(ctx.currentTime); param.setTargetAtTime(v, ctx.currentTime, t); };
+
+// ---------- loading ----------
+const fetched = new Map();
+function bytes(url) {
+  if (!fetched.has(url)) {
+    const p = fetch(url).then((r) => {
+      // a missing file may come back as the page itself
+      if (!r.ok || (r.headers.get("content-type") || "").includes("text/html")) throw new Error(url);
+      return r.arrayBuffer();
+    });
+    p.catch(() => fetched.delete(url));
+    fetched.set(url, p);
   }
-  if (ctx.state !== "running") await ctx.resume();
+  return fetched.get(url);
+}
+const json = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(url); return r.json(); });
+const decode = (data) => new Promise((ok, no) => { const p = ctx.decodeAudioData(data.slice(0), ok, no); p?.catch?.(no); });
+
+// Decodes `base` in the format this browser prefers, or in the other one.
+async function load(base, v = "") {
+  const first = audioExt();
+  for (const e of [first, first === "ogg" ? "m4a" : "ogg"]) {
+    const url = `${base}.${e}${v ? `?v=${v}` : ""}`;
+    try { const buf = await decode(await bytes(url)); fetched.delete(url); return buf; } catch { fetched.delete(url); }
+  }
+  throw new Error(`cannot load ${base}`);
 }
 
-export function setSfxGain(value) {
-  if (sfxGain) sfxGain.gain.value = value;
+let bankInfo = null, musicInfo = null;
+const getBank = () => (bankInfo ||= json(`${FX}sfx.json`).catch((e) => { bankInfo = null; throw e; }));
+const getMusic = () => (musicInfo ||= json(MUSIC).catch((e) => { musicInfo = null; throw e; }));
+
+// Fetches what the first tap will need, so that it sounds at once.
+export function warmAudio() {
+  if (!vol.on) return;
+  getBank().then((b) => bytes(`${FX}sfx.${audioExt()}${b.v ? `?v=${b.v}` : ""}`)).catch(() => {});
+  getMusic().then((m) => { const s = resolveCue(want || "menu", m); if (s?.url) bytes(trackUrl(s)); }).catch(() => {});
+}
+const trackUrl = (s) => `${s.url}.${audioExt()}${s.v ? `?v=${s.v}` : ""}`;
+
+// ---------- start ----------
+function build() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return false;
+  ctx = new AC({ latencyHint: "interactive" });
+  const limit = ctx.createDynamicsCompressor();
+  limit.threshold.value = -8; limit.knee.value = 6; limit.ratio.value = 8; limit.attack.value = 0.004; limit.release.value = 0.2;
+  const gain = (to) => { const g = ctx.createGain(); g.connect(to); return g; };
+  limit.connect(ctx.destination);
+  master = gain(limit); sfxBus = gain(master); ambBus = gain(sfxBus); musicBus = gain(master); duckBus = gain(musicBus);
+  applyVolume(true);
+  ctx.onstatechange = () => { if (ctx.state === "running") settle(); };
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) ctx.suspend().catch(() => {});
+    else if (vol.on) ctx.resume().catch(() => {});
+  });
+  return true;
 }
 
-export function setMusicGain(value) {
-  musicVol = value;
-  if (musicGain) musicGain.gain.setTargetAtTime(value, ctx.currentTime, 0.05);
-}
-
-async function loadBuffer(url) {
-  if (buffers.has(url)) return buffers.get(url);
-  const pending = fetch(url)
-    .then((res) => {
-      if (!res.ok) throw new Error(url);
-      return res.arrayBuffer();
-    })
-    .then((data) => ctx.decodeAudioData(data.slice(0)));
-  buffers.set(url, pending);
+// Call from every tap or key press until sound runs. Browsers only let audio
+// start inside a gesture, and may stop it again after a call or a lock.
+export function unlockAudio() {
   try {
-    return await pending;
-  } catch (err) {
-    buffers.delete(url);
-    throw err;
-  }
+    if (!ctx && !build()) return;
+    if (ctx.state !== "running" && !document.hidden) ctx.resume().then(settle, () => {});
+    else settle();
+  } catch { /* no audio on this device */ }
+}
+export const audioRunning = () => ctx?.state === "running";
+
+function settle() {
+  if (!ctx || !vol.on) return;
+  loadBank();
+  flush();
+  if (want) startMusic();
+  if (ambWant) startAmbience();
 }
 
-async function loadNamed(folder, name) {
-  const ext = audioExt();
+export function setVolume({ on = vol.on, music = vol.music, effects = vol.effects }) {
+  const woke = on && !vol.on;
+  Object.assign(vol, { on, music, effects });
+  if (!ctx) return;
+  applyVolume();
+  if (woke) { if (ctx.state !== "running") ctx.resume().catch(() => {}); settle(); }
+  else if (on) { if (want && !now) startMusic(); if (ambWant && !amb) startAmbience(); }
+}
+function applyVolume(now = false) {
+  const set = (g, v) => (now ? (g.gain.value = v) : ramp(g.gain, v, 0.04));
+  set(master, vol.on ? 1 : 0);
+  set(musicBus, curve(vol.music) * MUSIC_TOP);
+  set(sfxBus, curve(vol.effects) * SFX_TOP);
+}
+
+// ---------- sound effects ----------
+let bank = null, bankLoad = null, waiting = [];
+const voices = [], last = new Map(), recent = new Map();
+
+// Where the sync click landed tells how far this decoder shifted the clips.
+function shiftOf(buf, sync) {
+  const d = buf.getChannelData(0), n = Math.min(d.length, Math.floor(buf.sampleRate * (sync + 0.15)));
+  let at = -1, top = 0;
+  for (let i = 0; i < n; i++) { const a = Math.abs(d[i]); if (a > top) { top = a; at = i; } }
+  return top > 0.05 ? at / buf.sampleRate - sync : 0;
+}
+function loadBank() {
+  if (bank || bankLoad) return bankLoad;
+  bankLoad = getBank().then(async (info) => {
+    const buf = await load(`${FX}sfx`, info.v);
+    bank = { info, buf, shift: shiftOf(buf, info.sync ?? 0.1) };
+    flush();
+  }).catch(() => { waiting = []; setTimeout(() => { bankLoad = null; }, 10000); });
+  return bankLoad;
+}
+
+function flush() {
+  if (!bank || ctx.state !== "running") return;
+  const t = performance.now(), w = waiting;
+  waiting = [];
+  for (const { name, o, at } of w) if (t - at < 700) sfx(name, o);
+}
+
+// Plays one effect. o: { vol, pan, rate, delay }.
+export function sfx(name, o = {}) {
+  if (!vol.on || !vol.effects || !ctx) return false;
+  if (!bank || ctx.state !== "running") {
+    // the tap that wakes the audio is heard too
+    if (waiting.length < 4 && !document.hidden) waiting.push({ name, o, at: performance.now() });
+    return false;
+  }
+  const c = bank.info.cues[name];
+  if (!c) { note(`missing:${name}`); return false; }
+  const t = ctx.currentTime + (o.delay || 0), prio = c.prio ?? 1;
+  for (let i = voices.length - 1; i >= 0; i--) if (voices[i].end <= ctx.currentTime) voices.splice(i, 1);
+  const prev = last.get(name);
+  if (prev && Math.abs(t - prev.t) < (c.gap ?? 0.04)) return false;
+  const same = voices.filter((v) => v.name === name);
+  if (same.length >= (c.max || 3)) {
+    if (prio < 2) return false;
+    stopVoice(same[0]);
+  }
+  if (voices.length >= MAX_VOICES) {
+    const low = voices.reduce((a, b) => (b.prio < a.prio ? b : a));
+    if (low.prio > prio || (low.prio === prio && prio < 2)) return false;
+    stopVoice(low);
+  }
+  // never the same take twice running
+  let i = Math.floor(Math.random() * c.clips.length);
+  if (c.clips.length > 1 && prev && i === prev.i) i = (i + 1) % c.clips.length;
+  last.set(name, { t, i });
+  const [start, dur] = c.clips[i];
+  const jitter = c.pitch || 0;
+  const rate = (o.rate || 1) * (1 + (Math.random() * 2 - 1) * jitter);
+  // a crowd of the same sound, or of many, is turned down a little
+  const crowd = prio < 2 ? 1 / Math.sqrt(1 + same.length * 0.6 + Math.max(0, voices.length - 8) * 0.08) : 1;
+  const src = ctx.createBufferSource(), g = ctx.createGain();
+  src.buffer = bank.buf; src.playbackRate.value = rate;
+  g.gain.value = Math.max(0, (c.gain ?? 0.5) * (o.vol ?? 1) * crowd * (jitter ? 0.92 + Math.random() * 0.16 : 1));
+  src.connect(g);
+  let out = g;
+  if (o.pan && ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, o.pan)); g.connect(p); out = p; }
+  out.connect(sfxBus);
+  src.start(t, Math.max(0, start + bank.shift), dur);
+  const v = { name, prio, src, g, end: t + dur / rate };
+  src.onended = () => { out.disconnect(); };
+  voices.push(v);
+  recent.set(name, (recent.get(name) || 0) + 1);
+  note(name);
+  if (prio >= 3) duck(UNDER_HIT, Math.min(dur, 2.2));
+  return true;
+}
+function stopVoice(v) {
+  voices.splice(voices.indexOf(v), 1);
+  ramp(v.g.gain, 0, 0.015);
+  try { v.src.stop(ctx.currentTime + 0.08); } catch { /* already over */ }
+}
+
+// ---------- ambience ----------
+let amb = null, ambWant = "", ambBank = null, ambLevel = 1;
+export function ambience(name, level = 1) {
+  if (level !== ambLevel) { ambLevel = level; if (ctx) ramp(ambBus.gain, level, 0.5); }
+  if (name === ambWant) return;
+  ambWant = name || "";
+  if (amb) { fadeOut(amb, 1.5); amb = null; }
+  if (ambWant && ctx) startAmbience();
+}
+async function startAmbience() {
+  if (!vol.on || !vol.effects || amb) return;
+  const name = ambWant;
   try {
-    return await loadBuffer(`/assets/audio/${folder}${name}.${ext}`);
-  } catch {
-    const other = ext === "ogg" ? "m4a" : "ogg";
-    return loadBuffer(`/assets/audio/${folder}${name}.${other}`);
-  }
+    ambBank ||= getBank().then(async (info) => { const buf = await load(`${FX}amb`, info.v); return { info, buf, shift: shiftOf(buf, info.sync ?? 0.1) }; });
+    const b = await ambBank.catch((e) => { ambBank = null; throw e; });
+    const l = b.info.loops?.[name];
+    if (!l || name !== ambWant || amb) return;
+    const src = ctx.createBufferSource(), g = ctx.createGain(), s = l.clip[0] + b.shift;
+    src.buffer = b.buf; src.loop = true; src.loopStart = s; src.loopEnd = s + l.clip[1];
+    g.gain.value = 0; src.connect(g); g.connect(ambBus);
+    ambBus.gain.value = ambLevel;
+    src.start(0, s + Math.random() * l.clip[1] * 0.9);
+    g.gain.linearRampToValueAtTime(l.gain ?? 0.2, ctx.currentTime + 2);
+    amb = { name, src, g };
+  } catch { /* the land stays quiet */ }
 }
 
-function playBuffer(buffer, volume, pan, rate) {
-  const src = ctx.createBufferSource();
-  src.buffer = buffer;
-  src.playbackRate.value = rate;
-  const gain = ctx.createGain();
-  gain.gain.value = Math.max(0, volume);
-  let node = gain;
-  if (pan != null && ctx.createStereoPanner) {
-    const panner = ctx.createStereoPanner();
-    panner.pan.value = Math.max(-1, Math.min(1, pan));
-    gain.connect(panner);
-    node = panner;
+// ---------- music ----------
+let ending = false, want = "", now = null, loading = "", scale = 1, sting = null, stingTurn = 0, hitUntil = 0;
+const tracks = new Map(); // decoded loops, newest last
+const places = new Map(); // where each loop was left
+
+function track(s) {
+  let p = tracks.get(s.key);
+  if (p) tracks.delete(s.key);
+  else { p = load(s.url, s.v); p.catch(() => { if (tracks.get(s.key) === p) tracks.delete(s.key); }); }
+  tracks.set(s.key, p);
+  // two minutes of decoded music take some 45 MB, so few are kept
+  const loops = [...tracks.keys()].filter((k) => !isSting(k));
+  while (loops.length > 3) { const k = loops.find((k) => k !== now?.key && k !== s.key); loops.splice(loops.indexOf(k), 1); tracks.delete(k); }
+  return p;
+}
+const stings = new Set();
+const isSting = (k) => stings.has(k);
+
+function fadeOut(n, secs) {
+  const t = ctx.currentTime;
+  n.g.gain.cancelScheduledValues(t);
+  n.g.gain.setValueAtTime(n.g.gain.value, t);
+  n.g.gain.linearRampToValueAtTime(0, t + secs);
+  try { n.src.stop(t + secs + 0.05); } catch { /* already over */ }
+  n.src.onended = () => n.g.disconnect();
+}
+function leaveMusic(secs) {
+  if (!now) return;
+  places.set(now.key, (now.from + ctx.currentTime - now.at) % now.len);
+  fadeOut(now, secs);
+  now = null;
+}
+
+// Asks for a looping cue, or "" for silence. `level` lowers it, as in a menu
+// over a battle.
+export function music(name, level = 1) {
+  name = name || "";
+  if (level !== scale) { scale = level; if (now) ramp(now.g.gain, now.gain * scale, 0.25); }
+  if (name === want) return;
+  want = name;
+  note(`music:${name}`);
+  // moving on lets a closing stinger ring out briefly
+  if (name && ending) endSting(1.2);
+  if (!ctx) return;
+  if (!name) { leaveMusic(1.0); return; }
+  startMusic();
+}
+
+async function startMusic() {
+  if (!vol.on || !vol.music || !want) return;
+  const name = want;
+  let s;
+  try { s = resolveCue(name, await getMusic()); } catch { return; }
+  if (!s?.url || name !== want) return;
+  if (now?.key === s.key) { now.cue = name; return; }
+  if (loading === s.key) return;
+  loading = s.key;
+  let buf;
+  try { buf = await track(s); } catch { if (loading === s.key) loading = ""; return; }
+  if (loading === s.key) loading = "";
+  const cur = want && resolveCue(want, await getMusic());
+  if (cur?.key !== s.key) { if (want) startMusic(); return; }
+  if (now?.key === s.key) return;
+  const fade = name === "boss" ? 0.8 : 1.6;
+  leaveMusic(fade);
+  const src = ctx.createBufferSource(), g = ctx.createGain();
+  src.buffer = buf; src.loop = true;
+  // decoders may pad the end; the manifest knows the true length
+  const len = s.len && Math.abs(buf.duration - s.len) < 0.2 ? Math.min(buf.duration, s.len) : buf.duration;
+  src.loopStart = 0; src.loopEnd = len;
+  const from = name === "boss" ? 0 : (places.get(s.key) || 0) % len;
+  g.gain.value = 0; src.connect(g); g.connect(duckBus);
+  src.start(0, from);
+  g.gain.linearRampToValueAtTime(s.gain * scale, ctx.currentTime + fade);
+  now = { cue: want, key: s.key, src, g, gain: s.gain, from, at: ctx.currentTime, len };
+  note(`playing:${s.key}`);
+}
+
+// Fetches cues likely to be needed soon. Stingers are decoded ahead so they
+// land on time.
+export async function prepareMusic(...names) {
+  if (!ctx || !vol.on || !vol.music) return;
+  try {
+    const m = await getMusic();
+    for (const n of names) {
+      const s = resolveCue(n, m);
+      if (!s?.url) continue;
+      if (s.once) { stings.add(s.key); track(s).catch(() => {}); } else if (!tracks.has(s.key)) bytes(trackUrl(s)).catch(() => {});
+    }
+  } catch { /* later */ }
+}
+
+function duck(level, secs) {
+  const t = ctx.currentTime;
+  if (sting) return;
+  hitUntil = Math.max(hitUntil, t + secs);
+  duckBus.gain.cancelScheduledValues(t);
+  duckBus.gain.setTargetAtTime(level, t, 0.08);
+  duckBus.gain.setTargetAtTime(1, hitUntil, 0.5);
+}
+function unduck() { if (ctx) ramp(duckBus.gain, 1, 0.6); }
+
+// Plays a stinger. One that ends a battle replaces the loop; any other plays
+// over it.
+export async function stinger(name) {
+  const ends = name !== "unlock";
+  note(`sting:${name}`);
+  if (ends) { want = ""; if (ctx) leaveMusic(0.6); }
+  if (!ctx || !vol.on) return;
+  endSting(0.3);
+  ending = ends;
+  const turn = ++stingTurn, asked = performance.now();
+  let s = null;
+  try { s = resolveCue(name, await getMusic()); } catch { /* fall through */ }
+  if (turn !== stingTurn) return;
+  if (!s?.url) {
+    const fx = s?.sfx || CUES[name]?.sfx;
+    if (fx && sfx(fx)) duck(UNDER_STING, 2.5);
+    return;
   }
-  src.connect(gain);
-  node.connect(sfxGain);
+  if (!vol.music) return;
+  stings.add(s.key);
+  let buf;
+  try { buf = await track(s); } catch { return; }
+  if (turn !== stingTurn || performance.now() - asked > 4000) return;
+  const src = ctx.createBufferSource(), g = ctx.createGain();
+  src.buffer = buf; g.gain.value = s.gain;
+  src.connect(g); g.connect(musicBus);
   src.start();
+  const me = (sting = { name, src, g, ends });
+  ramp(duckBus.gain, UNDER_STING, 0.1);
+  src.onended = () => { g.disconnect(); if (sting === me) { sting = null; ending = false; unduck(); } };
+  note(`playing:${s.key}`);
+}
+export function endSting(secs = 1.5) {
+  stingTurn++; ending = false;
+  if (!sting) return;
+  const s = sting; sting = null;
+  fadeOut(s, secs);
+  unduck();
 }
 
-export async function playSfxBus(name, opts = {}) {
-  if (!ctx || !sfxGain) return;
-  const count = VARIANTS[name] || 0;
-  const file = count ? `${name}_${1 + Math.floor(Math.random() * count)}` : name;
-  const active = voices.get(name) || 0;
-  if (active >= (LIMITS[name] || 4)) return;
-  voices.set(name, active + 1);
-  const rate = 0.94 + Math.random() * 0.12;
-  const jitter = 0.94 + Math.random() * 0.12;
-  const volume = (opts.volume ?? 0.8) * jitter;
-  const ace = ACE[name];
-  if (!ace) {
-    try {
-      const buffer = await loadNamed("", file).catch(() => loadNamed("", name));
-      playBuffer(buffer, volume, opts.pan, rate);
-    } catch { /* missing clip */ }
-  }
-  if (ace) {
-    const n = ACE_COUNT[ace] || 4;
-    const aceName = `${ace}_${1 + Math.floor(Math.random() * n)}`;
-    try {
-      const buffer = await loadNamed("sfx/", aceName);
-      playBuffer(buffer, volume * 0.85, opts.pan, 0.96 + Math.random() * 0.08);
-    } catch { /* the base clip already played */ }
-  }
-  voices.set(name, Math.max(0, (voices.get(name) || 1) - 1));
+// Every file this browser would play, for keeping offline.
+export async function audioFiles() {
+  const m = await getMusic(), e = audioExt(), out = new Set();
+  for (const n of Object.keys(CUES)) { const s = resolveCue(n, m); if (s?.url) out.add(trackUrl(s)); }
+  const b = await getBank().catch(() => null);
+  if (b) for (const f of ["sfx", "amb"]) out.add(`${FX}${f}.${e}${b.v ? `?v=${b.v}` : ""}`);
+  return [...out];
 }
 
-export async function playMusicTrack(name) {
-  if (!ctx || !musicGain || musicName === name) return;
-  musicName = name;
-  const buffer = await loadNamed("music/", name);
-  if (musicName !== name) return;
-  const next = ctx.createBufferSource();
-  next.buffer = buffer;
-  next.loop = true;
-  const gain = ctx.createGain();
-  gain.gain.value = 0;
-  next.connect(gain);
-  gain.connect(musicGain);
-  next.start();
-  const now = ctx.currentTime;
-  gain.gain.linearRampToValueAtTime(1, now + 1.2);
-  const prev = musicNode;
-  musicNode = { src: next, gain };
-  if (prev) {
-    prev.gain.gain.cancelScheduledValues(now);
-    prev.gain.gain.setValueAtTime(prev.gain.gain.value, now);
-    prev.gain.gain.linearRampToValueAtTime(0, now + 1.2);
-    setTimeout(() => { try { prev.src.stop(); } catch { /* already stopped */ } }, 1400);
-  }
-  musicGain.gain.setTargetAtTime(musicVol, now, 0.05);
-}
-
-export async function playStinger(name) {
-  if (!ctx || !musicGain) return;
-  const buffer = await loadNamed("music/", name);
-  const src = ctx.createBufferSource();
-  src.buffer = buffer;
-  const gain = ctx.createGain();
-  gain.gain.value = 1;
-  src.connect(gain);
-  gain.connect(musicGain);
-  if (musicNode) musicNode.gain.gain.setTargetAtTime(0.25, ctx.currentTime, 0.08);
-  src.start();
-  src.onended = () => {
-    if (musicNode) musicNode.gain.gain.setTargetAtTime(1, ctx.currentTime, 0.2);
-  };
-}
+// What is sounding, for scripted checks.
+export const audioDebug = () => ({
+  state: ctx?.state || "none", ext: audioExt(), bank: !!bank, want, cue: now?.cue || "", track: now?.key || "",
+  sting: sting?.name || "", amb: amb?.name || "", voices: voices.length, kept: [...tracks.keys()],
+  gain: ctx ? { master: master.gain.value, music: musicBus.gain.value, effects: sfxBus.gain.value } : null,
+  counts: Object.fromEntries(recent), log: [...log],
+});

@@ -1,42 +1,29 @@
 namespace td
 
-test "greenvale path is connected and long" {
-    let path = path_points(0)
-    assert path.0.len() >= 20
-    assert path.2 > 1200.0
-    let start = point_on_path(path.0.clone(), path.1.clone(), 0.0)
-    let end = point_on_path(path.0.clone(), path.1.clone(), path.2)
-    assert start.0 < 120.0
-    assert end.0 > 700.0
+test "greenvale's road is long and crosses the valley" {
+    let g = new_game(0, 1, 3)
+    let len = track_len(g.b.road)
+    assert g.path_x.len() >= 20
+    assert len > 1200.0
+    assert track_at(g.b.road, 0.0).0 < 120.0
+    assert track_at(g.b.road, len).0 > 700.0
 }
 
 test "three maps have distinct lengths" {
-    let a = path_points(0).2
-    let b = path_points(1).2
-    let c = path_points(2).2
+    let a = track_len(new_game(0, 1, 3).b.road)
+    let b = track_len(new_game(1, 1, 3).b.road)
+    let c = track_len(new_game(2, 1, 3).b.road)
     assert a != b
     assert b != c
     assert a > 200.0 && b > 200.0 && c > 200.0
 }
 
-test "path tiles block building" {
-    let g = new_game(LEGACY_MAP + 1, 1, 3)
-    assert !can_place(g, 0, 1)
-    assert !tile_buildable(g.tiles.clone(), 3, 1)
+test "unknown map ids fall back to greenvale" {
+    assert new_game(7, 1, 3).map_id == 0
+    assert new_game(1000, 1, 3).map_id == 0
 }
 
-test "grass away from path is buildable" {
-    let g = new_game(LEGACY_MAP + 1, 1, 3)
-    let n: u32 = 0
-    for row in 0..ROWS {
-        for col in 0..COLS {
-            if can_place(g, col.to_i32(), row.to_i32()) { n += 1 }
-        }
-    }
-    assert n > 20
-}
-
-test "painted maps build only on their plots" {
+test "towers go only on plots" {
     let g = new_game(0, 1, 3)
     let count = g.cells.len() / 2
     assert count >= 12
@@ -54,58 +41,34 @@ test "painted maps build only on their plots" {
     assert g.b.keeps[0].x == g.plots[0]
     assert g.b.keeps[0].y == g.plots[1]
     assert !can_place(g, g.cells[0], g.cells[1])
+    assert g.sfx.contains(SFX_PLACE)
 }
 
-test "every plot reaches the road and stays off it" {
+test "flyers take a shorter route of their own" {
     let g = new_game(0, 1, 3)
-    let reach = keep_def(T_ARCHER, 0).range
-    for i in 0..g.cells.len() / 2 {
-        let x = g.plots[i * 2]
-        let y = g.plots[i * 2 + 1]
-        let best: f32 = 1.0e9
-        let d: f32 = 0.0
-        while d < g.path_len {
-            let p = point_on_path(g.path_x.clone(), g.path_y.clone(), d)
-            best = std.f32.min(best, std.f32.hypot(p.0 - x, p.1 - y))
-            d += 6.0
-        }
-        assert best > 40.0
-        assert best < reach
-    }
+    let len = track_len(g.b.sky)
+    assert len > 400.0
+    assert len < track_len(g.b.road)
+    let i = v3_spawn(mut g, E_BAT, 1.0, len * 0.5).to_u64()
+    let mid = track_at(g.b.sky, len * 0.5)
+    assert g.b.foes[i].x == mid.0 && g.b.foes[i].y == mid.1
 }
 
-test "flyers follow the painted flight path" {
-    let g = new_game(0, 1, 3)
-    assert g.air_len > 400.0
-    assert g.air_len < g.path_len
-    let mid = enemy_pos(g, true, g.air_len * 0.5)
-    assert mid.1 > g.fly_y0 + 40.0
-}
-
-test "targeting prefers furthest along path" {
+test "targeting follows the chosen mode" {
     let g = new_game(0, 1, 4)
-    place_enemy(mut g, 0, 1.0, false, 0.0)
-    place_enemy(mut g, 0, 1.0, false, 0.0)
-    g.enemies[0].dist = 40.0
-    g.enemies[1].dist = 180.0
-    let p0 = enemy_pos(g, false, 40.0)
-    let p1 = enemy_pos(g, false, 180.0)
-    g.enemies[0].x = p0.0
-    g.enemies[0].y = p0.1
-    g.enemies[1].x = p1.0
-    g.enemies[1].y = p1.1
-    let tower = Tower { alive: true, kind: 3, tier: 0, col: 4, row: 2, x: p1.0, y: p1.1 - 40.0, cd: 0.0, invested: 150, target_mode: 0, angle: 0.0 }
-    let pick = pick_target(g, tower)
-    assert pick == 1
-}
-
-test "armor reduces damage" {
-    let raw = 50.0
-    let soft = raw * armor_mul(0.0)
-    let hard = raw * armor_mul(18.0)
-    assert soft == 50.0
-    assert hard < soft
-    assert hard > 30.0
+    let a = v3_spawn(mut g, E_GOBLIN, 1.0, 300.0).to_u64()
+    let b = v3_spawn(mut g, E_GOBLIN, 1.0, 340.0).to_u64()
+    g.b.foes[a].hp = 8.0
+    g.b.foes[b].hp = 30.0
+    let def = keep_def(T_ARCHER, 0)
+    let k = Keep { alive: true, kind: T_ARCHER, x: g.b.foes[a].x, y: g.b.foes[a].y }
+    assert v3_pick(g, k, def, -1, -1) == b.to_i32()
+    k.mode = 1
+    assert v3_pick(g, k, def, -1, -1) == a.to_i32()
+    k.mode = 3
+    assert v3_pick(g, k, def, -1, -1) == a.to_i32()
+    k.mode = 4
+    assert v3_pick(g, k, def, -1, -1) == a.to_i32()
 }
 
 test "economy starts by difficulty and sell refunds" {
@@ -113,6 +76,7 @@ test "economy starts by difficulty and sell refunds" {
     let hard = new_game(0, 2, 1)
     assert easy.gold > hard.gold
     assert easy.lives > hard.lives
+    let start = easy.gold
     action_game(mut easy, 1, 0)
     pointer_game(mut easy, (easy.cells[0].to_f32() + 0.5) * TILE, (easy.cells[1].to_f32() + 0.5) * TILE, 1)
     action_game(mut easy, 2, 0)
@@ -120,44 +84,43 @@ test "economy starts by difficulty and sell refunds" {
     let before = easy.gold
     action_game(mut easy, 4, 0)
     assert easy.gold > before
-    assert easy.gold < before + 70
+    assert easy.gold < start
 }
 
-test "waves ramp and bosses land on fives" {
-    let w1 = make_wave(1, 1)
-    let w5 = make_wave(5, 1)
-    let w10 = make_wave(10, 1)
-    assert w1.len() >= 6
-    assert w5.len() >= 1
-    assert w5[0].kind == 5
-    assert w10[0].kind == 5
-    assert make_wave(12, 1).len() > w1.len()
+test "upgrades raise damage and cost gold" {
+    let g = new_game(0, 1, 1)
+    g.gold = 2000
+    assert v3_build(mut g, T_ARCHER, g.cells[0], g.cells[1])
+    assert keep_def(T_ARCHER, 2).dmg > keep_def(T_ARCHER, 0).dmg
+    assert keep_def(T_ARCHER, 2).range > keep_def(T_ARCHER, 0).range
+    action_game(mut g, 3, 0)
+    action_game(mut g, 3, 0)
+    assert g.sfx.contains(SFX_UPGRADE)
+    action_game(mut g, 14, 1)
+    assert g.sfx.contains(SFX_SPEC)
+    assert g.gold == 2000 - keep_def(T_ARCHER, 0).cost - keep_def(T_ARCHER, 1).cost - keep_def(T_ARCHER, 2).cost - keep_def(T_ARCHER, 3).cost
 }
 
-test "upgrade raises damage and costs gold" {
-    let d0 = tower_tier(0, 0)
-    let d2 = tower_tier(0, 2)
-    assert d2.damage > d0.damage
-    assert d2.range > d0.range
-    assert upgrade_cost(0, 0) > 0
-    assert upgrade_cost(0, 1) > upgrade_cost(0, 0)
-}
-
-test "tick advances enemies along the path" {
-    let g = new_game(LEGACY_MAP + 1, 1, 9)
+test "pause holds the clock and speed multiplies it" {
+    let g = new_game(0, 1, 9)
     action_game(mut g, 5, 0)
-    for _ in 0..40 {
-        tick_game(mut g, 50.0)
-    }
+    action_game(mut g, 7, 0)
+    tick_game(mut g, 50.0)
+    assert g.time == 0.0
+    action_game(mut g, 7, 0)
+    action_game(mut g, 6, 2)
+    tick_game(mut g, 50.0)
+    assert g.time > 0.09
+    for _ in 0..40 { tick_game(mut g, 50.0) }
     let moved = false
-    for e in g.enemies {
-        if e.alive && e.dist > 1.0 { moved = true }
+    for f in g.b.foes {
+        if f.alive && f.dist > 1.0 { moved = true }
     }
     assert g.wave == 1
     assert moved
 }
 
-test "endless continues after the last campaign wave" {
+test "endless continues after the last wave" {
     let g = new_game(0, 5, 3)
     assert g.endless
     assert g.difficulty == 1
@@ -167,26 +130,12 @@ test "endless continues after the last campaign wave" {
     assert g.phase == PHASE_PLAY
 }
 
-test "weakest targeting prefers the hurt enemy" {
-    let g = new_game(0, 1, 4)
-    place_enemy(mut g, 0, 1.0, false, 0.0)
-    place_enemy(mut g, 0, 1.0, false, 0.0)
-    g.enemies[0].hp = 30.0
-    g.enemies[1].hp = 8.0
-    g.enemies[0].x = 200.0
-    g.enemies[0].y = 200.0
-    g.enemies[1].x = 210.0
-    g.enemies[1].y = 200.0
-    let tower = Tower { alive: true, kind: 0, tier: 0, col: 3, row: 3, x: 200.0, y: 200.0, cd: 0.0, invested: 70, target_mode: 4, angle: 0.0 }
-    assert pick_target(g, tower) == 1
-}
-
-test "meteor spends gold and guard restores lives" {
-    let g = new_game(LEGACY_MAP + 1, 1, 2)
+test "meteor spends gold and restart begins again" {
+    let g = new_game(1, 2, 2)
     let gold = g.gold
-    let lives = g.lives
     action_game(mut g, 12, 0)
     assert g.gold == gold - 45
-    action_game(mut g, 13, 0)
-    assert g.lives == lives + 3
+    assert g.sfx.contains(SFX_METEOR)
+    action_game(mut g, 8, 0)
+    assert g.gold == gold && g.map_id == 1 && g.difficulty == 2
 }

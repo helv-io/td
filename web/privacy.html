@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Privacy | TD</title>
+  <meta name="description" content="What TD stores, why, and how to delete it.">
+  <meta name="theme-color" content="#1c110a">
+  <link rel="canonical" href="https://td.helv.io/privacy">
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/legal.css">
+</head>
+<body>
+  <header><a href="/"><img src="/ui/v3/logo.webp" alt="TD" width="84" height="82"></a><a class="back" href="/">Back to the game</a></header>
+  <main>
+    <h1>Privacy</h1>
+    <p class="date">Updated January 2, 2027</p>
+    <p>TD is a small game I run at td.helv.io. There are no ads and no trackers, and I don't sell or share your data.</p>
+    <p>You can play without an account. Your progress then stays in your browser and never reaches my server.</p>
+
+    <h2>What I store</h2>
+    <p>If you sign in with Google, my server keeps:</p>
+    <ul>
+      <li><b>Your Google account id.</b> A number Google assigns to your account.</li>
+      <li><b>Your game progress.</b> Campaign stages and stars, unlocks, records, achievements, and settings.</li>
+      <li><b>Sign-in sessions.</b> A hashed token and a random id for each signed-in device, plus the dates you first signed in and last saved progress.</li>
+    </ul>
+    <p>Google also sends your <b>email address and name</b> when you sign in. The server passes them back to your browser and doesn't save them. They stay on your device.</p>
+
+    <h2>Why</h2>
+    <ul>
+      <li>The account id and progress let you pick up the same game on any device.</li>
+      <li>Your email and name show you which account is signed in.</li>
+      <li>One cookie keeps you signed in. A session ends after 180 days without a visit.</li>
+    </ul>
+    <p>Google's sign-in script loads only when you open the sign-in screen, and <a href="https://policies.google.com/privacy" rel="noopener">Google's privacy policy</a> covers that part.</p>
+
+    <h2>How to delete it</h2>
+    <p>Sign in, open Settings, choose your account, then choose <b>Delete my data</b>. Everything on the server for your account is erased right away and every device is signed out.</p>
+    <p>The progress on the device you used stays there, so you can keep playing as a guest. To clear that too, remove this site's data in your browser settings.</p>
+    <p>You can also remove TD's access in your <a href="https://myaccount.google.com/connections" rel="noopener">Google account</a>. Delete your data in the game first, because that alone leaves it on the server.</p>
+  </main>
+  <footer><a href="/privacy" aria-current="page">Privacy</a><a href="/terms">Terms</a></footer>
+  <script>
+    // opened beside a running game: go back to it
+    if (window.opener) for (const a of document.querySelectorAll('a[href="/"]')) a.onclick = (e) => { e.preventDefault(); window.close(); };
+  </script>
+</body>
+</html>

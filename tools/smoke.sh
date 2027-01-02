@@ -30,6 +30,9 @@ post() { curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/js
 start
 expect "$(curl -fsS "$url/")" "<canvas"
 expect "$(curl -fsS "$url/api/session")" '"clientId":null'
+expect "$(curl -fsS "$url/privacy")" "<h1>Privacy</h1>"
+expect "$(curl -fsS "$url/terms")" "<h1>Terms</h1>"
+expect "$(curl -s -o /dev/null -w '%{http_code}' "$url/assets/missing.ogg")" 404
 expect "$(curl -fsS -D - -o /dev/null "$url/api/session")" "no-store"
 expect "$(post /api/sync '{}')" 404
 stop
@@ -41,5 +44,19 @@ expect "$(curl -fsS -D - -o /dev/null "$url/api/session")" "no-store"
 expect "$(post /api/sync '{}')" 401
 expect "$(post /api/auth/google '{"credential":"nope"}')" 401
 docker exec "$name" test -s /data/td.sqlite
+stop
+
+# an empty directory owned by root, as a bind mount from the host starts out
+docker volume create "$name" >/dev/null
+docker run --rm -v "$name:/mnt" "$image" sh -c 'chown 0:0 /mnt && chmod 700 /mnt'
+start -e GOOGLE_CLIENT_ID=smoke.apps.googleusercontent.com -v "$name:/data"
+expect "$(curl -fsS "$url/api/health")" '"ok":true'
+docker exec "$name" test -s /data/td.sqlite
+stop
+# and again over the database it left, handed back to root
+docker run --rm -v "$name:/mnt" "$image" sh -c 'chown -R 0:0 /mnt && chmod 600 /mnt/td.sqlite'
+start -e GOOGLE_CLIENT_ID=smoke.apps.googleusercontent.com -v "$name:/data"
+expect "$(curl -fsS "$url/api/health")" '"ok":true'
+expect "$(docker exec "$name" stat -c %u /data/td.sqlite)" 10001
 stop
 echo "image ok"

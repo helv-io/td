@@ -31,7 +31,7 @@ test "every campaign map is painted and its plots serve a road" {
     for m in 0..MAP_COUNT {
         assert is_painted(m)
         let g = new_game(m, 1, 3)
-        assert g.painted && g.plots.len() / 2 >= 12
+        assert g.plots.len() / 2 >= 12
         for i in 0..g.plots.len() / 2 {
             let d = road_gap(g.b, g.plots[i * 2], g.plots[i * 2 + 1])
             assert d > 40.0 && d < keep_def(T_ARCHER, 0).range
