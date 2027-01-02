@@ -13,7 +13,7 @@ TD v3 turns the game into a hand-painted medieval fantasy tower defense. This do
 | 5 | Sign in with Google, the progress store in the container, and sync across devices |
 | 6 | Audio, UI polish, removal of the v2 rules and renderer, v3.0.0 release |
 
-Each report closes with desktop and phone screenshots. Milestone 3 shows every map, generated maps, and a boon pick. Milestone 4 shows mode select, the overworld, a stage intro, an unlock reveal, and the upgrade screen. Milestone 5 shows the Google sign-in state.
+Each report closes with desktop and phone screenshots. Milestone 3 shows every map, generated maps, and a boon pick. Milestone 4 shows mode select, the overworld, a stage intro, the upgrade screen, an unlock reveal, and a Legendary battle. Milestone 5 shows the Google sign-in state.
 
 All three maps run the v3 roster and battle rules in `battle.blood`.
 
@@ -135,9 +135,9 @@ Run mode plays on maps generated from a seed and composed from a painted kit in 
 
 **Validation.** `validate` checks that every route is connected and reaches the castle, that lengths are in range, that road and water share a cell only at a bridge, that the plot count is exact and every plot is well placed, that most of each road is covered, that the flight path is guarded, and that no prop hides a road. The generator retries until a map passes. `run_tests.blood` generates many seeds across depths, and `balance_tests.blood` plays generated maps with the simulation.
 
-**Composition.** `web/kit3.js` paints the result into one image that runs through the same ground shader as the hero maps. Three color grades vary the shared kit.
+**Composition.** `web/kit3.js` paints the result into one image that runs through the same ground shader as the hero maps. Three color grades vary the shared kit, and the campaign adds a high autumn and a winter look.
 
-**Access.** `?seed=123` opens an endless run on that map. `&depth=0..20` and `&diff=0..2` are optional. Words work as seeds, and an empty `?seed=` picks one.
+**Access.** Run on the mode select screen, or `?seed=123`, opens an endless run on that map. `&depth=0..20` and `&diff=0..2` are optional. Words work as seeds, and an empty `?seed=` picks one.
 
 ### Endless director
 
@@ -207,7 +207,7 @@ The Red Dragon arrives every fifth wave with an escort, its own music, and a lar
 
 Ironridge adds 40 starting gold to cover its split opening. Endless continues past wave 20 by replaying the second half of the campaign with growing health.
 
-The commander in `balance.blood` plays like a capable player. It balances building against upgrading, picks specializations for the waves ahead, guards the flight path, rallies soldiers inside its kill zone, and takes about a third of each early call bonus. It never casts Meteor or Guard. `sweep.blood` has it play 36 varied mixed builds on every map and difficulty:
+The commander in `balance.blood` plays like a capable player. It balances building against upgrading, picks specializations for the waves ahead, guards the flight path, rallies soldiers inside its kill zone, and takes about a third of each early call bonus. Outside the campaign it never casts Meteor or Guard. `sweep.blood` has it play 36 varied mixed builds on every map and difficulty:
 
 | Map | Easy | Normal | Hard |
 | --- | --- | --- | --- |
@@ -221,11 +221,11 @@ Each cell is the win rate and the average lives left in wins. On normal, a defen
 
 ## Game modes
 
-v3 has two modes, chosen on a mode select screen. Run mode is a pure roguelike. Campaign is a roguelite that builds toward Legendary. Nothing earned in one affects the other.
+v3 has two modes, chosen on a mode select screen that shows progress in each. Run mode is a pure roguelike. Campaign is a roguelite that builds toward Legendary. Nothing earned in one affects the other.
 
 ### Run mode
 
-The rules below are playable now through `?seed=`. Milestone 4 adds the entry on the mode select screen.
+The Run entry offers three difficulties, three depths (0, 3, and 6), and an optional seed. `?seed=` still opens a run directly.
 
 - Every run starts on a fresh generated map with Archer, Barracks, and Mage, which together cover air, blocking, and armor.
 - After waves 2, 5, 8, and every third wave after, the player picks one of three boons. The next wave waits for the choice.
@@ -255,18 +255,159 @@ The rules below are playable now through `?seed=`. Milestone 4 adds the entry on
 
 ### Campaign and Legendary mode
 
-Planned for milestone 4.
+The campaign is a march across one painted realm. Every battle pays renown, and renown buys permanent upgrades in the Armory. The goal at the end is Legendary. `tools/campdefs.py` defines the stages, upgrades, and economy, `campaign.blood` runs the battles, and `web/camp3.js` draws the menus.
 
-- **Overworld.** A hand-painted realm map with a path of stages that unlock in order. The three hero maps anchor three regions, and fixed seeds from the generator fill the stages between them, so every player walks the same road. Each region ends in a boss stage.
-- **Stages.** A short intro names the stage and its twist. Clearing a stage earns one to three stars by lives kept. Each cleared stage opens two optional challenges: Heroic, with fewer and harder waves, and Iron, with a restricted set of towers.
-- **Unlocks.** The campaign starts with two or three towers. Clearing key stages unlocks the rest, each with a painted reveal. The compendium marks locked and new entries.
-- **Permanent upgrades.** Stars and renown earned on every play, wins and losses alike, buy upgrades in an armory: each specialization on its own, and perks that change how a tower or spell plays. Examples are a fourth soldier, a second meteor charge, or archers whose volleys mark a target. Every purchase is large enough to see on the field, and none is a one percent stat.
-- **Pacing.** Early unlocks come every play or two. Later tiers take several plays each, and a maxed roster takes many hours.
-- **Legendary.** Opens after the campaign. It is a fixed-length gauntlet of seeded waves with elites and weather, tuned so that a fully upgraded roster played well wins about 25 to 30 percent of attempts and partial rosters win far less often.
-- **Quick Play.** Any hero map reached in the campaign stays available for free play.
-- **Progress.** Stored locally and usable offline, with a reset option. Milestone 5 syncs it.
+#### Overworld and stages
 
-**Tuning.** The headless simulation will play whole careers to measure plays needed per unlock tier, and will measure Legendary win rates at several upgrade levels, from the starting roster through partial unlocks to a maxed roster. The measured numbers go here in milestone 4.
+The overworld is a single hand-painted map with twelve stages along one road. Each of its three regions holds three stages and ends at a hero map, where the Red Dragon waits. The nine stages in between use fixed generator seeds, so every player walks the same road and meets the same waves. The kit gained a high autumn look for the Iron Ridge and a winter set of snow, ice, and fifteen snowbound props for the Frost Mere.
+
+Stages open in order. The next one glows, sparks run along the road toward it, and lands not yet reached lie under a veil. Stages that unlock a tower show it. On a phone the map is dragged along the road.
+
+| # | Stage | Layout | Waves | New here | Finale | Iron towers | Unlocks |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Wheatfield Road | Bridge | 6 | Goblin, Warg | Champion Goblin | Archer and Catapult | Mage |
+| 2 | Wolfden Wood | One road | 8 | Orc Brute, Dire Bat | Champion Warg | Archer and Mage | Alchemist |
+| 3 | The Millrace | Bridge | 10 | Armored Knight, Shield-bearer | Champion Armored Knight | Mage and Catapult | |
+| 4 | Greenvale | Hero map | 12 | Shaman | Red Dragon | Archer and Alchemist | Ballista |
+| 5 | Ember Loop | Crossroads, bridge | 10 | Skeleton, Troll | Champion Troll | Ballista and Alchemist | War Banner |
+| 6 | The Twin Cuts | Two entrances, bridge | 12 | Siege Ram | Champion Siege Ram | Mage and Barracks | |
+| 7 | Mistfall Gorge | Two entrances, bridge | 12 | Wyvern, Fog | Champion Orc Brute | Ballista and Catapult | |
+| 8 | Ironridge | Hero map, two entrances | 15 | | Red Dragon | Archer and Mage | |
+| 9 | Rimewood | Bridge | 12 | Necromancer | Champion Armored Knight | Ballista and Alchemist | |
+| 10 | Barrow Crossing | Crossroads | 14 | Blood Moon | Champion Troll | Mage and Catapult | |
+| 11 | Howling Pass | Three entrances | 14 | Gale | Champion Siege Ram | Archer and Ballista | |
+| 12 | Frostmere | Hero map, crossroads | 20 | | Red Dragon | Ballista and Mage | Legendary |
+
+- **Intro.** Tapping a stage shows its battlefield, one line on its twist, the wave and life counts, the horde with newcomers marked, and the reward. Tapping a monster names its counter.
+- **Waves.** Each stage covers a stretch of the twenty wave curve. A stage that starts partway along it hands over most of the skipped gold at the start. Newcomers debut one at a time in a smaller group. Elites appear from stage 5.
+- **Finales.** An ordinary stage ends with a champion, an oversized monster of one kind that costs five lives if it gets through. Boss stages bring the dragon halfway and at the end, and Frostmere brings it every fifth wave. Ironridge's last dragon is Ironclad and Frostmere's is Warded.
+- **Stars.** Keeping 18 of 20 lives earns three stars, 10 earns two, and any win earns one. Daylight sinks toward dusk over the length of each stage.
+- **Challenges.** Clearing a stage opens two optional challenges worth one star each, for 60 stars in all. Heroic is six hard waves thick with elites. Iron is four long waves with only two tower types, and it sends no flyers those towers cannot answer. Both give 10 lives.
+- **Spells.** Meteor is free in the campaign and recharges in 45 seconds. Guard costs 35 gold and mends three lives once every five waves, or two in challenges and Legendary.
+
+#### Unlocks and the Armory
+
+The campaign starts with Archer, Barracks, and Catapult. Mage, Alchemist, Ballista, and War Banner are earned by clearing stages 1, 2, 4, and 5.
+
+The Armory sells 32 permanent upgrades: each of the 14 specializations on its own, and 18 perks. Stars open its tiers and are never spent. Renown pays for upgrades. A tower's upgrades can be bought once the tower is earned. Without a specialization a tower stops at tier three. Upgrades apply only in the campaign and Legendary.
+
+| Tier | Stars to open | Renown each | Specializations | Perks |
+| --- | --- | --- | --- | --- |
+| Squire | 0 | 110 | Longbow Rangers, Fire Bombard, Storm Spire, Paladins | Hunter's Mark, War Chest |
+| Knight | 10 | 260 | Venom Hunters, Frost Spire, Repeater, Treasury, Berserkers, Greek Fire | Fourth Recruit, Earthshaker, Rune Snare, Aegis of Dawn |
+| Champion | 24 | 600 | Trebuchet, Dragonslayer, Royal Standard, Plague Works | Shield Wall, Skyburst, War Drums, Scorched Earth |
+| Legend | 40 | 950 | None | Twin Nock, Scattershot, Arcane Echo, Wildfire, Skewer, Headsman, Twin Comets, Dragonbane |
+
+Each perk changes what happens on the field and has its own visible effect.
+
+| Perk | Tier | For | Effect |
+| --- | --- | --- | --- |
+| Hunter's Mark | Squire | Archer | Every fourth shot marks its target. Marked foes take 20% more damage. |
+| War Chest | Squire | Command | Begin every battle with 100 more gold. |
+| Fourth Recruit | Knight | Barracks | Every barracks fields a fourth soldier. |
+| Earthshaker | Knight | Catapult | Impacts slow foes and crack 30% of their armor. |
+| Rune Snare | Knight | Mage | Magic slows every foe it hits by 25%. |
+| Aegis of Dawn | Knight | Command | Guard is free, lasts longer and raises fallen soldiers. |
+| Shield Wall | Champion | Barracks | Soldiers gain 50% health and damage and return in half the time. |
+| Skyburst | Champion | Alchemist | Alchemists can hit flyers. Flasks burst wider and hit 40% harder. |
+| War Drums | Champion | War Banner | Banners reach 20% further and guard nearby towers from stuns. |
+| Scorched Earth | Champion | Command | Meteor stuns foes and leaves the ground burning. |
+| Twin Nock | Legend | Archer | Archers loose one extra arrow with every shot. |
+| Scattershot | Legend | Catapult | Each impact scatters three smaller stones into the crowd. |
+| Arcane Echo | Legend | Mage | Every third cast strikes twice. |
+| Wildfire | Legend | Alchemist | Foes that die burning, poisoned or inside a plague cloud explode. |
+| Skewer | Legend | Ballista | Bolts punch through into a second foe for 40% damage. |
+| Headsman | Legend | Ballista | Ballistas finish off any foe left under 15% health. |
+| Twin Comets | Legend | Command | Meteor holds a second charge and recharges 25% faster. |
+| Dragonbane | Legend | Command | Deal 20% more damage to bosses and elites. |
+
+- **Reveals.** Every new tower, purchase, Armory tier, and the opening of Legendary gets a full screen reveal. The prize drops onto a painted dais under turning rays of light, with its stats beneath.
+- **Compendium.** Inside the campaign, locked towers and specializations are greyed and say how to earn them. Newly earned towers, specializations, and newly met monsters carry a New mark until viewed. Owned perks are listed on their tower's page and on the tower's panel in battle.
+
+#### Renown
+
+| Source | Renown |
+| --- | --- |
+| Each wave cleared, win or lose | 4, plus 0.5 per stage along the road. Challenge waves pay double |
+| Victory | 20, plus 3 per stage |
+| First clear of a stage | 40, plus 10 per stage |
+| Each new star | 15 |
+| First clear of a challenge | 60, plus 10 per stage |
+| Legendary | 12 per wave cleared and 400 for victory |
+
+Retreating keeps the renown of the waves cleared. The first victory pays enough for the first upgrade. The whole Armory costs 15,660 renown.
+
+#### Legendary
+
+Clearing Frostmere opens Legendary: fifteen waves and 15 lives. Every attempt draws a new seed, which picks one of the three hero maps and writes the waves.
+
+- The whole roster is on the march by wave 8. Roughly one monster in six is an elite.
+- A dragon with a trait of its own leads waves 5, 10, and 15.
+- The first five waves are clear. The next two acts bring one harsh sky, fog or blood moon, and one kinder one, rain or gale.
+- The opening is gentle so that a half filled Armory still gets a real fight. On top of the usual curve, monster health climbs about 10 percent per wave until wave 12 and 3 percent per wave after. Each map has its own health scale.
+- The battle is fought at dusk under a red rim, and wins, attempts, and the best wave are recorded.
+
+#### Quick Play and progress
+
+Quick Play offers the original twenty wave battles with every tower and specialization, on any difficulty. Greenvale is always open. Ironridge and Frostmere open when the march reaches them, or at once for players who already hold stars there.
+
+Progress lives in `localStorage` (`web/progress3.js`) and works offline. Settings has a reset that asks twice. Records use stable names and only grow, which prepares them for the merge in milestone 5.
+
+#### Measured pacing
+
+`career.blood` plays whole careers. The simulated player attacks the next stage, sometimes detours to a challenge or a replay, does so more often after a defeat, and spends renown as soon as it can afford something, favoring cheaper upgrades. After the campaign it tries Legendary once, mops up missing stars, replays late stages, and returns to Legendary more often as its Armory fills. Hours assume normal speed with eight seconds of planning per wave.
+
+Sixteen careers, `blood run --release main -- career 16 250`. All figures are medians.
+
+| Tier | Upgrades | Renown each | Plays per upgrade | First bought on play | Half bought on play | All bought on play |
+| --- | --- | --- | --- | --- | --- | --- |
+| Squire | 6 | 110 | 0.7 | 1 | 3 | 4 |
+| Knight | 10 | 260 | 1.1 | 6 | 10 | 15 |
+| Champion | 8 | 600 | 3.4 | 19 | 28 | 42 |
+| Legend | 8 | 950 | 5.6 | 47 | 64 | 87 |
+
+The campaign is finished on play 16, after about 2.6 hours, owning 15.5 upgrades on average. The Armory is full on play 87, after about 12.4 hours. A play earns 182 renown on average, and 69 percent of plays are won.
+
+#### Measured stage difficulty
+
+`blood run --release main -- stages 36` plays each battle with 36 mixed builds. In the campaign the commander also casts Meteor and Guard. Story battles use the number of upgrades a typical career owns on arrival, and challenges use five more. Stars are averaged over wins. The last two columns are story battles with no upgrades (`stages 24 0 100 bare`) and the median play on which careers cleared the stage.
+
+| Stage | Upgrades | Story wins | Stars | Heroic wins | Iron wins | Wins with no upgrades | Cleared on play |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1. Wheatfield Road | 0 | 100% | 3.0 | 86% | 89% | 100% | 1 |
+| 2. Wolfden Wood | 1 | 100% | 2.8 | 89% | 89% | 100% | 2 |
+| 3. The Millrace | 2 | 94% | 2.7 | 89% | 81% | 71% | 3 |
+| 4. Greenvale | 4 | 100% | 2.7 | 89% | 89% | 50% | 4 |
+| 5. Ember Loop | 6 | 97% | 2.2 | 69% | 78% | 0% | 5 |
+| 6. The Twin Cuts | 6 | 97% | 2.5 | 72% | 72% | 0% | 6 |
+| 7. Mistfall Gorge | 8 | 97% | 2.2 | 86% | 78% | 0% | 7 |
+| 8. Ironridge | 9 | 92% | 1.9 | 78% | 78% | 0% | 9 |
+| 9. Rimewood | 10 | 92% | 2.0 | 72% | 69% | 0% | 10 |
+| 10. Barrow Crossing | 12 | 89% | 2.3 | 72% | 78% | 0% | 12 |
+| 11. Howling Pass | 14 | 86% | 2.0 | 72% | 72% | 0% | 14 |
+| 12. Frostmere | 16 | 78% | 2.2 | 69% | 67% | 0% | 16 |
+
+#### Measured Legendary win rates
+
+`blood run --release main -- legend 600 100 99 50000` plays 600 attempts at each upgrade level on seeds that were not used for tuning. Partial rosters fill the lower tiers first in a random order. The commander plays its best, choosing specializations for the waves ahead.
+
+| Upgrades | Win rate | Greenvale | Ironridge | Frostmere | Average wave of defeat | Renown per attempt |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 0% | 0% | 0% | 0% | 6.4 | 64 |
+| 8 | 0% | 0% | 0% | 0% | 8.0 | 84 |
+| 16 | 0% | 0% | 0% | 0% | 9.0 | 96 |
+| 20 | 0% | 0% | 0% | 0% | 9.6 | 102 |
+| 24 | 0.2% | 0.5% | 0% | 0% | 10.3 | 112 |
+| 26 | 0.8% | 1.0% | 0.5% | 1.0% | 11.3 | 126 |
+| 28 | 3.2% | 3.6% | 2.1% | 3.8% | 12.1 | 147 |
+| 30 | 10.8% | 10.2% | 9.2% | 13.0% | 12.8 | 189 |
+| 32 (maxed) | 26.2% | 28.9% | 25.1% | 24.5% | 13.4 | 261 |
+
+A second sample of 3,000 maxed attempts on other seeds won 28.6 percent: 29.4 on Greenvale, 27.5 on Ironridge, and 28.9 on Frostmere. Winners kept about 6 of 15 lives, and 99 percent of losses came in the last five waves.
+
+The climb is steep because each top tier perk is large and outcomes swing sharply with strength. In a leave-one-out test at reduced monster health (`perks 500 91`, 47 percent wins with everything), removing any single perk cost between 4 and 14 points, and each Legend tier perk cost 9 to 14.
+
+`camp_tests.blood` guards this in CI. It checks every stage's map and waves, each perk, and the rewards. Typical rosters clear five stages and two challenges, an empty Armory loses Ironridge and Legendary, and a maxed roster wins one Legendary seed and loses another in the last act.
 
 ### Accounts and sync
 
@@ -310,6 +451,7 @@ Storybook gouache with chunky, slightly exaggerated proportions, seen from a ste
 6. `battle.blood` simulates combat and reports hits, casts, and deaths as events. `wire3.blood` and `web/wire3.js` carry them to the browser.
 7. `web/painted.js` draws everything in a few WebGL2 batches. `web/battle3.js` stages combat, `web/field3.js` draws route markers, weather, and treasure, `web/anim3.js` animates creatures, `web/rig3.js` assembles siege engines, and `web/art3.js` holds sizes, anchors, and light positions. `web/ui3.js` builds the dock, specialization choices, wave preview, and compendium. `web/run3.js` builds the boon picks and the run interface.
 8. `balance.blood` holds the commander that plays maps headlessly. `sweep.blood` measures win rates with `blood run --release main`.
+9. `tools/campdefs.py` and the measured tuning in `tools/camptune.json` compile to `camp_defs.blood` and `web/campdefs.js`. `campaign.blood` runs campaign battles, `career.blood` simulates careers, `web/camp3.js` draws the menus, and `web/progress3.js` stores progress. `tools/art/menu.py` prepares the menu art.
 
 ## Sources
 

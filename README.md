@@ -66,12 +66,12 @@ v3 tower and monster stats and each map's waves live in `tools/gen_roster.py`. P
 Campaign sweeps take the number of simulated plays:
 
 ```sh
-blood run --release main -- stages 36            # every stage and challenge
-blood run --release main -- stages 24 0 100 bare # story stages with no upgrades
-blood run --release main -- legend 600           # Legendary at several upgrade levels
-blood run --release main -- legend 600 100 32    # Legendary with all 32 upgrades
-blood run --release main -- perks 400 90         # worth of each upgrade, left out one at a time
-blood run --release main -- career 16 250        # pacing over 16 careers of up to 250 plays
+blood run --release main -- stages 36                # every stage and challenge
+blood run --release main -- stages 24 0 100 bare     # story stages with no upgrades
+blood run --release main -- legend 600 100 99 50000  # Legendary at every upgrade level, seed base 50000
+blood run --release main -- legend 600 100 32        # Legendary with all 32 upgrades
+blood run --release main -- perks 500 91             # worth of each upgrade at 91% monster health
+blood run --release main -- career 16 250            # pacing over 16 careers of up to 250 plays
 ```
 
 Painted map layouts live in `tools/art/layouts/`. After editing one, run `python3 tools/art/gen_layout.py`. `tools/art/kit.py` builds the kit for generated maps and `tools/art/menu.py` prepares the campaign menu art. The other scripts in `tools/art/` prepare art offline and need numpy, scipy, pillow, and opencv.
