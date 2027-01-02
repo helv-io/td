@@ -11,6 +11,8 @@ Writes into out_dir:
   auto.png      16 corner autotile transitions (marching squares), 4x4
   strips.webp   road and river cross sections that tile along their length
   props.webp    prop atlas
+  winter.webp   snow, frozen earth, cold stone, ice and snowy woods, when
+                texture_dir holds snow.jpg. Winter props are named w-<prop>.
   kit.json      manifest
 Dev-only tool: needs numpy, scipy, pillow.
 """
@@ -35,6 +37,16 @@ SWATCH = {
     "road": ((228, 174, 104), 1.0),
 }
 REPS = {"stone": 2, "cliff": 2}
+# winter swatches: (source swatch, mean colour, contrast)
+WINTER = {
+    "grass": ("snow", (214, 224, 238), 0.8),
+    "meadow": ("snow", (200, 213, 232), 0.9),
+    "dirt": ("dirt", (150, 140, 140), 0.6),
+    "stone": ("stone", (160, 166, 180), 0.5),
+    "water": ("water", (110, 170, 205), 0.8),
+    "cliff": ("cliff", (110, 118, 140), 0.8),
+    "woods": ("woods", (120, 138, 165), 0.7),
+}
 
 
 def load(p):
@@ -93,6 +105,11 @@ def swatch(src, name, i):
     a = seamless(flatten(resize(a, k, k), 60 / reps), i)
     a = np.tile(a, (reps, reps, 1))
     return np.clip(grade(a, *SWATCH[name]), 0, 1)
+
+
+def load_k(src, name, i):
+    a = resize(load(os.path.join(src, name + ".jpg")), N, N)
+    return np.rot90(a, i % 4).copy()
 
 
 def autotiles(T=128):
@@ -179,6 +196,17 @@ def main(tex_dir, spr_dir, out):
         sheet[y:y + N, x:x + N] = T[n]
         man["terrain"][n] = [x, y]
     save(sheet, os.path.join(out, "terrain.webp"), quality=86, method=6)
+
+    if os.path.exists(os.path.join(tex_dir, "snow.jpg")):
+        cold = np.zeros((N * 2, N * 4, 3), np.float32)
+        man["winter"] = {}
+        for i, (n, (src, mean, con)) in enumerate(WINTER.items()):
+            a = seamless(flatten(load_k(tex_dir, src, i)), 20 + i)
+            a = a.mean(-1, keepdims=True).repeat(3, -1) * 0.7 + a * 0.3
+            x, y = (i % 4) * N, (i // 4) * N
+            cold[y:y + N, x:x + N] = np.clip(grade(a, mean, con), 0, 1)
+            man["winter"][n] = [x, y]
+        save(cold, os.path.join(out, "winter.webp"), quality=84, method=6)
 
     m = autotiles()
     save(np.dstack([np.ones(m.shape + (3,)), m]), os.path.join(out, "auto.png"), optimize=True)

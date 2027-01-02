@@ -1,0 +1,293 @@
+namespace td
+
+// Campaign stages, challenges, the armory and the Legendary gauntlet.
+
+priv fn bit_of(u: u32) -> u64 { 1u64 << u.to_u64() }
+priv fn kind_bit(k: u8) -> u32 { 1u32 << k.to_u32() }
+
+// Greenvale with every tower earned and the given upgrades.
+priv fn field(owned: u64) -> Game {
+    let g = new_game(quest_id(3, Q_STORY), 1, 7)
+    quest_load(mut g, owned, STAGES)
+    g.gold = 100000
+    g
+}
+
+priv fn same_plan(a: Vec<Spawn>, b: Vec<Spawn>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].kind != b[i].kind || a[i].at != b[i].at || a[i].lane != b[i].lane || a[i].affix != b[i].affix || a[i].hp_mul != b[i].hp_mul { return false }
+    }
+    true
+}
+
+priv fn quest_threat(g: Game, w: u32) -> f32 {
+    let t: f32 = 0.0
+    for s in quest_wave(g, w) {
+        if s.kind != E_DRAGON && s.affix != CHAMP_BIT { t += foe_threat(s.kind) * s.hp_mul * affix_cost(s.affix) }
+    }
+    t
+}
+
+test "every stage stands on a sound map" {
+    for s in 0..STAGES {
+        let d = stage_def(s)
+        assert (d.hero >= 0) == (s % 4 == 3)
+        let g = new_game(quest_id(s, Q_STORY), 1, 5)
+        assert g.b.q.on && g.b.q.stage == s && !g.endless && g.painted
+        assert v3_last(g) == d.waves && g.lives == 20
+        roads_meet(g)
+        if d.hero >= 0 {
+            assert g.map_id == d.hero.to_u32() && d.hero.to_u32() == s / 4
+            continue
+        }
+        let m = generate(d.seed, stage_opts(d))
+        assert validate(m) == 0 && m.tries < 40 && m.biome == d.biome
+        assert m.plots.len() / 2 == d.plots.to_u64()
+        // the layout each stage promises
+        let lanes: u8 = if (d.lay & 2) != 0 { 3 } else if (d.lay & 1) != 0 { 2 } else { 1 }
+        assert gen_lanes(m) == lanes
+        let cross = false
+        let bridge = false
+        for i in 0..m.road.len() {
+            let k = seg_kind(m.road[i], m.river[i])
+            if k == SEG_CROSS { cross = true }
+            if k == SEG_BRIDGE { bridge = true }
+        }
+        assert cross == ((d.lay & 4) != 0)
+        assert (m.stream.len() > 0) == ((d.lay & 8) != 0)
+        assert bridge == ((d.lay & 8) != 0)
+        assert (m.sky.len() > 0) == ((d.lay & 16) != 0)
+    }
+}
+
+test "towers are earned stage by stage" {
+    assert std.u32.popcount(towers_after(0)) == 3
+    let g = new_game(quest_id(0, Q_STORY), 1, 5)
+    assert v3_allowed(g, T_ARCHER) && v3_allowed(g, T_BARRACKS) && v3_allowed(g, T_CATAPULT)
+    assert !v3_build(mut g, T_MAGE, g.cells[0], g.cells[1])
+    action_game(mut g, 26, 1)
+    assert v3_allowed(g, T_MAGE) && !v3_allowed(g, T_ALCHEMIST)
+    for s in 0..STAGES {
+        let d = stage_def(s)
+        assert (d.iron & towers_after(s + 1)) == d.iron && std.u32.popcount(d.iron) == 2
+        assert std.u32.popcount(towers_after(s + 1)) - std.u32.popcount(towers_after(s)) <= 1
+    }
+    assert std.u32.popcount(towers_after(STAGES)) == V3_TOWERS.to_u32()
+}
+
+test "stage waves keep to their roster and teach each newcomer" {
+    let met: u32 = 0
+    for s in 0..STAGES {
+        let d = stage_def(s)
+        assert (d.foes & met) | d.fresh == d.foes && (d.fresh & met) == 0
+        met = met | d.fresh
+        let g = new_game(quest_id(s, Q_STORY), 1, 5)
+        let seen: u32 = 0
+        let lanes: u32 = 0
+        for w in 1..=d.waves {
+            let plan = plan_wave(g, w)
+            assert plan.len() > 0 && plan.len() < V3_MAX_FOES
+            assert (plan[0].kind == E_DRAGON) == quest_boss(g.b.q, w)
+            assert (plan[0].affix == CHAMP_BIT) == (w == d.waves && d.hero < 0)
+            if w == d.waves && d.hero >= 0 { assert plan[0].kind == E_DRAGON }
+            let fresh = newcomer(g.b.q, w)
+            let here: u32 = 0
+            for i in 0..plan.len() {
+                let p = plan[i]
+                if i > 0 { assert p.at >= plan[i - 1].at }
+                assert p.hp_mul > 0.0 && p.lane < g.b.lanes
+                if foe_def(p.kind).fly { assert g.b.skies } else { lanes = lanes | kind_bit(p.lane) }
+                if p.kind == E_DRAGON { continue }
+                assert (d.foes & kind_bit(p.kind)) != 0
+                here = here | kind_bit(p.kind)
+            }
+            if fresh >= 0 {
+                assert (seen & kind_bit(fresh.to_u8())) == 0 && (here & kind_bit(fresh.to_u8())) != 0
+            }
+            seen = seen | here
+        }
+        assert (seen & d.fresh) == d.fresh
+        assert std.u32.popcount(lanes) == g.b.lanes.to_u32()
+        assert quest_threat(g, d.waves - 1) > quest_threat(g, 1) * 1.5
+        // every player meets the same waves
+        let again = new_game(quest_id(s, Q_STORY), 1, 99)
+        assert same_plan(plan_wave(g, 3), plan_wave(again, 3))
+    }
+    assert std.u32.popcount(met) == V3_FOES.to_u32() - 1
+}
+
+test "challenges shorten the battle and iron narrows the defense" {
+    for s in 0..STAGES {
+        let d = stage_def(s)
+        let h = new_game(quest_id(s, Q_HEROIC), 1, 5)
+        assert v3_last(h) == HEROIC_WAVES && h.lives == HEROIC_LIVES
+        assert h.b.run.unlocked == towers_after(s + 1)
+        let elites: u32 = 0
+        for w in 1..=HEROIC_WAVES {
+            let plan = plan_wave(h, w)
+            assert plan[0].kind != E_DRAGON && (plan[0].affix == CHAMP_BIT) == (w == HEROIC_WAVES)
+            for p in plan { if p.affix > 0 && p.affix != CHAMP_BIT { elites += 1 } }
+        }
+        assert elites > 0
+        let r = new_game(quest_id(s, Q_IRON), 1, 5)
+        assert v3_last(r) == IRON_WAVES && r.lives == IRON_LIVES && r.b.run.unlocked == d.iron
+        let air = v3_allowed(r, T_ARCHER) || v3_allowed(r, T_MAGE) || v3_allowed(r, T_BALLISTA)
+        for w in 1..=IRON_WAVES {
+            let plan = plan_wave(r, w)
+            assert plan.len() > 0 && plan.len() < V3_MAX_FOES
+            for p in plan {
+                assert p.kind != E_DRAGON && p.affix != CHAMP_BIT
+                assert air || !foe_def(p.kind).fly
+            }
+        }
+    }
+}
+
+test "a stage ends in victory after its last wave" {
+    let g = new_game(quest_id(0, Q_STORY), 5, 5)
+    assert !g.endless
+    let last = v3_last(g)
+    for w in 1..=last {
+        assert g.phase == PHASE_PLAY
+        clear_wave(mut g)
+        assert waves_cleared(g) == w && g.b.run.offer.len() == 0
+    }
+    assert g.phase == PHASE_WIN && g.wave == last
+    build_hud(mut g)
+    build_world(mut g)
+    assert g.hud.len() > 100
+    action_game(mut g, 8, 0)
+    assert g.b.q.on && g.wave == 0 && g.phase == PHASE_PLAY
+}
+
+test "stars follow lives kept and every play pays renown" {
+    assert quest_stars(20, 20) == 3 && quest_stars(18, 20) == 3
+    assert quest_stars(17, 20) == 2 && quest_stars(10, 20) == 2
+    assert quest_stars(9, 20) == 1 && quest_stars(1, 20) == 1
+    for s in 0..STAGES {
+        let n = stage_def(s).waves
+        assert play_renown(s, Q_STORY, 0, false) == 0
+        assert play_renown(s, Q_STORY, 3, false) > 0
+        assert play_renown(s, Q_STORY, n, true) > play_renown(s, Q_STORY, n - 1, false)
+        assert first_renown(s, Q_STORY, true, 3) > first_renown(s, Q_STORY, false, 3)
+        assert first_renown(s, Q_STORY, false, 0) == 0
+        assert first_renown(s, Q_HEROIC, true, 0) > 0 && first_renown(s, Q_IRON, false, 0) == 0
+    }
+    assert play_renown(STAGES - 1, Q_STORY, 5, false) > play_renown(0, Q_STORY, 5, false)
+    assert play_renown(STAGES, Q_LEGEND, LEGEND_WAVES, true) > play_renown(STAGES, Q_LEGEND, LEGEND_WAVES, false)
+}
+
+test "the armory climbs in tiers" {
+    assert UPGRADES <= 60 && count_owned(all_upgrades()) == UPGRADES
+    for k in 0..V3_TOWERS {
+        assert upgrade_def(k.to_u32() * 2).tower == k && upgrade_def(k.to_u32() * 2 + 1).tower == k
+    }
+    let cheapest = Vec.filled<u32>(ARMORY_TIERS.to_u64(), 1000000)
+    let dearest = Vec.filled<u32>(ARMORY_TIERS.to_u64(), 0)
+    for u in 0..UPGRADES {
+        let d = upgrade_def(u)
+        assert d.tier < ARMORY_TIERS && d.cost > 0
+        cheapest[d.tier.to_u64()] = std.num.min(cheapest[d.tier.to_u64()], d.cost)
+        dearest[d.tier.to_u64()] = std.num.max(dearest[d.tier.to_u64()], d.cost)
+    }
+    for t in 1..ARMORY_TIERS {
+        assert tier_stars(t) > tier_stars(t - 1)
+        assert cheapest[t.to_u64()] > dearest[t.to_u64() - 1]
+    }
+    assert tier_stars(0) == 0 && tier_stars(ARMORY_TIERS - 1) <= STAGES * 5
+    // the first victory buys the first upgrade
+    let first = play_renown(0, Q_STORY, stage_def(0).waves, true) + first_renown(0, Q_STORY, true, 2)
+    assert first >= cheapest[0]
+    assert !can_buy(0, 0, 60, T_MAGE.to_u32() * 2 + 1) && can_buy(0, 1, 60, T_MAGE.to_u32() * 2 + 1)
+    assert !can_buy(0, STAGES, 0, U_TWIN) && can_buy(0, STAGES, 60, U_TWIN)
+    assert count_owned(loadout(10, STAGES, 3)) == 10 && loadout(UPGRADES, STAGES, 3) == all_upgrades()
+}
+
+test "upgrades arrive over the wire and open single specializations" {
+    let g = new_game(quest_id(3, Q_STORY), 1, 5)
+    let owned = bit_of(1) | bit_of(U_BANE) | bit_of(U_CHEST)
+    action_game(mut g, 18, (owned & 0x3FFFFFFFu64).to_i32())
+    action_game(mut g, 19, (owned >> 30).to_i32())
+    action_game(mut g, 26, 6)
+    assert g.b.q.owned == owned && g.b.q.cleared == 6
+    assert g.gold > g.b.q.gold
+    g.gold = 10000
+    let i = raise(mut g, 4, T_ARCHER, 2)
+    assert !v3_upgrade(mut g, i, 1)
+    assert v3_upgrade(mut g, i, 2) && g.b.keeps[i].level == 4
+    // veterans train only in endless runs
+    assert !v3_upgrade(mut g, i, 0)
+    let c = raise(mut g, 5, T_CATAPULT, 2)
+    assert !v3_any_spec(g, T_CATAPULT) && !v3_upgrade(mut g, c, 1)
+    v3_start_wave(mut g, true)
+    action_game(mut g, 18, 0)
+    assert g.b.q.owned == owned
+}
+
+test "armory upgrades stay out of quick play and runs" {
+    let g = arena()
+    let gold = g.gold
+    action_game(mut g, 18, 0x3FFFFFFF)
+    action_game(mut g, 19, 3)
+    action_game(mut g, 26, 12)
+    assert !g.b.q.on && g.b.q.owned == 0 && g.gold == gold
+    assert quest_def(g, T_ARCHER, 0).volley == keep_def(T_ARCHER, 0).volley
+    assert v3_spec_ok(g, T_ARCHER, 2) && guard_cost(g) == 35 && squad_size(g) == V3_SQUAD
+    action_game(mut g, 12, 0)
+    assert g.gold == gold - 45
+    let r = seeded(8, 0)
+    let had = r.b.run.unlocked
+    action_game(mut r, 18, 0x3FFFFFFF)
+    action_game(mut r, 26, 12)
+    assert r.b.run.unlocked == had && !v3_spec_ok(r, T_ARCHER, 1) && !perk(r, U_TWIN)
+}
+
+test "campaign meteors are free and recharge" {
+    let g = field(0)
+    let gold = g.gold
+    let f = v3_spawn(mut g, E_ORC, 20.0, 300.0).to_u64()
+    pointer_game(mut g, g.b.foes[f].x, g.b.foes[f].y, 0)
+    action_game(mut g, 12, 0)
+    let once = lost(g, f)
+    assert once > 0.0 && g.gold == gold && g.b.q.charges == 0
+    action_game(mut g, 12, 0)
+    assert lost(g, f) == once
+    quest_tick(mut g, METEOR_CD - 1.0)
+    assert g.b.q.charges == 0
+    quest_tick(mut g, 2.0)
+    assert g.b.q.charges == 1
+}
+
+test "legendary is a seeded gauntlet on the hero maps" {
+    let maps: u32 = 0
+    for s in 0..12u64 {
+        let g = new_game(legend_id(), 1, s * 13 + 1)
+        assert g.b.q.variant == Q_LEGEND && g.map_id < MAP_COUNT && !g.endless
+        assert v3_last(g) == LEGEND_WAVES && g.lives == LEGEND_LIVES
+        assert g.b.run.unlocked == towers_after(STAGES)
+        maps = maps | (1u32 << g.map_id)
+        let elites: u32 = 0
+        let bosses: u32 = 0
+        let skies: u32 = 0
+        for w in 1..=LEGEND_WAVES {
+            let plan = plan_wave(g, w)
+            assert plan.len() > 0 && plan.len() < V3_MAX_FOES
+            if plan[0].kind == E_DRAGON { bosses += 1 }
+            if quest_weather(g, w) != W_CLEAR { skies += 1 }
+            for p in plan {
+                assert p.lane < g.b.lanes && p.hp_mul > 0.0
+                if p.affix > 0 && p.kind != E_DRAGON { elites += 1 }
+            }
+        }
+        assert bosses == 3 && elites > 5 && skies >= 5
+        assert plan_wave(g, LEGEND_WAVES)[0].kind == E_DRAGON
+        assert quest_threat(g, LEGEND_WAVES - 1) > quest_threat(g, 1) * 4.0
+    }
+    assert maps == 7
+    let a = new_game(legend_id(), 1, 40)
+    let b = new_game(legend_id(), 1, 40)
+    let c = new_game(legend_id(), 1, 41)
+    assert a.map_id == b.map_id && same_plan(plan_wave(a, 7), plan_wave(b, 7))
+    assert !same_plan(plan_wave(a, 7), plan_wave(c, 7))
+}

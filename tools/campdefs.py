@@ -33,47 +33,61 @@ def stage(key, name, twist, waves, span, foes, iron, fresh=(), champ=None, unloc
 G1 = ["goblin", "warg"]
 stage("wheatfield", "Wheatfield Road", "Goblins raid the harvest. Hold the bridge.",
       6, (1, 6), G1, ["archer", "catapult"], fresh=["goblin", "warg"], champ="goblin", unlock="mage",
-      seed=621, lay="00010", plots=12, steps=12, biome=0, at=(178, 598))
+      seed=621, lay="00010", plots=12, steps=12, biome=0, at=(196, 568))
 stage("wolfden", "Wolfden Wood", "Warg packs run the wood and bats cross overhead.",
       8, (1, 9), G1 + ["orc", "bat"], ["archer", "mage"], fresh=["orc", "bat"], champ="warg", unlock="alchemist", lead="warg",
-      seed=234, lay="00001", plots=13, steps=13, biome=2, at=(405, 505))
+      seed=234, lay="00001", plots=13, steps=13, biome=2, at=(420, 490))
 stage("millrace", "The Millrace", "Armored knights march on the mill. Arrows glance off plate.",
       10, (2, 12), G1 + ["orc", "bat", "knight", "shield"], ["mage", "catapult"], fresh=["knight", "shield"], champ="knight", lead="knight",
-      seed=147, lay="00011", plots=14, steps=13, biome=0, at=(215, 352))
+      seed=147, lay="00011", plots=14, steps=13, biome=0, at=(300, 360))
 stage("greenvale", "Greenvale", "The Red Dragon descends on the castle.",
       12, (2, 15), G1 + ["orc", "bat", "knight", "shield", "shaman"], ["archer", "alchemist"], fresh=["shaman"], unlock="ballista",
-      hero=0, at=(300, 262))
+      hero=0, at=(300, 256))
 
 G2 = ["goblin", "warg", "orc", "bat", "knight", "shield", "shaman"]
 stage("emberloop", "Ember Loop", "The road crosses itself. Trolls and the restless dead walk it twice.",
       10, (3, 15), G2 + ["skeleton", "troll"], ["ballista", "alchemist"], fresh=["skeleton", "troll"], champ="troll", unlock="banner", lead="troll",
-      seed=258, lay="00111", plots=14, steps=14, biome=1, elite=0.04, at=(520, 222))
+      seed=258, lay="00111", plots=14, steps=14, biome=4, elite=0.04, at=(560, 212))
 stage("twincuts", "The Twin Cuts", "Two roads, and siege rams on both.",
       12, (3, 16), G2 + ["skeleton", "troll", "ram"], ["mage", "barracks"], fresh=["ram"], champ="ram", lead="ram",
-      seed=363, lay="10011", plots=15, steps=13, biome=1, elite=0.05, gold=40, at=(560, 372))
+      seed=363, lay="10011", plots=15, steps=13, biome=4, elite=0.05, gold=40, at=(556, 350))
 stage("mistfall", "Mistfall Gorge", "Fog hides the wyverns until they are close.",
       12, (4, 17), G2 + ["troll", "ram", "wyvern"], ["ballista", "catapult"], fresh=["wyvern"], champ="orc", lead="wyvern",
-      seed=376, lay="10011", plots=15, steps=13, biome=1, weather="fog", late="fog", elite=0.06, gold=40, at=(585, 528))
+      seed=376, lay="10011", plots=15, steps=13, biome=4, weather="fog", late="fog", elite=0.06, gold=40, at=(575, 522))
 stage("ironridge", "Ironridge", "The dragon returns in iron. Both mines must hold.",
       15, (3, 18), G2 + ["skeleton", "troll", "ram", "wyvern"], ["archer", "mage"],
-      hero=1, elite=0.06, gold=40, at=(815, 540))
+      hero=1, elite=0.06, gold=40, at=(800, 538))
 
 G3 = ["goblin", "warg", "orc", "bat", "knight", "shield", "shaman", "skeleton", "troll", "ram", "wyvern", "necro"]
 stage("rimewood", "Rimewood", "Necromancers raise the fallen in the snow.",
       12, (4, 18), G3, ["ballista", "alchemist"], fresh=["necro"], champ="knight", lead="necro",
-      seed=189, lay="00011", plots=15, steps=14, biome=3, elite=0.08, at=(1010, 578))
+      seed=189, lay="00011", plots=15, steps=14, biome=3, elite=0.08, at=(1010, 586))
 stage("barrow", "Barrow Crossing", "A blood moon drives the dead through the crossroads.",
       14, (4, 19), G3, ["mage", "catapult"], champ="troll", lead="skeleton",
-      seed=394, lay="00101", plots=15, steps=14, biome=3, weather="moon", late="moon", elite=0.09, at=(1195, 480))
+      seed=394, lay="00101", plots=15, steps=14, biome=3, weather="moon", late="moon", elite=0.09, at=(1200, 478))
 stage("howling", "Howling Pass", "Three passes in a gale. Flyers ride the wind.",
       14, (5, 20), G3, ["archer", "ballista"], champ="ram", lead="wyvern",
-      seed=305, lay="11001", plots=16, steps=13, biome=3, weather="gale", late="gale", elite=0.1, gold=60, at=(978, 372))
+      seed=305, lay="11001", plots=16, steps=13, biome=3, weather="gale", late="gale", elite=0.1, gold=60, at=(985, 385))
 stage("frostmere", "Frostmere", "The last stand. The dragon brings its whole host.",
       20, (1, 20), G3, ["ballista", "mage"],
-      hero=2, elite=0.1, at=(1075, 248))
+      hero=2, elite=0.1, at=(1068, 248))
 
 # Where the Legendary altar stands on the overworld.
-LEGEND_AT = (1050, 668)
+LEGEND_AT = (1062, 662)
+# The painted road between consecutive stages, in overworld pixels.
+ROAD = [
+    [(216, 557), (244, 552), (273, 557), (301, 563), (330, 562), (356, 550), (379, 533), (400, 513)],
+    [(427, 461), (422, 432), (406, 408), (383, 389), (358, 376), (330, 367)],
+    [(272, 361), (245, 362), (218, 360), (194, 350), (178, 328), (181, 303), (199, 284), (222, 269), (246, 257), (272, 255)],
+    [(328, 258), (354, 265), (381, 272), (408, 271), (434, 264), (461, 257), (486, 246), (509, 233), (534, 221)],
+    [(589, 230), (606, 250), (610, 277), (601, 302), (586, 324)],
+    [(545, 388), (535, 414), (532, 442), (539, 469), (552, 493)],
+    [(602, 531), (630, 540), (658, 545), (686, 549), (715, 550), (743, 548), (772, 543)],
+    [(828, 537), (855, 537), (882, 538), (909, 542), (935, 550), (959, 561), (984, 571)],
+    [(1038, 587), (1065, 590), (1092, 588), (1117, 581), (1140, 566), (1158, 546), (1174, 525), (1190, 502)],
+    [(1199, 450), (1176, 434), (1148, 427), (1120, 424), (1092, 421), (1064, 417), (1036, 410), (1010, 400)],
+    [(974, 358), (971, 329), (975, 301), (989, 276), (1013, 260), (1040, 253)],
+]
 
 # ---------- armory ----------
 
@@ -157,6 +171,34 @@ if os.path.exists(TUNE_FILE):
 
 def price(u):
     return int(round(TIER_COST[u["tier"]] * u["cost"] / 10.0) * 10)
+
+
+def whole(v):
+    return int(v + 0.5)
+
+
+# Mirrors of HEROIC_WAVES, IRON_WAVES and friends in campaign.blood.
+TRIALS = [dict(key="story", waves=0, lives=20), dict(key="heroic", waves=6, lives=10), dict(key="iron", waves=4, lives=10)]
+
+
+def rewards(i, s):
+    """Renown of a won battle and of its first clear, as campaign.blood pays it."""
+    e = ECON
+    out = []
+    for v, t in enumerate(TRIALS):
+        waves = t["waves"] or s["waves"]
+        per = (e["wave"] + e["wave_step"] * i) * (1 if v == 0 else 2)
+        win = whole(per * waves + e["win"] + e["win_step"] * i)
+        first = whole(e["first"] + e["first_step"] * i) if v == 0 else whole(e["trial"] + e["trial_step"] * i)
+        out.append([win, first])
+    return out
+
+
+def trial_foes(s):
+    """Iron challenges send no flyers the two towers cannot answer."""
+    iron = set(s["iron"])
+    foes = [f for f in s["foes"] if f not in FLYERS or iron & {"archer", "ballista", "mage"}]
+    return [f for f in foes if f != "wyvern" or iron & {"archer", "ballista"}]
 
 
 def mask(names, table):
@@ -246,7 +288,9 @@ def render_js():
                            foes=[FOES.index(f) for f in s["foes"]] + ([5] if s["hero"] is not None else []),
                            fresh=[FOES.index(f) for f in s["fresh"]], champ=idx(s["champ"], FOES), unlock=idx(s["unlock"], TOWERS),
                            weather=WEATHER.index(s["weather"] if s["weather"] != "clear" else s["late"]),
-                           iron=[TOWERS.index(t) for t in s["iron"]], at=s["at"], biome=s["biome"]))
+                           iron=[TOWERS.index(t) for t in s["iron"]], at=s["at"], biome=s["biome"],
+                           ironFoes=[FOES.index(f) for f in trial_foes(s)], pay=rewards(i, s),
+                           warlord=FOES.index(s["champ"] or ["knight", "ram", "troll"][s["hero"]])))
     ups = []
     for u in UPGRADES:
         d = dict(key=u["key"], tower=idx(u["tower"], TOWERS), branch=u["branch"], tier=u["tier"], cost=price(u))
@@ -257,6 +301,8 @@ def render_js():
              f"export const REGIONS = {j(REGIONS)};",
              f"export const TIERS = {j([dict(name=n, stars=s) for n, s in TIERS])};",
              f"export const ECON = {j(ECON)};",
+             f"export const ROAD = {j(ROAD)};",
+             f"export const TRIALS = {j(TRIALS)};",
              f"export const LEGEND = {j(dict(waves=LEGEND['waves'], lives=LEGEND['lives'], at=list(LEGEND_AT)))};",
              "export const STAGES = ["] + [f"  {j(s)}," for s in stages] + ["];", "export const UPGRADES = ["] + [f"  {j(u)}," for u in ups] + ["];", ""]
     return "\n".join(lines)

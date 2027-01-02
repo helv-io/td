@@ -203,6 +203,7 @@ pub fn quest_bonus(g: Game) -> u32 {
 // ---------- waves ----------
 
 pub fn quest_boss(q: Quest, wave: u32) -> bool {
+    if wave == 0 { return false }
     if q.variant == Q_LEGEND { return wave % 5 == 0 }
     if q.variant != Q_STORY || stage_def(q.stage).hero < 0 { return false }
     wave == q.waves || (q.waves >= 12 && wave == q.waves / 2) || (q.waves >= 20 && wave % 5 == 0)

@@ -3,6 +3,8 @@
 import { ROSTER_TOWERS, ROSTER_FOES, DAMAGE_NAMES } from "./roster.js";
 import { TOWER_ART, ENEMY_ART, loadAtlas } from "./art3.js";
 import { thumb } from "./rig3.js";
+import { UPGRADES } from "./campdefs.js";
+import { hasPerk, perkIndex } from "./progress3.js";
 
 export const DOCK_ORDER = [0, 5, 1, 2, 6, 3, 4];
 const BANNER = 4, BARRACKS = 5;
@@ -53,17 +55,44 @@ function traits(kind, d) {
   return out;
 }
 
+// Stats of one tower level for menus.
+export function towerFacts(kind, level) {
+  const d = ROSTER_TOWERS[kind].tiers[level];
+  const base = kind === BANNER ? [] : [`${hitText(d)} damage every ${d.cd}s`];
+  const range = kind === BARRACKS ? ["3 soldiers"] : [`Range ${d.range}`, ...(d.air ? [] : ["Ground only"])];
+  return [...base, ...range, ...traits(kind, d), ...(level ? [] : [`${d.cost} gold`])];
+}
+
+// The same changes quest_def in campaign.blood makes.
+function armed3(kind, base, q) {
+  if (!q) return base;
+  const has = (k) => hasPerk(q, perkIndex[k]), d = { ...base };
+  if (kind === 0 && has("twin")) d.volley += 1;
+  if (kind === 1 && has("quake")) { d.shred = 0.3; d.slow = 0.25; }
+  if (kind === 2 && has("snare") && d.slow < 0.3) d.slow = 0.3;
+  if (kind === BARRACKS && has("bulwark")) d.hp = Math.round(d.hp * 1.5);
+  if (kind === 6 && has("flak")) d.air = true;
+  return d;
+}
+
 export function stats3(sel, run) {
-  const d = ROSTER_TOWERS[sel.kind].tiers[sel.tier];
+  const q = run?.quest;
+  const d = armed3(sel.kind, ROSTER_TOWERS[sel.kind].tiers[sel.tier], q);
   const lines = [];
   if (sel.kind === BANNER) lines.push(...[traits(sel.kind, d).slice(0, 2).join(", "), traits(sel.kind, d).slice(2).join(", ")].filter(Boolean), `Range ${Math.round(sel.range)}`);
-  else if (sel.kind === BARRACKS) lines.push(`3 soldiers, ${Math.round(sel.damage)} damage`, traits(sel.kind, d).join(", "));
+  else if (sel.kind === BARRACKS) lines.push(`${hasPerk(q, perkIndex.recruit) ? 4 : 3} soldiers, ${Math.round(sel.damage)} damage`, traits(sel.kind, d).join(", "));
   else {
     lines.push(`${hitText(d, sel.damage)} damage every ${sel.cooldown.toFixed(1)}s`, `Range ${Math.round(sel.range)}${d.air ? "" : ", ground only"}`);
     lines.push(traits(sel.kind, d).join(", "));
   }
   if (sel.off > 0) lines.push("Out of action");
   else if (sel.buff > 0) lines.push(`Banner +${pct(sel.buff)}`);
+  if (q) {
+    const perks = UPGRADES.filter((u, i) => u.tower === sel.kind && !u.branch && hasPerk(q, i)).map((u) => u.name);
+    if (perks.length) lines.push(perks.join(", "));
+    if (sel.tier === 2 && !run.specs) lines.push("Specializations are in the Armory");
+    return lines.join("\n");
+  }
   if (run && sel.tier === 2 && !run.specs) lines.push("Needs Royal Charter");
   if (run && sel.tier > 2 && sel.kind !== BANNER) lines.push(sel.rank ? `Veteran ${sel.rank}: +${sel.rank * 12}% power` : "Train for +12% power");
   return lines.join("\n");
@@ -113,27 +142,29 @@ export function paintInspect3(hud, armed, rallying) {
   rally.hidden = !(on && sel.kind === BARRACKS);
   rally.classList.toggle("active", !!rallying);
   $("inspect").classList.toggle("rallying", on && !!rallying);
-  const open = on && sel.tier === 2 && sel.specA > 0;
+  const open = on && sel.tier === 2 && (sel.specA > 0 || sel.specB > 0);
   $("btn-upgrade").hidden = open;
   fork.hidden = !open;
   $("inspect").classList.toggle("forking", open);
   if (!open) { shownFork = ""; return; }
-  const t = ROSTER_TOWERS[sel.kind];
+  const t = ROSTER_TOWERS[sel.kind], key = `${t.key}${sel.specA}:${sel.specB}`;
   fork.querySelectorAll(".fork-pick").forEach((btn, i) => {
     const cost = i ? sel.specB : sel.specA, isArmed = armed === `spec${i + 1}`;
-    if (shownFork !== `${t.key}${sel.specA}` || !btn.querySelector(".fork-art").getAttribute("src")) {
+    if (shownFork !== key || !btn.querySelector(".fork-art").getAttribute("src")) {
       btn.querySelector(".fork-art").src = pic(`${t.key}-${3 + i}`, 128);
       btn.querySelector("strong").textContent = t.specs[i].name;
-      btn.querySelector(".btn-cost b").textContent = cost;
-      btn.setAttribute("aria-label", `${t.specs[i].name}, ${cost} gold. ${t.specs[i].blurb}`);
+      btn.querySelector(".btn-cost b").textContent = cost || "Locked";
+      btn.querySelector(".btn-cost img").src = cost ? "/ui/v3/icon-coin.webp" : "/ui/v3/camp/lock.webp";
+      btn.classList.toggle("shut", !cost);
+      btn.setAttribute("aria-label", cost ? `${t.specs[i].name}, ${cost} gold. ${t.specs[i].blurb}` : `${t.specs[i].name}, locked. Unlock it in the Armory.`);
     }
-    const blurb = isArmed ? "Tap again to confirm" : t.specs[i].blurb;
+    const blurb = !cost ? "Unlock in the Armory" : isArmed ? "Tap again to confirm" : t.specs[i].blurb;
     const el = btn.querySelector(".fork-blurb");
     if (el.textContent !== blurb) el.textContent = blurb;
     btn.classList.toggle("armed", isArmed);
     btn.classList.toggle("poor", cost > hud.gold);
   });
-  if (atlas) shownFork = `${t.key}${sel.specA}`;
+  if (atlas) shownFork = key;
 }
 
 // ---------- wave preview ----------
@@ -165,27 +196,53 @@ function foeFacts(e) {
   return out;
 }
 
-export function fillBook3(root, show) {
+// `marks`, when given, says which entries the campaign holds locked or new.
+export function fillBook3(root, show, marks = null) {
   const panel = $("compendium").querySelector(".panel");
   let info = $("book-info");
   if (!info) { info = document.createElement("div"); info.id = "book-info"; $("portrait").after(info); }
   info.hidden = false;
   panel.classList.add("book3");
-  const entry = (enemy, i, name, key) => `<button class="entry" type="button" data-kind="${i}" data-enemy="${enemy ? 1 : 0}" aria-label="${name}" title="${name}"><img src="${pic(key, 112)}" alt=""><strong>${name}</strong></button>`;
+  const lock = '<img class="book-lock" src="/ui/v3/camp/lock.webp" alt="">';
+  const markOf = (enemy, i) => (marks ? (enemy ? marks.foe(i) : marks.tower(i)) : {});
+  const entry = (enemy, i, name, key) => {
+    const m = markOf(enemy, i);
+    return `<button class="entry${m.locked ? " shut" : ""}" type="button" data-kind="${i}" data-enemy="${enemy ? 1 : 0}" aria-label="${name}${m.locked ? ", locked" : ""}${m.fresh ? ", new" : ""}" title="${name}"><img src="${pic(key, 112)}" alt=""><strong>${name}</strong>${m.locked ? lock : ""}${m.fresh ? '<em class="book-new">New</em>' : ""}</button>`;
+  };
   root.innerHTML = `<h2>Towers</h2>${DOCK_ORDER.map((i) => entry(false, i, ROSTER_TOWERS[i].name, `${TOWER_ART[i].key}-2`)).join("")}
     <h2>Monsters</h2>${[0, 6, 1, 2, 3, 7, 4, 11, 10, 8, 12, 9, 5].map((i) => entry(true, i, ROSTER_FOES[i].name, ENEMY_ART[i].key)).join("")}`;
   const facts = (list) => `<ul>${list.map((f) => `<li>${f}</li>`).join("")}</ul>`;
+  const refresh = (enemy, i) => {
+    if (markOf(enemy, i).fresh) return;
+    const b = root.querySelector(`.entry[data-kind="${i}"][data-enemy="${enemy ? 1 : 0}"]`);
+    b.querySelector(".book-new")?.remove();
+    b.setAttribute("aria-label", b.title);
+  };
   const towerPage = (i, level) => {
     const t = ROSTER_TOWERS[i], d = t.tiers[level];
     const base = i === BANNER ? [] : [`${hitText(d)} damage every ${d.cd}s`];
     const range = i === BARRACKS ? ["3 soldiers"] : [`Range ${d.range}`, ...(d.air ? [] : ["Ground only"])];
-    info.innerHTML = `<h3>${towerName(i, level)}</h3><p>${level > 2 ? t.specs[level - 3].blurb : `Tier ${level + 1}. ${t.role}`}</p>${facts([...base, ...range, ...traits(i, d), level ? `Upgrade ${d.cost} gold` : `${d.cost} gold`])}
-      <div class="book-levels">${[0, 1, 2, 3, 4].map((l) => `<button type="button" data-level="${l}" class="${l === level ? "on" : ""}${l > 2 ? " spec" : ""}" aria-label="${l > 2 ? t.specs[l - 3].name : `Tier ${l + 1}`}" title="${l > 2 ? t.specs[l - 3].name : `Tier ${l + 1}`}"><img src="${pic(`${t.key}-${l}`, 96)}" alt=""></button>`).join("")}</div>`;
+    let held = "", perks = "";
+    const specMark = (l) => (marks && l > 2 ? marks.spec(i, l - 2) : {});
+    if (marks) {
+      marks.seen("tower", i, level > 2 ? level - 2 : 0);
+      marks.seen("tower", i, 0);
+      refresh(false, i);
+      const why = marks.tower(i).locked || specMark(level).locked;
+      if (why) held = `<p class="book-held">${lock}${why}</p>`;
+      const own = marks.perks(i);
+      if (own.length) perks = `<p class="book-perks"><b>Perks</b> ${own.join(", ")}</p>`;
+    }
+    panel.classList.toggle("shut", !!held);
+    info.innerHTML = `<h3>${towerName(i, level)}</h3>${held}<p>${level > 2 ? t.specs[level - 3].blurb : `Tier ${level + 1}. ${t.role}`}</p>${facts([...base, ...range, ...traits(i, d), level ? `Upgrade ${d.cost} gold` : `${d.cost} gold`])}${perks}
+      <div class="book-levels">${[0, 1, 2, 3, 4].map((l) => `<button type="button" data-level="${l}" class="${l === level ? "on" : ""}${l > 2 ? " spec" : ""}${specMark(l).locked ? " shut" : ""}${specMark(l).fresh ? " fresh" : ""}" aria-label="${l > 2 ? t.specs[l - 3].name : `Tier ${l + 1}`}${specMark(l).locked ? ", locked" : ""}" title="${l > 2 ? t.specs[l - 3].name : `Tier ${l + 1}`}"><img src="${pic(`${t.key}-${l}`, 96)}" alt="">${specMark(l).locked ? lock : ""}</button>`).join("")}</div>`;
     info.querySelectorAll("[data-level]").forEach((b) => { b.onclick = () => towerPage(i, +b.dataset.level); });
     show(i, false, level);
   };
   const foePage = (i) => {
     const e = ROSTER_FOES[i];
+    if (marks) { marks.seen("foe", i); refresh(true, i); }
+    panel.classList.remove("shut");
     info.innerHTML = `<h3>${e.name}</h3><p>${e.threat}</p>${facts(foeFacts(e))}<p class="counter"><b>Counter</b> ${e.counter}</p>`;
     show(i, true, 0);
   };
@@ -196,7 +253,7 @@ export function fillBook3(root, show) {
       if (btn.dataset.enemy === "1") foePage(+btn.dataset.kind); else towerPage(+btn.dataset.kind, 0);
     };
   });
-  root.querySelector(".entry").click();
+  (root.querySelector(".entry:has(.book-new)") || root.querySelector(".entry")).click();
 }
 
 export function clearBook3() {

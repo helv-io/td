@@ -170,6 +170,8 @@ export const AFFIX_ART = [null,
   { col: [0.45, 1.0, 0.5], mark: "p-heal" },
   { col: [1.0, 0.65, 0.4], mark: "p-sun" },
 ];
+// The champion that closes an ordinary campaign stage.
+AFFIX_ART[16] = { col: [1.0, 0.78, 0.25], mark: "p-skull", champ: true };
 
 // Barracks soldiers by barracks level.
 const SOLDIER = { key: "soldier", h: 44, gait: 7, bob: 2.4, move: "walk" };

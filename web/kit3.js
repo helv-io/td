@@ -18,7 +18,17 @@ const BIOMES = [
   { grass: [1, 1, 1], road: [1, 1, 1], leaf: [0.95, 0.75, 0.3], leaves: 0.3 },
   { grass: [1.07, 0.93, 0.9], road: [1.0, 0.97, 0.95], leaf: [1, 0.5, 0.2], leaves: 0.6 },
   { grass: [0.84, 1.0, 1.15], road: [0.97, 0.98, 1.03], leaf: [0.7, 0.9, 0.4], leaves: 0.25 },
+  // campaign regions: deep winter and high autumn
+  { grass: [1, 1, 1], road: [0.98, 0.9, 0.95], leaf: [1, 1, 1], leaves: 0, snow: true },
+  { grass: [1.12, 0.86, 0.8], road: [1.0, 0.95, 0.92], leaf: [1, 0.42, 0.16], leaves: 0.8, autumn: true },
 ];
+// Summer props and the winter sprite that stands in for each.
+const WINTER_PROPS = {
+  castle: "castle", cave: "cave", camp: "camp", oak: "pine2", birch: "birch", pine: "pine", pine2: "pine2", maple: "pine",
+  grove: "pine2", copse: "pines", pines: "pines", cottage: "cottage", house: "house", boulder: "boulder", rocks: "rocks",
+  crag: "crag", bush: "bush", bloom: "crystal", reeds: "bush", stump: "stump", mossrocks: "rocks", flowers: null, lilies: null, boat: null,
+};
+const AUTUMN_PROPS = { oak: "maple", grove: "maple" };
 
 let kitPromise = null;
 export function loadKit() {
@@ -45,8 +55,17 @@ export function loadKit() {
     }
     const strip = {};
     for (const [k, r] of Object.entries(man.strips)) strip[k] = px(strips, ...r);
-    return { man, tex, N, T, tiles, strip, props };
+    return { man, tex, N, T, tiles, strip, props, px };
   })());
+}
+
+let winterPromise = null;
+function loadWinter(kit) {
+  return (winterPromise ||= loadImage("/assets/v3/kit/winter.webp").then((img) => {
+    const tex = { ...kit.tex };
+    for (const [k, [x, y]] of Object.entries(kit.man.winter)) tex[k] = kit.px(img, x, y, kit.N, kit.N);
+    return tex;
+  }));
 }
 
 function canvas(w, h) {
@@ -143,10 +162,10 @@ function riverWidth(gen) {
 }
 
 // ---------- ground ----------
-function paintGround(kit, gen, S) {
+function paintGround(kit, gen, S, tex = kit.tex) {
   const W = Math.round(CW * S), H = Math.round(TH * S);
   const img = new ImageData(W, H), out = img.data;
-  const { tex, N, T, tiles } = kit, M = N - 1;
+  const { N, T, tiles } = kit, M = N - 1;
   const biome = BIOMES[gen.biome] || BIOMES[0];
   const nz = valueNoise(gen.seed + 7), nz2 = valueNoise(gen.seed + 99);
   const ter = gen.ter, at = (c, r) => ter.at[clamp(r, 0, ter.h - 1) * ter.w + clamp(c, 0, ter.w - 1)];
@@ -199,6 +218,7 @@ function paintGround(kit, gen, S) {
   const g1 = tex.grass.d, g2 = tex.meadow.d, dd = tex.dirt.d, sd = tex.stone.d;
   const [br, bg, bb] = biome.grass, [rr, rg, rb] = biome.road;
   const tsc = 1.6; // texels per core pixel
+  const snow = !!biome.snow;
 
   // broad noise is smooth, so sample it on a coarse grid
   const G = 8, gw = Math.ceil(CW / G) + 2, gh = Math.ceil(TH / G) + 2;
@@ -221,6 +241,8 @@ function paintGround(kit, gen, S) {
       const m = sstep(0.3, 0.7, n1 * 0.7 + n2 * 0.3);
       const lit = 0.9 + n1 * 0.14 + n2 * 0.07;
       let r = (g1[q] + (g2[q] - g1[q]) * m) * lit * br, g = (g1[q + 1] + (g2[q + 1] - g1[q + 1]) * m) * lit * bg, b = (g1[q + 2] + (g2[q + 2] - g1[q + 2]) * m) * lit * bb;
+      // snow keeps its light and only cools in the hollows
+      if (snow) { const l = 0.97 + n1 * 0.05 + n2 * 0.03; r = (r / lit) * l - (1 - l) * 200; g = (g / lit) * l - (1 - l) * 80; b = (b / lit) * (l + 0.01); }
       let wet = 0;
       for (let L = 0; L < LAYERS.length; L++) {
         let k = cover(L, wx, wy);
@@ -230,11 +252,12 @@ function paintGround(kit, gen, S) {
         const [t, d, sc] = LAYERS[L];
         const qq = ((((wy + 2000) * tsc * sc) | 0) & M) * N * 4 + (((wx * tsc * sc) | 0) & M) * 4;
         let a = k, sh = 0.94 + n2 * 0.1;
-        if (t === TER.DIRT) { a = k * (0.5 + n3 * 0.3); }
+        if (t === TER.DIRT) { a = k * (0.5 + n3 * 0.3) * (snow ? 0.3 : 1); }
         else if (t === TER.STONE) { a = sstep(0.25, 0.8, k + (n3 - 0.5) * 0.4) * 0.8; }
         else if (t === TER.WATER) {
           const bank = sstep(0.12, 0.3, k), pool = sstep(0.3, 0.38, k);
-          r += (dd[q] * 0.8 - r) * bank * 0.85; g += (dd[q + 1] * 0.78 - g) * bank * 0.85; b += (dd[q + 2] * 0.72 - b) * bank * 0.85;
+          if (snow) { r += (170 - r) * bank * 0.6; g += (190 - g) * bank * 0.6; b += (220 - b) * bank * 0.6; }
+          else { r += (dd[q] * 0.8 - r) * bank * 0.85; g += (dd[q + 1] * 0.78 - g) * bank * 0.85; b += (dd[q + 2] * 0.72 - b) * bank * 0.85; }
           a = pool; wet = pool; sh = (1.12 - 0.35 * sstep(0.35, 0.9, k)) * (0.75 + 0.25 * sstep(0.1, 0.45, pond(wx - 12, wy - 14)));
         } else if (t === TER.WOODS) { sh = 0.95 + n2 * 0.3; a = k * 0.92; }
         else if (t === TER.CLIFF) { a = k * 0.4; sh = 0.75 + n2 * 0.2; }
@@ -245,19 +268,25 @@ function paintGround(kit, gen, S) {
         // the channel swells and narrows between bridges
         const d = river.dist[o] / widen(river.along[o]), e = d + (n3 - 0.5) * 9 + (n2 - 0.5) * 14, l = river.lit[o];
         // lush verge, then a narrow earthy bank
-        const lush = sstep(VW + 55, VW + 10, d) * 0.16;
+        const lush = snow ? 0 : sstep(VW + 55, VW + 10, d) * 0.16;
         r *= 1 - lush * 1.3; g *= 1 - lush * 0.5; b *= 1 - lush * 0.6;
         const bank = sstep(VW + 11, VW + 2, e) * 0.9;
         if (bank > 0) {
           const bs = 0.78 + l * 0.12;
-          r += (dd[q] * bs - r) * bank; g += (dd[q + 1] * bs * 0.97 - g) * bank; b += (dd[q + 2] * bs * 0.95 - b) * bank;
+          if (snow) { r += (dd[q] * (bs + 0.3) - r) * bank * 0.7; g += (dd[q + 1] * (bs + 0.45) - g) * bank * 0.7; b += (dd[q + 2] * (bs + 0.65) - b) * bank * 0.7; }
+          else { r += (dd[q] * bs - r) * bank; g += (dd[q + 1] * bs * 0.97 - g) * bank; b += (dd[q + 2] * bs * 0.95 - b) * bank; }
         }
         if (d < VW) {
           const v = clamp(((river.side[o] * d) / VW * 0.5 + 0.5) * ws.h, 0, ws.h - 1) | 0, u = ((river.along[o] * 1.5) | 0) & 511;
           const s = (v * ws.w + u) * 4, a = ws.d[s + 3] / 255;
           // the bank toward the light shades the water beside it
           const shade = 1 - 0.3 * sstep(0.1, -0.8, l) * sstep(VW * 0.3, VW, d);
-          r += (ws.d[s] * shade - r) * a; g += (ws.d[s + 1] * shade - g) * a; b += (ws.d[s + 2] * shade - b) * a;
+          if (snow) {
+            // ice shelves along both banks
+            const ice = sstep(VW * 0.55, VW * 0.85, d + (n3 - 0.5) * 12);
+            const wr = ws.d[s] * 1.1 + 20, wg = ws.d[s + 1] * 1.05 + 10, wb = ws.d[s + 2] * 1.3 + 40;
+            r += ((wr + (205 - wr) * ice) * shade - r) * a; g += ((wg + (228 - wg) * ice) * shade - g) * a; b += ((wb + (245 - wb) * ice) * shade - b) * a;
+          } else { r += (ws.d[s] * shade - r) * a; g += (ws.d[s + 1] * shade - g) * a; b += (ws.d[s + 2] * shade - b) * a; }
           wet = Math.max(wet, a);
         }
       }
@@ -265,14 +294,19 @@ function paintGround(kit, gen, S) {
       const d = road.dist[o];
       if (d < RW + 26) {
         // worn verge, then a crisp darker lip
-        const verge = sstep(RW + 18, RW - 2, d + (n3 - 0.5) * 14) * 0.4;
+        const verge = sstep(RW + 18, RW - 2, d + (n3 - 0.5) * 14) * (snow ? 0.3 : 0.4);
         r += (dd[q] * 1.05 - r) * verge; g += (dd[q + 1] * 1.05 - g) * verge; b += (dd[q + 2] * 0.95 - b) * verge;
         const lip = sstep(RW * 1.0, RW * 0.84, d + (n3 - 0.5) * 3) * (0.26 - road.lit[o] * 0.08);
         r *= 1 - lip; g *= 1 - lip * 1.15; b *= 1 - lip * 1.2;
         if (d < RW) {
           const v = clamp(((road.side[o] * d) / RW * 0.5 + 0.5) * rs.h, 0, rs.h - 1) | 0, u = ((road.along[o] * 1.6) | 0) & 511;
           const s = (v * rs.w + u) * 4, a = rs.d[s + 3] / 255, l = 0.97 + n2 * 0.06;
-          r += (rs.d[s] * l * rr - r) * a; g += (rs.d[s + 1] * l * rg - g) * a; b += (rs.d[s + 2] * l * rb - b) * a;
+          if (snow) {
+            // trodden, half frozen earth with snow creeping in from the edges
+            const L0 = (rs.d[s] + rs.d[s + 1] + rs.d[s + 2]) / 3, drift = sstep(RW * 0.6, RW * 0.9, d + (n3 - 0.5) * 12) * 0.7;
+            const cr = (rs.d[s] * 0.6 + L0 * 0.4) * l * rr, cg = (rs.d[s + 1] * 0.6 + L0 * 0.4) * l * rg, cb = (rs.d[s + 2] * 0.6 + L0 * 0.4) * l * rb;
+            r += (cr + (222 - cr) * drift - r) * a; g += (cg + (230 - cg) * drift - g) * a; b += (cb + (242 - cb) * drift - b) * a;
+          } else { r += (rs.d[s] * l * rr - r) * a; g += (rs.d[s + 1] * l * rg - g) * a; b += (rs.d[s + 2] * l * rb - b) * a; }
           wet *= 1 - a;
         }
         // junctions are cobbled where the roads meet
@@ -297,6 +331,23 @@ function paintGround(kit, gen, S) {
 // ---------- props ----------
 function spriteOf(kit, key) { return kit.man.props[key]; }
 
+// A summer prop dusted with snow from above.
+function frosted(kit, key, cache) {
+  const id = "f:" + key;
+  if (cache[id]) return cache[id];
+  const [x, y, w, h] = spriteOf(kit, key);
+  const c = canvas(w, h), g = c.getContext("2d");
+  g.drawImage(kit.props, x, y, w, h, 0, 0, w, h);
+  const top = canvas(w, h), t = top.getContext("2d");
+  t.drawImage(c, 0, 0);
+  t.globalCompositeOperation = "source-in"; t.fillStyle = "rgb(236,242,252)"; t.fillRect(0, 0, w, h);
+  t.globalCompositeOperation = "destination-out"; t.drawImage(c, 0, Math.max(6, h * (key === "farm" ? 0.5 : 0.12)));
+  g.globalCompositeOperation = "source-atop";
+  g.fillStyle = key === "farm" ? "rgba(215,226,242,0.7)" : "rgba(150,175,220,0.32)"; g.fillRect(0, 0, w, h);
+  g.globalAlpha = 0.9; g.drawImage(top, 0, 0);
+  return (cache[id] = c);
+}
+
 function shadowSprite(kit, key, cache) {
   if (cache[key]) return cache[key];
   const [x, y, w, h] = spriteOf(kit, key);
@@ -320,10 +371,11 @@ function bridgeBox(kit, p, gen) {
   const bh = (gen.road * 2 + 8) / 0.5, bw = Math.max(gen.river * 2 + 100, bh * (w / h) * 0.88);
   return { x: p.x - bw / 2, y: p.y - bh * BRIDGE_DECK, w: bw, h: bh };
 }
-function drawBridge(g, kit, p, gen, stone) {
+function drawBridge(g, kit, p, gen, stone, cold) {
   const [x, y, w, h] = spriteOf(kit, "bridgeh"), B = bridgeBox(kit, p, gen);
   soft(g, p.x + 12, B.y + B.h * 0.95, B.w * 0.42, 20, "15,25,50", 0.55);
-  g.drawImage(kit.props, x, y, w, h, B.x, B.y, B.w, B.h);
+  if (cold) g.drawImage(cold, B.x, B.y, B.w, B.h);
+  else g.drawImage(kit.props, x, y, w, h, B.x, B.y, B.w, B.h);
   // abutments bed the walls into the banks
   for (const s of [-1, 1]) {
     const ex = p.x + s * (B.w / 2 - B.w * 0.06);
@@ -335,24 +387,26 @@ function drawBridge(g, kit, p, gen, stone) {
 export async function composeMap(gen, { scale = 1.5 } = {}) {
   const kit = await loadKit();
   const S = scale;
-  const { img, water, W, H, pieces, road } = paintGround(kit, gen, S);
+  const biome = BIOMES[gen.biome] || BIOMES[0];
+  const snow = !!biome.snow && !!kit.man.winter;
+  const { img, water, W, H, pieces, road } = paintGround(kit, gen, S, snow ? await loadWinter(kit) : kit.tex);
   const c = canvas(W, H), g = c.getContext("2d");
   g.putImageData(img, 0, 0);
   g.setTransform(S, 0, 0, S, 0, TOP * S);
   g.imageSmoothingQuality = "high";
   const rand = rng(gen.seed * 31 + 5);
-  const biome = BIOMES[gen.biome] || BIOMES[0];
+  const look = (key) => (snow && WINTER_PROPS[key] ? "w-" + WINTER_PROPS[key] : biome.autumn && AUTUMN_PROPS[key] ? AUTUMN_PROPS[key] : key);
   const roadGap = (x, y) => {
     const px = clamp((x * S) | 0, 0, W - 1), py = clamp(((y + TOP) * S) | 0, 0, H - 1);
     return road.dist[py * W + px];
   };
 
   const stone = (key, x, y, w, a = 1) => {
-    const [sx, sy, sw, sh] = spriteOf(kit, key), h = (w * sh) / sw;
+    const [sx, sy, sw, sh] = spriteOf(kit, look(key)), h = (w * sh) / sw;
     g.globalAlpha = a; g.drawImage(kit.props, sx, sy, sw, sh, x - w / 2, y - h * 0.7, w, h); g.globalAlpha = 1;
   };
   // grass tufts break up the open meadow
-  for (let i = 0; i < 900; i++) {
+  for (let i = 0; i < (snow ? 0 : 900); i++) {
     const x = rand() * CW, y = rand() * 900 - 80;
     if (roadGap(x, y) < gen.road + 6) continue;
     const o = (((y + TOP) * S) | 0) * W + ((x * S) | 0);
@@ -394,21 +448,29 @@ export async function composeMap(gen, { scale = 1.5 } = {}) {
       g.fillStyle = "rgba(255,240,210,0.45)"; g.beginPath(); g.ellipse(px - rr * 0.3, py - rr * 0.25, rr * 0.5, rr * 0.3, 0, 0, 7); g.fill();
     }
   }
-  for (const p of bridges) drawBridge(g, kit, p, gen, stone);
+  const cold = snow ? frosted(kit, "bridgeh", {}) : null;
+  for (const p of bridges) drawBridge(g, kit, p, gen, stone, cold);
 
   const def = { scale: 0.8, core: [CW, CH], top: TOP, bottom: BOTTOM, focus: [640, 372], torches: [], windows: [], chimneys: [], mills: [], falls: [], mist: [], hearths: [], lairs: [], bridges: [], field: [640, 375, 660, 370], leaf: biome.leaf, leaves: biome.leaves };
   for (const p of bridges) def.bridges.push([p.x, p.y, 80, 40]);
+  if (snow) Object.assign(def, { snow: true, sun: [0.85, 0.92, 1.0], key: [0.05, 0.05, 0.04], plot: [0.86, 0.92, 1.08], glows: [] });
 
-  const props = gen.props.map((p) => {
-    const k = KIT_PROPS[p.kind], [sx, sy, sw, sh] = spriteOf(kit, k.key);
-    const w = k.w * p.s, h = (w * sh) / sw, [ax, ay] = k.anchor || [0.5, k.flat ? 0.5 : k.tree ? 0.95 : 0.9];
-    return { ...p, k, sx, sy, sw, sh, w, h, ax, ay, left: p.x - w * ax, top: p.y - h * ay };
+  const props = gen.props.filter((p) => !(snow && WINTER_PROPS[KIT_PROPS[p.kind].key] === null)).map((p) => {
+    const k = KIT_PROPS[p.kind], key = look(k.key), [sx, sy, sw, sh] = spriteOf(kit, key);
+    let w = k.w * p.s, h = (w * sh) / sw;
+    if (key !== k.key) {
+      // stand-ins keep to the footprint the generator cleared
+      const [, , ow, oh] = spriteOf(kit, k.key), H0 = (w * oh) / ow;
+      if (h > H0 * 1.08) { h = H0 * 1.08; w = (h * sw) / sh; }
+    }
+    const [ax, ay] = k.anchor || [0.5, k.flat ? 0.5 : k.tree ? 0.95 : 0.9];
+    return { ...p, k, key, sx, sy, sw, sh, w, h, ax, ay, left: p.x - w * ax, top: p.y - h * ay };
   }).sort((a, b) => (b.k.flat ? 1 : 0) - (a.k.flat ? 1 : 0) || a.y - b.y);
 
   const cache = {};
   const draw = (p) => {
     if (!p.k.flat) {
-      const sh = shadowSprite(kit, p.k.key, cache), len = p.h * p.ay, cx = p.x + (0.5 - p.ax) * p.w;
+      const sh = shadowSprite(kit, p.key, cache), len = p.h * p.ay, cx = p.x + (0.5 - p.ax) * p.w;
       // sheared silhouette falling to the lower right, as in painted.js
       g.save();
       const broad = !p.k.tree && p.w > 90;
@@ -418,13 +480,15 @@ export async function composeMap(gen, { scale = 1.5 } = {}) {
       g.restore();
       soft(g, cx + p.w * 0.08, p.y - p.h * (broad ? 0.06 : 0.03), p.w * 0.64, Math.max(8, p.w * 0.28), "26,20,34", 0.5);
     } else if (p.k.key !== "flowers") soft(g, p.x + 3, p.y + 4, p.w * 0.6, p.h * 0.5, "15,30,45", 0.35);
-    g.drawImage(kit.props, p.sx, p.sy, p.sw, p.sh, p.left, p.top, p.w, p.h);
+    if (snow && p.key === p.k.key) g.drawImage(frosted(kit, p.key, cache), p.left, p.top, p.w, p.h);
+    else g.drawImage(kit.props, p.sx, p.sy, p.sw, p.sh, p.left, p.top, p.w, p.h);
+    if (p.key === "w-crystal" && def.glows.length < 4) def.glows.push([p.x, p.y - p.h * 0.3, 0.6]);
   };
   for (const p of props) {
     draw(p);
     const P = ([u, v]) => [p.left + u * p.w, p.top + v * p.h];
     for (const t of p.k.torches || []) def.torches.push(P(t));
-    if (p.k.smoke) def.chimneys.push(P(p.k.smoke));
+    if (p.k.smoke) def.chimneys.push(P(snow ? [p.k.key === "house" ? 0.27 : 0.68, 0.06] : p.k.smoke));
     if (p.k.mill) def.mills.push([...P(p.k.mill), p.k.mill[2] * p.s]);
     if (p.k.light) {
       const [lx, ly] = P(p.k.light);

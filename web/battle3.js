@@ -114,11 +114,12 @@ export const battle = {
       if (!a) {
         let art = foeArt(e.kind);
         const elite = AFFIX_ART[e.affix] || null;
-        if (elite && !art.boss) art = { ...art, h: art.h * (elite.grow || 1.14) };
+        if (elite?.champ) art = { ...art, h: Math.max(84, art.h * 1.4) };
+        else if (elite && !art.boss) art = { ...art, h: art.h * (elite.grow || 1.14) };
         a = this.unit(art, e.x * k, e.y * k);
         a.elite = elite; a.affix = e.affix;
         a.track = this.lanes[e.lane] || this.path;
-        if (elite) this.onCue?.("elite", e.affix);
+        if (elite) this.onCue?.(elite.champ ? "champ" : "elite", elite.champ ? e.kind : e.affix);
         Object.assign(a, { uid: e.uid, kind: e.kind, d, foe: ROSTER_FOES[e.kind],
           lane: art.boss || art.loot || art.h > 68 ? 0 : art.fly ? ((e.uid * 0.618) % 1 - 0.5) * 60 : [-13, 12, 0, 7, -7][e.uid % 5] * (art.h > 58 ? 0.6 : 1) });
         a.laneK = 1;
@@ -160,6 +161,7 @@ export const battle = {
       }
       a.lastFlash = e.flash;
       a.slow = e.slow;
+      a.marked = e.marked;
       a.state = e.state; a.flags = e.flags; a.ability = e.ability; a.phase = e.phase; a.timer = e.timer;
       a.aim = this.towers.get(e.aim) || null;
       a.blocker = e.blocker;
@@ -212,10 +214,10 @@ export const battle = {
       const sx = s.sx * k, sy = s.sy * k, tx = s.tx * k, ty = s.ty * k;
       if (!m) {
         const tw = [...this.towers.values()].find((t) => Math.abs(t.x - sx) < 1 && Math.abs(t.y - sy) < 1);
-        const mz = tw ? this.muzzleOf(tw) : { x: sx, h: 50 };
+        const mz = s.shard ? { x: sx, h: 6 } : tw ? this.muzzleOf(tw) : { x: sx, h: 50 };
         const jitter = s.kind === ARCHER ? ((s.uid % 3) - 1) * 9 : 0;
-        m = { uid: s.uid, kind: s.kind, level: s.level, sx: mz.x, sy, h0: mz.h, h1: s.air ? 62 : 18, air: s.air, freeze: s.freeze, bend: jitter, spin: rand(0, 6) };
-        this.muzzle(m);
+        m = { uid: s.uid, kind: s.kind, level: s.level, sx: mz.x, sy, h0: mz.h, h1: s.air ? 62 : 18, air: s.air, freeze: s.freeze, shard: s.shard, mark: s.mark, bend: jitter, spin: rand(0, 6) };
+        if (!s.shard) this.muzzle(m);
       }
       m.tx = tx; m.ty = ty;
       // carry shots smoothly between simulation steps
@@ -286,7 +288,15 @@ export const battle = {
         if (!a || this.time - (a.blockIcon || 0) > 1.2) { if (a) a.blockIcon = this.time; this.icon("p-guard", bx, by, 62, 15); }
         break;
       }
-      case EV.BLAST: this.blast(kind, level, x, y, e.v * c); break;
+      case EV.BLAST:
+        if (kind === CATAPULT && e.v < 40) {
+          // a scattered stone
+          if (level === 4) this.explode(x, y, 0.5);
+          else { this.ring(x, y, DUST, e.v * c * 2, 0.3, 0.5); for (let i = 0; i < 4; i++) this.puff(x, y, 6, { size: 14, col: DUST, life: 0.6, sp: 50 }); for (let i = 0; i < 3; i++) this.debris("fx-rock", x, y, 8, 7); }
+          break;
+        }
+        this.blast(kind, level, x, y, e.v * c); break;
+      case EV.PERK: this.perkFx(e, x, y, x2, y2, c); break;
       case EV.FREEZE:
         this.blast(kind, level, x, y, e.v * c);
         this.add({ s: "fx-flake", x, y, h: 26, life: 0.5, size: 40, grow: 1.8, col: FROST, add: 1, a: 0.7, vr: 1.5 });
@@ -413,7 +423,46 @@ export const battle = {
     }
   },
 
+  // Effects of the armory's upgrades.
+  perkFx(e, x, y, x2, y2, c) {
+    const MARK = [1, 0.3, 0.25];
+    switch (e.arg) {
+      case 0: {
+        const h = e.x2 > 0 ? 70 : 34;
+        this.add({ s: "fx-ring", x, y, h, life: 0.35, size: 60, grow: 0.4, col: MARK, add: 1 });
+        break;
+      }
+      case 1: {
+        const h = e.x2 > 0 ? 70 : 30;
+        this.slash(x, y, h, 1, 70, MARK); this.slash(x, y, h, -1, 60, [1, 0.8, 0.6]);
+        this.burst(x, y, h, MARK, 70, 0.25);
+        break;
+      }
+      case 2: {
+        const h = e.v % 2 ? 66 : 24, h2 = e.v >= 2 ? 66 : 24;
+        this.beams.push({ type: "lance", x, y, h, x2, y2, h2, age: 0, life: 0.22 });
+        this.burst(x2, y2, h2, [1, 0.8, 0.5], 34, 0.15);
+        for (let i = 0; i < 4; i++) this.spark(x2, y2, h2, [1, 0.8, 0.5], 90, 5);
+        break;
+      }
+      case 3:
+        if (this.time - (this.wildAt || 0) < 0.08) break;
+        this.wildAt = this.time;
+        this.explode(x, y, 0.8);
+        this.ring(x, y, FIRE, e.v * c * 2, 0.35, 0.7);
+        break;
+      case 4:
+        if (this.time - (this.meteorAt || -9) > 0.5) this.meteor(e.x / 64, e.y / 64);
+        break;
+      case 5:
+        this.ring(x, y, GOLD, 140, 0.5, 0.8);
+        this.glow(x, y, 40, GOLD, 110, 0.4);
+        break;
+    }
+  },
+
   meteor(x, y) {
+    this.meteorAt = this.time;
     const cx = x * this.k2c, cy = y * this.k2c;
     this.explode(cx, cy, 2.2);
     for (let i = 0; i < 5; i++) this.explode(cx + rand(-70, 70), cy + rand(-45, 45), 0.9);
@@ -617,7 +666,7 @@ export const battle = {
   shotPos(m, t) {
     const total = Math.hypot(m.tx - m.sx, m.ty - m.sy) || 1;
     const u = clamp(t, 0, 1);
-    const arc = m.kind === CATAPULT ? (m.level === 4 ? 30 + total * 0.2 : 60 + total * 0.4) : m.kind === ALCHEMIST ? 40 + total * 0.3
+    const arc = m.shard ? 26 : m.kind === CATAPULT ? (m.level === 4 ? 30 + total * 0.2 : 60 + total * 0.4) : m.kind === ALCHEMIST ? 40 + total * 0.3
       : m.kind === ARCHER ? 8 + total * 0.1 : m.kind === MAGE ? 10 : 2;
     const bow = Math.sin(u * Math.PI);
     const h = lerp(m.h0, m.h1, u) + bow * arc;
@@ -768,6 +817,7 @@ export const battle = {
     if (live) for (const m of this.liveShots) {
       const p = this.shotPos(m, this.shotU(m));
       const trail = (col, size, life = 0.28) => often(1) && this.add({ s: "fx-glow", x: p.x + rand(-2, 2), y: p.y, h: p.h + rand(-2, 2), life, size, grow: 0.2, col, add: 1 });
+      if (m.shard) continue;
       if (m.kind === CATAPULT && m.level === 4) {
         trail(FIRE, 26);
         if (often(0.7)) this.puff(p.x, p.y, p.h, { size: 8, col: [0.35, 0.32, 0.3], life: 0.7, sp: 5, vh: 6, a: 0.5 });
@@ -971,6 +1021,11 @@ export const battle = {
         this.flat("fx-glow", a.x, a.y, s * 1.5, s * 1.1, this.style(r, g, b, 0.55, 1));
         this.flat("fx-ring", a.x, a.y, s, s * 0.7, this.style(r, g, b, 0.85, 1));
       }
+      if (a.marked) {
+        const s = Math.max(46, a.art.h * 0.95);
+        this.flatRot("fx-sigil", a.x, a.y, s, T * 2.5, this.style(1, 0.3, 0.22, 0.75, 1));
+      }
+      if (a.elite?.champ) this.flatRot("fx-sigil", a.x, a.y, a.art.h * 1.5, -T * 0.8, this.style(1, 0.75, 0.25, 0.6, 1));
       if (a.rage) this.flat("fx-glow", a.x, a.y, 220, 150, this.style(1, 0.3, 0.1, 0.45 + Math.sin(T * 6) * 0.1, 1));
       if (a.state === FOE.WINDUP) {
         const u = clamp(1 - a.timer / (WINDUP[a.ability] || 1), 0, 1);
@@ -1039,7 +1094,10 @@ export const battle = {
       const u = b.age / b.life;
       const X0 = this.sx(b.x), Y0 = this.sy(b.y, b.h), X1 = this.sx(b.x2), Y1 = this.sy(b.y2, b.h2);
       const len = Math.hypot(X1 - X0, Y1 - Y0) || 1;
-      if (b.type === "zap") {
+      if (b.type === "lance") {
+        this.seg("fx-glow", X0, Y0, X1, Y1, 16 * z, this.style(1, 0.7, 0.3, (1 - u) * 0.7, 1), true);
+        this.seg("fx-dot", X0, Y0, X1, Y1, 3 * z, this.style(1, 0.95, 0.8, 1 - u, 1), true);
+      } else if (b.type === "zap") {
         const n = Math.max(3, Math.round(len / (16 * z))), nx = -(Y1 - Y0) / len, ny = (X1 - X0) / len;
         const flick = Math.floor(b.age * 30);
         const a = 1 - u * u;
@@ -1087,7 +1145,9 @@ export const battle = {
     const spr = (name, w, st, r = rot, h) => { const s = this.S[name]; this.blit(s, X, Y, w * z, (h ?? (w * s.h) / s.w) * z, r, st); };
     const halo = (col, w, a = 0.85) => this.blit("fx-glow", X, Y, w * z, w * z, 0, this.style(col[0], col[1], col[2], a, 1));
     const L = m.level;
+    if (m.shard) { spr(L === 4 ? "p-bomb" : "p-rock", 11, this.style(), m.spin + u * 9); return; }
     if (m.kind === ARCHER) {
+      if (m.mark) { trail(50, 10, [1, 0.3, 0.25], 0.9); halo([1, 0.35, 0.25], 26, 0.7); }
       if (L === 4) { trail(34, 7, VENOM, 0.8); spr("fx-arrow", 22, this.style(0.7, 1.2, 0.6), rot, 6); }
       else if (L === 3) { trail(50, 6, GOLD, 0.75); spr("fx-arrow", 30, this.style(), rot, 6.5); }
       else { trail(34, 5, [1, 0.95, 0.8], 0.55); spr("fx-arrow", 24, this.style(), rot, 6); }
@@ -1149,6 +1209,7 @@ export const battle = {
       if (marks.length) this.marksLeft--;
     }
     if (a.elite) marks.unshift(a.elite.mark);
+    if (a.marked && !boss) marks.push("p-alert");
     if (a.art.loot) marks.push("p-coins");
     if (f & FLAG.SHRED) marks.push("p-broken");
     if (f & FLAG.HASTE) marks.push("p-haste");
@@ -1157,11 +1218,12 @@ export const battle = {
       const s = this.S["p-alert"], k = (1 + Math.sin(this.time * 14) * 0.15) * (boss ? 30 : 22) * z;
       this.blit(s, this.sx(a.x), this.sy(a.y, top) - 22 * z, (k * s.w) / s.h, k, 0, this.style());
     } else if (marks.length) (marks.length > 3 ? marks.slice(-3) : marks).forEach((mk, i, all) => {
-      const s = this.S[mk], k = (a.elite && i === 0 ? 15 : a.art.loot ? 16 : 10) * z;
+      const s = this.S[mk], k = (a.elite?.champ && i === 0 ? 20 : a.elite && i === 0 ? 15 : a.art.loot ? 16 : 10) * z;
       this.blit(s, this.sx(a.x) + (i - (all.length - 1) / 2) * (a.elite ? 14 : 11) * z, this.sy(a.y, top) - (a.elite || a.art.loot ? 11 : 8) * z, (k * s.w) / s.h, k, 0, this.style());
     });
     if (a.hp >= 0.999 && !boss && !a.elite && !a.art.loot) return;
-    const w = (boss ? 110 : a.ally ? 20 : clamp(a.art.h * 0.55, 22, 52)) * z, h = (boss ? 9 : a.ally ? 3 : 4) * z;
+    const champ = a.elite?.champ;
+    const w = (boss ? 110 : champ ? 76 : a.ally ? 20 : clamp(a.art.h * 0.55, 22, 52)) * z, h = (boss ? 9 : champ ? 7 : a.ally ? 3 : 4) * z;
     const X = Math.round(this.sx(a.x) - w / 2), Y = Math.round(this.sy(a.y, top));
     const b = Math.max(1, (boss ? 2 : 1.3) * z);
     if (boss) this.rect(X - b * 2, Y - b * 2, w + 4 * b, h + 4 * b, this.style(0.8, 0.6, 0.25, 1));

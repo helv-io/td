@@ -1,6 +1,6 @@
 // Interface of the endless run: boon picks, weather, relics held and the
 // closing tally. The rules live in director.blood.
-import { ROSTER_TOWERS, BOONS, WEATHER, AFFIXES } from "./roster.js";
+import { ROSTER_TOWERS, ROSTER_FOES, BOONS, WEATHER, AFFIXES } from "./roster.js";
 import { towerIconUrl } from "./art3.js";
 import { OFFER_TOWER, GEN_MAP } from "./wire3.js";
 
@@ -88,7 +88,7 @@ function choose(i) {
 export function resetRunUi() {
   shown = shownBar = ""; lastWeather = -1; gen++; cues = []; told = new Set();
   $("boons").hidden = true; $("boons").classList.remove("chosen");
-  $("runbar").hidden = true; $("banner-tally").hidden = true; $("btn-again").hidden = true;
+  $("runbar").hidden = true; $("banner-tally").hidden = true; $("btn-again").hidden = true; $("btn-banner-maps").textContent = "Maps";
   document.body.classList.remove("in-run");
 }
 export function hideRunUi() { $("boons").hidden = true; shown = ""; }
@@ -103,6 +103,7 @@ export function runCue(kind, v) {
   else if (kind === "caravan") cues.push("A treasure caravan is passing. Break it open for gold.");
   else if (kind === "loot") cues.unshift(`Caravan plundered: ${Math.round(v)} gold!`);
   else if (kind === "gate") cues.push("Another entrance has opened.");
+  else if (kind === "champ") cues.unshift(`A champion ${ROSTER_FOES[v].name} leads the last wave. Counter: ${ROSTER_FOES[v].counter}`);
 }
 export const nextCue = () => cues.shift();
 
@@ -152,9 +153,12 @@ export function paintRunUi(hud, live) {
 }
 
 // Only the tally outlives a run.
+export function runRecord() {
+  const best = { wave: 0, score: 0, runs: 0 };
+  try { return { ...best, ...JSON.parse(localStorage.getItem("td.run.v1") || "{}") }; } catch { return best; }
+}
 export function recordRun(hud) {
-  let best = { wave: 0, score: 0, runs: 0 };
-  try { best = { ...best, ...JSON.parse(localStorage.getItem("td.run.v1") || "{}") }; } catch { /* start over */ }
+  let best = runRecord();
   const record = hud.wave > best.wave;
   best = { wave: Math.max(best.wave, hud.wave), score: Math.max(best.score, hud.run.score), runs: best.runs + 1 };
   localStorage.setItem("td.run.v1", JSON.stringify(best));
@@ -162,4 +166,5 @@ export function recordRun(hud) {
   $("banner-tally").textContent = `Score ${hud.run.score}. ${record && best.runs > 1 ? "A new best!" : `Best: wave ${best.wave}.`}`;
   $("banner-tally").hidden = false;
   $("btn-again").hidden = false;
+  $("btn-banner-maps").textContent = "Menu";
 }

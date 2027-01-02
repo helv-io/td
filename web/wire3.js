@@ -7,10 +7,11 @@ export const ABILITY = { HEAL: 1, RAISE: 2, RAM: 3, ROAR: 4, BREATH: 5, RAGE: 6 
 export const EV = {
   HIT: 1, BLOCK: 2, BLAST: 3, DEATH: 4, ZAP: 5, MELEE: 6, CLAW: 7, HEAL: 8, RAISE: 9, RAM: 10, ROAR: 11,
   BREATH: 12, RAGE: 13, FREEZE: 14, COLLAPSE: 15, RISE: 16, FALLEN: 17, MEND: 18, COIN: 19, INTERRUPT: 20,
-  WARD: 21, FIRE: 22, LEAK: 23, CRIT: 24, LOOT: 25, CHEST: 26, CARAVAN: 27, GATE: 28,
+  WARD: 21, FIRE: 22, LEAK: 23, CRIT: 24, LOOT: 25, CHEST: 26, CARAVAN: 27, GATE: 28, PERK: 29,
 };
-export const ACT = { SPEC: 14, RALLY: 15, CHOOSE: 16, CHEST: 17 };
-export const CARAVAN = 13, OFFER_TOWER = 100, GEN_MAP = 100;
+export const ACT = { SPEC: 14, RALLY: 15, CHOOSE: 16, CHEST: 17, KIT_LO: 18, KIT_HI: 19, CLEARED: 26 };
+export const CARAVAN = 13, OFFER_TOWER = 100, GEN_MAP = 100, QUEST_MAP = 300, CHAMPION = 16;
+export const questId = (stage, variant = 0) => QUEST_MAP + stage * 4 + variant;
 export const SEG = { NONE: 0, STRAIGHT: 1, CURVE: 2, TEE: 3, CROSS: 4, END: 5, BRIDGE: 6 };
 export const TER = { GRASS: 0, DIRT: 1, STONE: 2, WATER: 3, CLIFF: 4, WOODS: 5 };
 
@@ -74,14 +75,15 @@ export function readWorld3(bytes, offset, world) {
   world.ward = f32();
   for (const e of world.enemies) {
     e.uid = u16(); e.state = u8(); e.flags = u8(); e.ability = u8(); e.phase = u8();
-    e.aim = u8(); e.blocker = u8(); e.timer = f32(); e.lane = u8(); e.affix = u8();
+    e.aim = u8(); e.blocker = u8(); e.timer = f32(); e.lane = u8();
+    const x = u8(); e.affix = x & 127; e.marked = !!(x & 128);
   }
   for (const t of world.towers) {
     t.off = f32(); t.cd = f32(); t.rx = f32(); t.ry = f32(); t.buff = f32(); t.range = f32(); t.rank = u8();
   }
   for (const s of world.shots) {
     s.uid = u16(); s.level = u8();
-    const f = u8(); s.air = !!(f & 1); s.freeze = !!(f & 2);
+    const f = u8(); s.air = !!(f & 1); s.freeze = !!(f & 2); s.shard = !!(f & 4); s.mark = !!(f & 8);
     s.sx = f32(); s.sy = f32(); s.t = f32(); s.dur = f32();
   }
   const list = (key, n, read) => {
@@ -111,7 +113,8 @@ export function readHud3(bytes, offset, hud) {
   hud.sel.specA = u32(); hud.sel.specB = u32();
   hud.sel.buff = f32(); hud.sel.off = f32();
   hud.gates = u8(); hud.sel.rank = u8(); hud.maxLives = u32();
-  if (!u8()) { hud.run = null; return hud; }
+  const mode = u8();
+  if (!mode) { hud.run = null; hud.quest = null; return hud; }
   const r = (hud.run ||= {});
   r.unlocked = u32(); r.specs = !!u8(); r.weather = u8(); r.elites = u8(); r.open = u8(); r.caravan = !!u8();
   r.score = u32(); r.purse = u32();
@@ -119,5 +122,10 @@ export function readHud3(bytes, offset, hud) {
   r.taken = []; for (let n = u8(); n--;) r.taken.push(u8());
   const on = u8(), x = f32(), y = f32(), t = f32();
   r.chest = on ? { x, y, t } : null;
+  if (mode < 2) { hud.quest = r.quest = null; return hud; }
+  const q = (hud.quest = r.quest = r.quest || {});
+  q.stage = u8(); q.variant = u8(); q.lo = u32(); q.hi = u32();
+  q.charges = u8(); q.maxCharges = u8(); q.recharge = f32(); q.guardCost = u8(); q.guardWait = f32();
+  q.boss = !!u8(); q.cleared = u8(); q.stars = u8(); q.renown = u32();
   return hud;
 }

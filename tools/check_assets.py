@@ -7,6 +7,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "web")
 sys.path.insert(0, os.path.join(ROOT, "tools", "art"))
 sys.dont_write_bytecode = True
+import campdefs  # noqa: E402
 import gen_layout  # noqa: E402
 import gen_roster  # noqa: E402
 import kitdefs  # noqa: E402
@@ -53,6 +54,13 @@ def main():
     errors += [f"kit lacks terrain {t}" for t in ("grass", "dirt", "stone", "water", "cliff") if t not in kit["terrain"]]
     errors += [f"missing boon icon {b[1]}" for b in kitdefs.BOONS if not os.path.isfile(f"{WEB}/ui/v3/boons/{b[1]}.webp")]
     errors += [f"missing weather icon {w[0]}" for w in kitdefs.WEATHER[1:] if not os.path.isfile(f"{WEB}/ui/v3/weather-{w[0]}.webp")]
+
+    camp = read("web/camp3.js")
+    icons = {u["key"] for u in campdefs.UPGRADES if not u["branch"]}
+    icons |= set(re.findall(r'ic\("([\w-]+)"\)', camp)) | set(re.findall(r'icon: "([\w-]+)"', camp))
+    errors += [f"missing campaign icon {k}" for k in sorted(icons) if not os.path.isfile(f"{WEB}/ui/v3/camp/{k}.webp")]
+    errors += [f"missing stage art {s['key']}" for s in campdefs.STAGES if not os.path.isfile(f"{WEB}/assets/v3/realm/stages/{s['key']}.webp")]
+    errors += [f"missing menu art {u}" for u in sorted(set(re.findall(r'(/assets/v3/realm/[\w-]+\.webp)', camp + read("web/styles.css")))) if not os.path.isfile(WEB + u)]
 
     if gen_layout.render() != read("layouts.blood"):
         errors.append("layouts.blood is stale: run python3 tools/art/gen_layout.py")

@@ -452,10 +452,10 @@ export class PaintedBoard {
     this.ghost = { kind, x: c.x, y: c.y, valid };
     this.range.bad = !valid;
   }
-  setWave(wave) {
+  setWave(wave, last = 0, floor = 0) {
     if (this.duskLock != null) return;
     // endless runs pass through dusk and back to dawn every thirty waves
-    const t = this.endless ? clamp(1.25 - Math.abs(((wave + 4) % 30) - 21) / 8, 0, 1) : clamp((wave - 9) / 8, 0, 1);
+    const t = last ? Math.max(floor, clamp((wave / last - 0.45) / 0.4, 0, 1)) : this.endless ? clamp(1.25 - Math.abs(((wave + 4) % 30) - 21) / 8, 0, 1) : clamp((wave - 9) / 8, 0, 1);
     this.duskGoal = t * t * (3 - 2 * t) * 0.85;
   }
 

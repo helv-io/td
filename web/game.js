@@ -1,7 +1,8 @@
 import { Board, portrait, towerIcon, isPainted } from "./board.js";
 import { Previews } from "./preview3.js";
 import { ROSTER_FOES, ROSTER_TOWERS } from "./roster.js";
-import { readWorld3, readHud3, ACT, FOE, ABILITY, GEN_MAP } from "./wire3.js";
+import { readWorld3, readHud3, ACT, FOE, ABILITY, GEN_MAP, QUEST_MAP } from "./wire3.js";
+import * as camp from "./camp3.js";
 import { runFromQuery, newSeed, runUrl, locked, buildRunUi, resetRunUi, hideRunUi, runCue, nextCue, paintRunUi, recordRun } from "./run3.js";
 import { ui3Ready, towers3, foes3, towerName, stats3, buildDock, buildInspect, paintInspect3, paintPreview3, resetPreview3, fillBook3, clearBook3 } from "./ui3.js";
 import { unlockAudioBus, playSfxBus, playMusicTrack, playStinger, setSfxGain, setMusicGain } from "./audio.js";
@@ -137,6 +138,8 @@ function playSfx(name, x, z) {
   playSfxBus(name, { volume: vol, pan }).catch(() => {});
 }
 
+let wasmLoaded;
+const wasmReady = new Promise((r) => { wasmLoaded = r; });
 async function loadWasm() {
   const buf = await (await fetch("/td.wasm")).arrayBuffer();
   const { instance } = await WebAssembly.instantiate(buf, {});
@@ -213,9 +216,11 @@ function parseWorld(bytes) {
     const enemy = slot(worldScratch.enemies, i, () => ({ id: 0, kind: 0, x: 0, y: 0, dist: 0, hp: 0, max: 0, flash: 0, slow: 0 }));
     enemy.id = u8(); enemy.kind = u8(); enemy.x = f32(); enemy.y = f32(); enemy.dist = f32();
     enemy.hp = f32(); enemy.max = f32(); enemy.flash = f32(); enemy.slow = f32();
+    const met = book === seen3 && camp.inQuest() && camp.meetFoe(enemy.kind);
+    if (met && enemy.kind !== 0) debuts.push(enemy.kind);
     if (!book.enemies.includes(enemy.kind) && (book !== seen3 || enemy.kind < ROSTER_FOES.length)) {
       book.enemies.push(enemy.kind); seenDirty = true;
-      if (book === seen3 && enemy.kind !== 0) debuts.push(enemy.kind);
+      if (book === seen3 && enemy.kind !== 0 && !camp.inQuest()) debuts.push(enemy.kind);
     }
   }
   const tn = u16();
@@ -289,7 +294,7 @@ function parseHud(bytes) {
   }
   for (let i = 0; i < 5; i++) hud.costs[i] = u32();
   hud.v3 = false;
-  if (o >= bytes.byteLength) hud.run = null;
+  if (o >= bytes.byteLength) hud.run = hud.quest = null;
   if (o < bytes.byteLength) return readHud3(bytes, o, hud);
   hud.costs.length = 5; hud.preview.length = 6;
   return hud;
@@ -356,8 +361,11 @@ function refreshHud() {
     }
     btn.classList.toggle("poor", hud.costs[i] > hud.gold);
   });
-  document.getElementById("btn-meteor").classList.toggle("poor", hud.gold < 45);
-  document.getElementById("btn-guard").classList.toggle("poor", hud.gold < 35 || (hud.v3 && world?.ward > 0));
+  if (hud.quest) camp.paintSpells(hud, world?.ward || 0);
+  else {
+    document.getElementById("btn-meteor").classList.toggle("poor", hud.gold < 45);
+    document.getElementById("btn-guard").classList.toggle("poor", hud.gold < 35 || (hud.v3 && world?.ward > 0));
+  }
   const sheet = document.getElementById("inspect");
   if (hud.hasSel) {
     sheet.hidden = false;
@@ -423,7 +431,21 @@ function refreshHud() {
   }
   board.setBuildGrid(hud.selectedKind >= 0 || !!ghost);
   const banner = document.getElementById("banner");
-  if (hud.phase === 1 || hud.phase === 2) {
+  if ((hud.phase === 1 || hud.phase === 2) && hud.quest) {
+    sheet.hidden = true;
+    lastInspectHud = null;
+    if (!stingerPlayed) {
+      stingerPlayed = true;
+      playStinger(hud.phase === 1 ? "victory" : "defeat").catch(() => {});
+      clearGhost(); endRally();
+      if (aimingMeteor) { aimingMeteor = false; document.getElementById("btn-meteor").classList.remove("active"); }
+      document.getElementById("hint").hidden = true;
+      document.getElementById("toast").hidden = true;
+      const r = camp.questEnds(hud);
+      if (r?.won) { unlockAch("hold"); if (r.stars >= 3) unlockAch("stars"); document.getElementById("toast").hidden = true; }
+    }
+    running = false;
+  } else if (hud.phase === 1 || hud.phase === 2) {
     banner.hidden = false;
     sheet.hidden = true;
     lastInspectHud = null;
@@ -437,8 +459,8 @@ function refreshHud() {
     running = false;
   } else banner.hidden = true;
   if (running && world) {
-    const boss = hud.waveActive && hud.wave > 0 && hud.wave % 5 === 0;
-    playMusic(boss ? "boss" : biomeOf(world.map), 1);
+    const boss = hud.waveActive && hud.wave > 0 && (hud.quest ? hud.quest.boss : hud.wave % 5 === 0);
+    playMusic(boss ? "boss" : biomeOf(hud.quest && camp.questMusic() >= 0 ? camp.questMusic() : world.map), 1);
   }
   return hud;
 }
@@ -455,7 +477,7 @@ function announce3() {
     showToast({ [ABILITY.ROAR]: "The dragon draws breath to roar. Strike it with Meteor!", [ABILITY.BREATH]: "The dragon eyes a tower. Meteor or Guard!", [ABILITY.RAGE]: "The dragon is enraged!" }[boss.ability] || "");
   }
   bossCue = cue;
-  if (!document.getElementById("boons").hidden || !document.getElementById("toast").hidden) return;
+  if (!document.getElementById("boons").hidden || !document.getElementById("toast").hidden || !document.getElementById("quest-intro").hidden) return;
   const next = nextCue();
   if (next) showToast(next, 4200);
   else if (debuts.length) {
@@ -519,6 +541,11 @@ async function frame(ts) {
       steps++;
     }
   }
+  if (camp.inCampMenu()) {
+    // the menus cover the battlefield
+    requestAnimationFrame(frame);
+    return;
+  }
   if (handle) {
     const bytes = copyOut(wasm.td_world_len, wasm.td_world_copy, "world");
     world = parseWorld(bytes);
@@ -533,8 +560,14 @@ async function frame(ts) {
       await board.buildMap(world.tiles.slice(), world.map, layout);
       if (layout?.gen) {
         document.getElementById("toast").hidden = true;
-        if (localStorage.getItem("td.hint.v1")) showToast(`Endless run. Seed ${layout.seed}`, 2600);
+        if (localStorage.getItem("td.hint.v1") && !camp.inQuest()) showToast(`Endless run. Seed ${layout.seed}`, 2600);
         last = performance.now();
+      }
+      if (camp.inQuest()) {
+        const hud = parseHud(copyOut(wasm.td_hud_len, wasm.td_hud_copy, "hud"));
+        camp.questBegins(hud);
+        board.setHud(hud);
+        board.snapDusk();
       }
     }
     const alpha = Math.max(0, Math.min(1, simAccum / SIM_STEP));
@@ -551,10 +584,11 @@ async function frame(ts) {
   requestAnimationFrame(frame);
 }
 
-async function startGame(map, diff, seed) {
+async function startGame(map, diff, seed, setup = []) {
   unlockAudio();
+  if (!wasm) await wasmReady;
   stingerPlayed = false;
-  playMusic(biomeOf(map), 1);
+  playMusic(biomeOf(map >= QUEST_MAP && camp.questMusic() >= 0 ? camp.questMusic() : map), 1);
   if (handle) wasm.td_destroy(handle);
   const endless = document.getElementById("opt-endless")?.getAttribute("aria-checked") === "true" ? 4 : 0;
   if (endless) localStorage.setItem("td.endless", "1");
@@ -562,8 +596,12 @@ async function startGame(map, diff, seed) {
   const query = new URLSearchParams(location.search);
   const sandbox = query.has("test") && query.has("sandbox") ? 8 : 0;
   handle = wasm.td_create(map, diff | endless | sandbox, seed ?? (Date.now() & 0xffffffff) >>> 0);
+  for (const [a, v] of setup) wasm.td_action(handle, a, v);
   resetRunUi();
-  runInfo = map >= GEN_MAP ? { map, diff, seed } : null;
+  const quest = map >= QUEST_MAP && map < 1000;
+  camp.resetQuest(quest);
+  hintSteps[4].text = quest ? "Meteor is free and recharges. Tap Meteor, then tap the road." : "Meteor costs 45 gold. Tap Meteor, then tap the road.";
+  runInfo = map >= GEN_MAP && !quest ? { map, diff, seed } : null;
   const url = new URL(location.href);
   if (url.searchParams.has("seed")) {
     if (runInfo) url.searchParams.set("seed", seed);
@@ -604,7 +642,7 @@ async function showPortrait(kind, isEnemy, level) {
 
 function fillCompendium() {
   const root = document.getElementById("compendium-body");
-  if (paintedTheme) { ui3Ready.then(() => fillBook3(root, showPortrait)); return; }
+  if (paintedTheme) { ui3Ready.then(() => fillBook3(root, showPortrait, camp.bookMarks())); return; }
   clearBook3();
   const card = (item, i, unlocked, enemy) => unlocked
     ? `<button class="entry" data-kind="${i}" data-enemy="${enemy ? 1 : 0}" type="button"><strong>${item.name}</strong><span>${item.stats}</span></button>`
@@ -754,9 +792,9 @@ function bindCamera() {
       } else if (hit) {
         if (aimingMeteor && handle) {
           wasm.td_pointer(handle, hit.x * 64, hit.z * 64, 0);
-          const before = hudScratch.gold;
+          const ready = hudScratch.quest ? hudScratch.quest.charges > 0 : hudScratch.gold >= 45;
           wasm.td_action(handle, 12, 0);
-          if (before >= 45) board.meteor(hit.x, hit.z);
+          if (ready) board.meteor(hit.x, hit.z);
           aimingMeteor = false;
           document.getElementById("btn-meteor").classList.remove("active");
           endMeteorHint();
@@ -791,6 +829,7 @@ function bindCamera() {
   }, { passive: false });
   onCanvas("contextmenu", (ev) => ev.preventDefault());
   window.addEventListener("keydown", (ev) => {
+    if (!handle) return;
     if (ev.key === "w") board.nudgePan(0, -0.45);
     if (ev.key === "s" || ev.key === "S") board.nudgePan(0, 0.45);
     if (ev.key === "a") board.nudgePan(-0.45, 0);
@@ -836,6 +875,7 @@ function endRally() {
 }
 function pickSpec(branch) {
   const cost = branch === 1 ? hudScratch.sel.specA : hudScratch.sel.specB;
+  if (!cost) { showToast("Unlock this specialization in the Armory."); return; }
   if (cost > hudScratch.gold) { wasm.td_action(handle, ACT.SPEC, branch); return; }
   if (armed !== `spec${branch}`) { armed = `spec${branch}`; return; }
   armed = null;
@@ -894,6 +934,7 @@ function syncMapCarousel() {
   previewFocus = map;
   document.querySelectorAll("#map-dots button").forEach((dot, i) => dot.classList.toggle("on", i === map));
   document.getElementById("btn-map-play").dataset.start = String(map);
+  camp.paintQuick(map);
   const name = document.getElementById("map-focus-name");
   const stars = document.getElementById("map-focus-stars");
   if (name) name.textContent = MAPS[map] || MAPS[0];
@@ -1208,12 +1249,13 @@ function bindUi() {
   document.getElementById("btn-play").onclick = () => {
     unlockAudio();
     document.getElementById("title").hidden = true;
-    openMaps();
+    camp.openModes();
     playMusic("menu", 1);
     paintMapDifficulty();
   };
   document.getElementById("btn-map-play").onclick = () => {
     syncMapCarousel();
+    if (camp.quickLock(previewFocus)) return;
     startGame(+document.getElementById("btn-map-play").dataset.start || 0, +document.getElementById("diff").value);
   };
   document.querySelectorAll("#diff-toggles [data-diff]").forEach((btn) => {
@@ -1293,6 +1335,7 @@ function bindUi() {
   document.getElementById("btn-aim").onclick = () => wasm.td_action(handle, 11, 0);
   document.getElementById("btn-meteor").onclick = () => {
     endRally();
+    if (!aimingMeteor && hudScratch.quest && !hudScratch.quest.charges) { showToast(`Meteor is ready in ${Math.ceil(hudScratch.quest.recharge * 45)} seconds.`); return; }
     aimingMeteor = !aimingMeteor;
     document.getElementById("btn-meteor").classList.toggle("active", aimingMeteor);
     if (aimingMeteor) {
@@ -1309,6 +1352,17 @@ function bindUi() {
     if (paintedTheme) {
       const before = refreshHud();
       const gold = before?.gold ?? 0, lives = before?.lives ?? 0;
+      if (before?.quest && !before.quest.guardCost) {
+        const ward = parseWorld(copyOut(wasm.td_world_len, wasm.td_world_copy, "world")).ward;
+        if (ward > 0) { showToast("Guard is already holding."); return; }
+        if (before.quest.guardWait > 0) { showToast(`Guard is ready in ${Math.ceil(before.quest.guardWait * 30)} seconds.`); return; }
+        wasm.td_action(handle, 13, 0);
+        const after = parseHud(copyOut(wasm.td_hud_len, wasm.td_hud_copy, "hud"));
+        buzz(16);
+        unlockAch("guard");
+        showToast(after.lives > lives ? "Aegis restored lives and shields your towers" : "Aegis shields your towers for 15 seconds");
+        return;
+      }
       wasm.td_action(handle, 13, 0);
       const after = parseHud(copyOut(wasm.td_hud_len, wasm.td_hud_copy, "hud"));
       if (after.gold >= gold) { showToast(world?.ward > 0 ? "Guard is already holding." : "Guard costs 35 gold."); return; }
@@ -1348,7 +1402,7 @@ function bindUi() {
   document.getElementById("btn-wave").onclick = () => { wasm.td_action(handle, 5, 0); noteTutorial("wave"); };
   document.getElementById("btn-upgrade").onclick = () => {
     const upLabel = document.getElementById("btn-upgrade").querySelector(".btn-label").textContent;
-    if (upLabel === "Locked") { showToast("Find a Royal Charter among your boons to specialize."); return; }
+    if (upLabel === "Locked") { showToast(hudScratch.quest ? "Unlock this tower's specializations in the Armory." : "Find a Royal Charter among your boons to specialize."); return; }
     if (upLabel === "Max") return;
     if (armed !== "upgrade") {
       armed = "upgrade";
@@ -1379,20 +1433,44 @@ function bindUi() {
   };
   document.getElementById("btn-close-book").onclick = () => {
     document.getElementById("compendium").hidden = true;
-    document.getElementById("hud").hidden = false;
+    document.getElementById("hud").hidden = camp.inCampMenu();
+    camp.bookClosed();
     if (bookPaused) { bookPaused = false; wasm.td_action(handle, 7, 0); }
     if (portraitStop) portraitStop();
     portraitStop = null;
     portraitTurn++;
   };
-  document.getElementById("btn-menu").onclick = () => {
+  const leaveBattle = () => {
     running = false;
     hideRunUi();
     if (paintedTheme) { clearGhost(); endRally(); document.getElementById("hint").hidden = true; }
+    if (aimingMeteor) { aimingMeteor = false; document.getElementById("btn-meteor").classList.remove("active"); }
     document.getElementById("hud").hidden = true;
-    openMaps();
+    document.getElementById("toast").hidden = true;
     playMusic("menu");
   };
+  const leaveToMenu = () => {
+    leaveBattle();
+    if (runInfo) camp.openModes(); else openMaps();
+  };
+  document.getElementById("btn-menu").onclick = () => {
+    if (!camp.inQuest()) { leaveToMenu(); return; }
+    const hud = refreshHud();
+    let held = false;
+    camp.askLeave(hud, () => { held = !hud.paused; if (held) wasm.td_action(handle, 7, 0); }, () => { if (held) wasm.td_action(handle, 7, 0); });
+  };
+  camp.buildCamp({
+    start: startGame,
+    leave: () => { leaveBattle(); camp.resetQuest(false); },
+    title: () => { document.getElementById("title").hidden = false; },
+    quick: () => { openMaps(); paintMapDifficulty(); },
+    leaveMaps: () => { document.getElementById("maps").hidden = true; previewOn = false; },
+    settings: () => document.getElementById("btn-settings").click(),
+    book: () => { fillCompendium(); document.getElementById("compendium").hidden = false; },
+    sfx: (name) => playSfx(name),
+    buzz,
+  });
+  if (new URLSearchParams(location.search).has("test")) window.__camp = camp.campDebug;
   document.getElementById("btn-mute").onclick = () => {
     muted = !muted;
     setSfxGain(muted ? 0 : 1);
@@ -1419,9 +1497,7 @@ function bindUi() {
   document.getElementById("btn-hint-skip").onclick = () => finishTutorial();
   document.getElementById("btn-banner-maps").onclick = () => {
     document.getElementById("banner").hidden = true;
-    document.getElementById("hud").hidden = true;
-    openMaps();
-    playMusic("menu");
+    leaveToMenu();
   };
   window.addEventListener("resize", () => board.resize());
 }
@@ -1802,6 +1878,7 @@ async function boot() {
     board.goal.dist = 14;
   }
   await loadWasm();
+  wasmLoaded();
   const mapParam = new URLSearchParams(location.search).get("map");
   const run = runFromQuery(new URLSearchParams(location.search));
   if (run) {

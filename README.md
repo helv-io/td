@@ -19,13 +19,19 @@ docker run --rm -p 8080:80 td
 
 ## Play
 
-Pick a map and difficulty and place towers on the build plots beside the road. Call a wave early for bonus gold. Upgrade or sell a selected tower. A tower at tier three chooses one of two specializations. Barracks send soldiers to hold the road, and Rally moves them. A selected tower cycles First, Last, Strong, Close, and Weak targeting. Meteor asks for a tap on the road, strikes that spot, and breaks a monster's windup. Guard shields towers for ten seconds and, once every five waves, mends up to three lives, never past the starting count. Endless keeps the waves coming after wave 20. The compendium lists every tower and monster with its counter. Keyboard: `W A S D` pan, `+ -` zoom, `U` upgrade, `Enter` call wave, `Space` pause, `Esc` cancel.
+Choose Campaign or Run on the mode select screen. Quick Play, below them, offers free play on any hero map you have reached.
 
-Progress (stars per map and difficulty, and endless run records) and settings live in `localStorage`.
+Place towers on the build plots beside the road. Call a wave early for bonus gold. Upgrade or sell a selected tower. A tower at tier three chooses one of two specializations. Barracks send soldiers to hold the road, and Rally moves them. A selected tower cycles First, Last, Strong, Close, and Weak targeting. Meteor asks for a tap on the road, strikes that spot, and breaks a monster's windup. Guard shields towers for ten seconds and, once every five waves, mends up to three lives, never past the starting count. In Quick Play the Endless setting keeps the waves coming after wave 20. The compendium lists every tower and monster with its counter. Keyboard: `W A S D` pan, `+ -` zoom, `U` upgrade, `Enter` call wave, `Space` pause, `Esc` cancel.
 
-### Seeded runs
+Progress and settings live in `localStorage` and work offline. Campaign progress is stored under `td.campaign.v1`, Run records under `td.run.v1`, and Quick Play stars under `td.stars.*`. **Reset campaign** in Settings erases campaign progress.
 
-Open `/?seed=123` to play an endless run on a generated map. The same seed always gives the same map, waves, and offers. Words work as seeds too, and an empty `?seed=` picks a random one. `&depth=3` raises map complexity (0 to 20) and `&diff=2` sets difficulty (0 to 2, default 1). Pick a boon with a tap or the keys `1` to `3`.
+### Campaign and Legendary
+
+Twelve stages cross a painted overworld. You start with three towers and unlock the rest by clearing stages. Each stage awards up to three stars and then opens a Heroic and an Iron challenge. Every battle, won or lost, pays renown, which buys specializations and perks in the Armory. In the campaign Meteor is free and recharges. Clearing the last stage opens Legendary, a fifteen wave gauntlet with a new seed on every attempt.
+
+### Run mode
+
+Choose Run and pick a difficulty, a depth, and optionally a seed, or open `/?seed=123` to play an endless run on a generated map. The same seed always gives the same map, waves, and offers. Words work as seeds too, and an empty `?seed=` picks a random one. `&depth=3` raises map complexity (0 to 20) and `&diff=2` sets difficulty (0 to 2, default 1). Pick a boon with a tap or the keys `1` to `3`.
 
 ## Build
 
@@ -41,18 +47,34 @@ sh tools/build.sh
 
 `package.blood` pins the compiler with `toolchain: "0.0.30"`.
 
-v3 tower and monster stats and each map's waves live in `tools/gen_roster.py`. Props, boons, elites, and weather live in `tools/kitdefs.py`. After editing either, run `python3 tools/gen_roster.py` to regenerate `roster.blood` and `web/roster.js`.
+v3 tower and monster stats and each map's waves live in `tools/gen_roster.py`. Props, boons, elites, and weather live in `tools/kitdefs.py`. Campaign stages, armory upgrades, and the renown economy live in `tools/campdefs.py`, with measured tuning in `tools/camptune.json`. After editing any of them, run `python3 tools/gen_roster.py` to regenerate `roster.blood`, `camp_defs.blood`, `web/roster.js`, and `web/campdefs.js`.
 
 | File | Holds |
 | --- | --- |
 | `battle.blood` | v3 combat rules |
 | `genmap.blood` | Seeded map generator and validator |
 | `director.blood` | Endless waves, boons, weather, and luck |
+| `campaign.blood` | Campaign stages, challenges, armory perks, and Legendary |
+| `career.blood` | Simulated careers through the campaign |
 | `balance.blood` | Commander that plays maps headlessly |
 | `balance_tests.blood` | Full campaigns and runs that check the balance |
+| `camp_tests.blood` | Campaign rules, perks, and balance guards |
 | `sweep.blood` | Win rate sweep: `blood run --release main`, or `blood run --release main -- runs 12` for endless runs |
+| `web/camp3.js` | Mode select, overworld, stage intros, Armory, and unlock reveals |
+| `web/progress3.js` | Campaign progress storage |
 
-Painted map layouts live in `tools/art/layouts/`. After editing one, run `python3 tools/art/gen_layout.py`. `tools/art/kit.py` builds the kit for generated maps. The other scripts in `tools/art/` prepare art offline and need numpy, scipy, pillow, and opencv.
+Campaign sweeps take the number of simulated plays:
+
+```sh
+blood run --release main -- stages 36            # every stage and challenge
+blood run --release main -- stages 24 0 100 bare # story stages with no upgrades
+blood run --release main -- legend 600           # Legendary at several upgrade levels
+blood run --release main -- legend 600 100 32    # Legendary with all 32 upgrades
+blood run --release main -- perks 400 90         # worth of each upgrade, left out one at a time
+blood run --release main -- career 16 250        # pacing over 16 careers of up to 250 plays
+```
+
+Painted map layouts live in `tools/art/layouts/`. After editing one, run `python3 tools/art/gen_layout.py`. `tools/art/kit.py` builds the kit for generated maps and `tools/art/menu.py` prepares the campaign menu art. The other scripts in `tools/art/` prepare art offline and need numpy, scipy, pillow, and opencv.
 
 ## Google sign-in (planned)
 

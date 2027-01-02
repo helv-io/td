@@ -73,6 +73,8 @@ export class Board {
     await impl.buildMap(tiles, map, layout);
   }
 
+  snapDusk() { if (this.painted) { this.impl.dusk = this.impl.duskGoal; this.impl.snapField(); } }
+
   set rallying(v) { if (this.paintedImpl) this.paintedImpl.rallying = v; }
   set onCue(fn) { this._onCue = fn; if (this.paintedImpl) this.paintedImpl.onCue = fn; }
   set onBoss(fn) { this._onBoss = fn; if (this.paintedImpl) this.paintedImpl.onBoss = fn; }
@@ -88,7 +90,8 @@ export class Board {
     if (!this.painted) return;
     this.impl.paused = !!hud.paused || hud.phase !== 0;
     this.impl.speed = hud.speed || 1;
-    this.impl.setWave(hud.wave);
+    if (hud.quest) this.impl.setWave(hud.wave, hud.maxWave, hud.quest.variant === 3 ? 0.45 : 0);
+    else this.impl.setWave(hud.wave);
     this.impl.setField(hud);
     this.impl.selected = hud.hasSel ? hud.selectedTower : -1;
   }

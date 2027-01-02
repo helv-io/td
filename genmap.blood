@@ -882,6 +882,7 @@ priv fn prop_clear(m: GenMap, roads: [f32], water: [f32], p: Prop, wet_ok: bool)
 priv fn tree_for(mut d: Dice, biome: u8) -> u8 {
     let r = below(mut d, 10)
     if biome == 3 { return match r { 0 | 1 | 2 | 3 => P_PINE, 4 | 5 | 6 | 7 => P_PINE2, 8 => P_BIRCH, _ => P_OAK } }
+    if biome == 4 { return match r { 0 | 1 | 2 | 3 | 4 => P_MAPLE, 5 | 6 => P_BIRCH, 7 => P_PINE, 8 => P_PINE2, _ => P_GROVE } }
     if biome == 1 {
         return match r { 0 | 1 | 2 => P_MAPLE, 3 | 4 => P_BIRCH, 5 | 6 => P_PINE, 7 => P_PINE2, 8 => P_OAK, _ => P_GROVE }
     }
