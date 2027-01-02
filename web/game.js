@@ -353,7 +353,7 @@ function refreshHud() {
     btn.classList.toggle("poor", hud.costs[i] > hud.gold);
   });
   document.getElementById("btn-meteor").classList.toggle("poor", hud.gold < 45);
-  document.getElementById("btn-guard").classList.toggle("poor", hud.gold < 35);
+  document.getElementById("btn-guard").classList.toggle("poor", hud.gold < 35 || (hud.v3 && world?.ward > 0));
   const sheet = document.getElementById("inspect");
   if (hud.hasSel) {
     sheet.hidden = false;
@@ -543,7 +543,7 @@ async function startGame(map, diff) {
   const sandbox = query.has("test") && query.has("sandbox") ? 8 : 0;
   handle = wasm.td_create(map, diff | endless | sandbox, (Date.now() & 0xffffffff) >>> 0);
   window.__tdBoard = board;
-  if (query.has("test")) window.__td = { act: (a, v = 0) => wasm.td_action(handle, a, v), point: (x, y, k = 0) => wasm.td_pointer(handle, x, y, k), tick: (ms) => wasm.td_tick(handle, ms), world: () => world, hud: () => hudScratch };
+  if (query.has("test")) window.__td = { act: (a, v = 0) => wasm.td_action(handle, a, v), point: (x, y, k = 0) => wasm.td_pointer(handle, x, y, k), tick: (ms) => wasm.td_tick(handle, ms), world: () => world, hud: () => hudScratch, read: () => parseWorld(copyOut(wasm.td_world_len, wasm.td_world_copy, "world")), readHud: () => parseHud(copyOut(wasm.td_hud_len, wasm.td_hud_copy, "hud")) };
   applyTheme(isPainted(map)).catch(() => {});
   lastLives = null;
   lastGold = null;
@@ -742,8 +742,9 @@ function bindCamera() {
           const before = find(), rx = before?.rx, ry = before?.ry;
           wasm.td_action(handle, ACT.RALLY, 0);
           const after = find();
-          if (after && (after.rx !== rx || after.ry !== ry)) { endRally(); buzz(12); }
-          else document.getElementById("hint-text").textContent = "Pick a marked stretch of road.";
+          endRally();
+          if (after && (after.rx !== rx || after.ry !== ry)) buzz(12);
+          else showToast("Rally cancelled. Pick a marked stretch of road.");
         } else onBoardTap(hit);
       }
       lastTap = now;
@@ -784,6 +785,7 @@ let pendingPlot = null;
 let armed = null;
 let aimingMeteor = false;
 let rallying = false;
+let tipText = "";
 
 function toggleRally() {
   if (rallying) return endRally();
@@ -793,10 +795,12 @@ function toggleRally() {
   document.getElementById("btn-hint-skip").hidden = true;
   document.getElementById("hint").hidden = false;
   document.getElementById("hint-text").textContent = "Tap the marked road to move your soldiers.";
+  document.getElementById("inspect").classList.add("rallying");
 }
 function endRally() {
   if (!rallying) return;
   rallying = false; board.rallying = false;
+  document.getElementById("inspect").classList.remove("rallying");
   endMeteorHint();
 }
 function pickSpec(branch) {
@@ -974,6 +978,8 @@ async function showGhost(kind, col, row) {
 }
 
 function clearGhost() {
+  const toast = document.getElementById("toast");
+  if (tipText && toast.textContent === tipText) { toast.hidden = true; tipText = ""; }
   ghost = null;
   pendingPlot = null;
   board.clearMarks();
@@ -1149,6 +1155,8 @@ function bindCard(btn) {
     endRally();
     if (handle) wasm.td_action(handle, 1, +btn.dataset.kind);
     noteTutorial("tower");
+    const kind = +btn.dataset.kind;
+    if (paintedTheme && !seen3.towers.includes(kind) && localStorage.getItem("td.hint.v1")) showToast(tipText = `${TOWERS[kind].name}: ${TOWERS[kind].stats}`, 3000);
     if (pendingPlot && board.painted) { const p = pendingPlot; pendingPlot = null; showGhost(+btn.dataset.kind, p.col, p.row); }
   };
   btn.addEventListener("pointerdown", (ev) => {
@@ -1267,10 +1275,21 @@ function bindUi() {
     } else endMeteorHint();
   };
   document.getElementById("btn-guard").onclick = () => {
+    if (paintedTheme) {
+      const before = refreshHud();
+      const gold = before?.gold ?? 0, lives = before?.lives ?? 0;
+      wasm.td_action(handle, 13, 0);
+      const after = parseHud(copyOut(wasm.td_hud_len, wasm.td_hud_copy, "hud"));
+      if (after.gold >= gold) { showToast(world?.ward > 0 ? "Guard is already holding." : "Guard costs 35 gold."); return; }
+      buzz(16);
+      unlockAch("guard");
+      showToast(after.lives > lives ? "Guard restored lives and shields your towers" : "Guard shields your towers for 10 seconds");
+      return;
+    }
     wasm.td_action(handle, 13, 0);
     buzz(16);
     unlockAch("guard");
-    showToast(paintedTheme ? "Guard restored lives and shields your towers" : "Guard restored lives");
+    showToast("Guard restored lives");
   };
   document.getElementById("btn-share").onclick = () => shareGame();
   document.getElementById("btn-share-title").onclick = () => shareGame();
@@ -1282,7 +1301,7 @@ function bindUi() {
   document.querySelectorAll(".dock .tower-card").forEach(bindCard);
   buildDock((card, attr) => (attr === "kind" ? bindCard(card) : bindSim(card)));
   buildInspect({ spec: pickSpec, rally: toggleRally });
-  board.onBoss = (what) => { if (what === "interrupt") showToast("Interrupted!"); };
+  board.onBoss = () => showToast("Interrupted!");
   document.getElementById("btn-pause").onclick = () => wasm.td_action(handle, 7, 0);
   document.getElementById("btn-speed").onclick = () => {
     const hud = refreshHud();
@@ -1308,7 +1327,12 @@ function bindUi() {
     armed = null;
     wasm.td_action(handle, 4, 0);
   };
+  let bookPaused = false;
   document.getElementById("btn-book").onclick = () => {
+    // hold the battle while the player reads up on counters
+    bookPaused = !!paintedTheme && running && !hudScratch.paused;
+    if (bookPaused) wasm.td_action(handle, 7, 0);
+    endRally();
     fillCompendium();
     document.getElementById("compendium").hidden = false;
     document.getElementById("hud").hidden = true;
@@ -1316,6 +1340,7 @@ function bindUi() {
   document.getElementById("btn-close-book").onclick = () => {
     document.getElementById("compendium").hidden = true;
     document.getElementById("hud").hidden = false;
+    if (bookPaused) { bookPaused = false; wasm.td_action(handle, 7, 0); }
     if (portraitStop) portraitStop();
     portraitStop = null;
     portraitTurn++;
@@ -1638,7 +1663,7 @@ function placeToast() {
   if (!toast || toast.hidden) return;
   const topbar = document.querySelector(".topbar")?.getBoundingClientRect();
   const preview = document.getElementById("preview")?.getBoundingClientRect();
-  const sys = paintedTheme && window.innerHeight > 500 && window.innerWidth <= 820 ? document.getElementById("sysbar").getBoundingClientRect().bottom : 0;
+  const sys = paintedTheme && (window.innerHeight <= 500 || window.innerWidth <= 820) ? document.getElementById("sysbar").getBoundingClientRect().bottom : 0;
   const top = Math.max(topbar ? topbar.bottom : 0, sys, preview && !paintedTheme ? preview.bottom : 0) + 8;
   toast.style.top = `${Math.round(top)}px`;
   if (lastInspectHud) placeInspect(lastInspectHud);

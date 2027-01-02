@@ -6,7 +6,7 @@ pub const V3_TOWERS: u8 = 7
 pub const V3_FOES: u8 = 13
 pub const V3_WAVES: u32 = 20
 pub const V3_GROWTH: f32 = 0.12
-pub const V3_CURVE: f32 = 0.0065
+pub const V3_CURVE: f32 = 0.0068
 pub const D_PHYS: u8 = 0
 pub const D_SIEGE: u8 = 1
 pub const D_MAGIC: u8 = 2
@@ -115,7 +115,7 @@ pub fn keep_def(kind: u8, level: u8) -> KeepDef {
         15 => KeepDef { cost: 130, range: 200.0, dmg: 55.0, cd: 2.2, speed: 700.0, pierce: 0.5 },
         16 => KeepDef { cost: 105, range: 212.0, dmg: 92.0, cd: 2.2, speed: 700.0, pierce: 0.5 },
         17 => KeepDef { cost: 155, range: 225.0, dmg: 145.0, cd: 2.2, speed: 700.0, pierce: 0.5 },
-        18 => KeepDef { cost: 295, range: 260.0, dmg: 280.0, cd: 2.5, speed: 850.0, pierce: 1.0, slay: 2.0 },
+        18 => KeepDef { cost: 295, range: 260.0, dmg: 280.0, cd: 2.5, speed: 850.0, pierce: 1.0, slay: 1.6 },
         19 => KeepDef { cost: 270, range: 225.0, dmg: 72.0, cd: 2.0, speed: 750.0, pierce: 0.5, burst: 4 },
         20 => KeepDef { cost: 100, range: 120.0, cd: 9.0, buff: 0.15, haste: 0.05 },
         21 => KeepDef { cost: 80, range: 128.0, cd: 9.0, buff: 0.22, haste: 0.08 },
@@ -143,7 +143,7 @@ pub fn foe_def(kind: u8) -> FoeDef {
         2 => FoeDef { hp: 50.0, speed: 48.0, gold: 8, fly: true },
         3 => FoeDef { hp: 170.0, speed: 34.0, armor: 0.7, gold: 16, leak: 2, atk: 14.0, atk_cd: 1.5 },
         4 => FoeDef { hp: 120.0, speed: 38.0, resist: 0.3, gold: 15, atk: 5.0, heal: 0.12, ability: 3.0 },
-        5 => FoeDef { hp: 2600.0, speed: 23.0, armor: 0.35, resist: 0.35, fire: 0.5, venom: 0.7, gold: 200, leak: 10, atk: 60.0, atk_cd: 1.6, ability: 9.0, heavy: true, boss: true },
+        5 => FoeDef { hp: 2500.0, speed: 25.0, armor: 0.35, resist: 0.35, fire: 0.5, venom: 0.7, gold: 200, leak: 10, atk: 60.0, atk_cd: 1.6, ability: 9.0, heavy: true, boss: true },
         6 => FoeDef { hp: 70.0, speed: 92.0, gold: 10, atk: 8.0, atk_cd: 0.9 },
         7 => FoeDef { hp: 130.0, speed: 38.0, armor: 0.2, gold: 13, atk: 8.0, atk_cd: 1.3, shield: 0.75 },
         8 => FoeDef { hp: 280.0, speed: 34.0, armor: 0.1, resist: 0.5, fire: 0.7, gold: 26, leak: 2, fly: true },

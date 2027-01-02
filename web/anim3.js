@@ -120,12 +120,12 @@ export function drawCreature(B, a, st, o = {}) {
         px += push * head * H * 0.3 * flip;
       } else if (m === "soar") {
         const wing = clamp(1 - tu / 0.62, 0, 1) * clamp((0.72 - v) / 0.4, 0, 1);
-        py += flap * wing * hh * 0.55;
+        py += flap * wing * hh * 0.42;
         px += flap * wing * w * 0.06 * flip;
         const tail = clamp(1 - tu / 0.3, 0, 1) * clamp((v - 0.55) / 0.2, 0, 1);
         py += Math.sin(a.ph * 0.8 - tu * 6) * tail * hh * 0.08;
       } else if (m === "dragon") {
-        const beat = Math.sin(t * (a.rage ? 5 : 2.6)) * (a.beat || 1);
+        const beat = Math.sin(a.wing ?? t * 2.6) * (a.beat || 1);
         const wing = clamp(1 - tu * 2.2, 0, 1) * clamp(1 - v * 1.7, 0, 1) + clamp((tu - 0.82) * 5, 0, 1) * clamp(1 - Math.abs(v - 0.45) * 4, 0, 1) * 0.6;
         py += beat * wing * hh * 0.07;
         const tail = clamp(1 - tu * 4, 0, 1) * clamp((v - 0.6) * 4, 0, 1);

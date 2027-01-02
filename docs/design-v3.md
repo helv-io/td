@@ -7,11 +7,11 @@ TD v3 turns the game into a hand-painted medieval fantasy tower defense. This do
 | Milestone | Scope |
 | --- | --- |
 | 1 | Research, art direction, painted renderer, first art pass on Greenvale |
-| 2 | Full tower and monster roster, art, and animation |
+| 2 | Full tower and monster roster, art, animation, and the v3 battle rules |
 | 3 | Remaining maps, boundaries, balance rework, headless balance simulation, modular terrain kit and seeded map generator |
 | 4 | Audio, UI polish, v3.0.0 release |
 
-Until milestone 3, Greenvale runs on v2 stats with the v2 roster reskinned.
+Greenvale runs the v3 roster and battle rules in `battle.blood`. The other maps keep the v2 rules in `sim.blood` until they are repainted in milestone 3.
 
 ## What the best games do well
 
@@ -40,13 +40,15 @@ Each tower answers one question. Three shared tiers raise its numbers and visibl
 
 | Tower | Role | Damage | Specializations |
 | --- | --- | --- | --- |
-| Archer | Cheap, fast, hits air | Physical | Longbow Rangers (range, volleys), Venom Hunters (poison) |
-| Catapult | Splash against crowds, ground only | Siege | Trebuchet (huge range), Fire Bombard (burning ground) |
-| Mage | Pierces armor | Magic | Frost Spire (deep slow), Storm Spire (chain lightning) |
-| Ballista | Heavy single shots at long range | Physical, piercing | Dragonslayer (bonus vs bosses and flyers), Repeater (bursts) |
-| Barracks | Knights block on the road at a movable rally point | Physical | Paladins (durable, heal), Berserkers (cleave) |
-| Alchemist | Damage over time, weakens armor | Fire | Plague Works (lingering clouds), Greek Fire (armor melt) |
-| War Banner | Buffs neighboring towers | None | Royal Standard (stronger aura), Treasury (income) |
+| Archer | Cheap, fast, hits air | Physical | Longbow Rangers (long range volleys of three), Venom Hunters (twin poisoned bolts) |
+| Barracks | Three soldiers block on the road at a movable rally point | Physical | Paladins (durable, heal allies), Berserkers (cleave) |
+| Catapult | Splash against crowds, ground only | Siege | Trebuchet (huge range, stuns), Fire Bombard (burning ground) |
+| Mage | Ignores armor | Magic | Frost Spire (deep slow, freezes), Storm Spire (chain lightning) |
+| Alchemist | Burns foes and cracks armor, ground only | Fire | Plague Works (lingering, slowing clouds), Greek Fire (melts all armor) |
+| Ballista | Heavy single shots at long range | Physical, piercing | Dragonslayer (bonus vs bosses and flyers), Repeater (bursts of four) |
+| War Banner | Buffs neighboring towers | None | Royal Standard (stronger aura, adds range), Treasury (income) |
+
+Soldiers hold one foe each. A foe pinned too long shoves past for a few seconds, so blockers buy time and never stall a wave forever.
 
 ### Enemies and counters
 
@@ -55,25 +57,29 @@ Every monster asks for a specific answer, and the compendium names it.
 | Monster | Threat | Counter |
 | --- | --- | --- |
 | Goblin | Cheap swarms | Catapult, Alchemist |
-| Warg | Very fast, slips past slow towers | Barracks, Frost |
-| Orc Brute | Lots of health | Ballista, sustained fire |
-| Armored Knight | Heavy armor | Mage |
-| Shield-bearer | Blocks arrows from the front | Catapult, Alchemist, Barracks |
-| Dire Bat, Wyvern | Flies its own route, ignores blockers | Archer, Ballista |
-| Siege Ram | Massive health, disables a tower briefly | Ballista, Alchemist |
-| Necromancer and skeletons | Raises the fallen, skeletons rise again | Burst damage, fire |
+| Warg | Very fast, slips past slow towers | Barracks, Frost Spire |
+| Orc Brute | Lots of health | Ballista, Mage |
+| Armored Knight | Heavy armor | Mage, Alchemist |
+| Shield-bearer | Blocks arrows from the front | Catapult, Alchemist, Barracks, or fire from behind |
+| Dire Bat | Flies its own route, ignores blockers | Archer, Ballista |
+| Wyvern | Tough flyer that resists magic | Ballista, Archer |
+| Siege Ram | Massive health, knocks a tower out of action | Ballista, fire |
+| Necromancer | Raises the fallen as skeletons | Ballista, burst damage |
+| Skeleton | Rises again once | Fire, Catapult, heavy hits |
 | Shaman | Heals allies | Ballista on Strong targeting |
-| Troll | Regenerates, resists magic | Fire, physical focus |
+| Troll | Regenerates, resists magic | Fire stops its healing |
 | Red Dragon | Boss | Mixed defense, see below |
 
-Damage comes in physical, siege, magic, and fire. Armor reduces physical damage, magic resistance reduces magic, and fire ignores part of both. Counters are strong preferences. A tower facing the wrong enemy still contributes.
+Damage comes in physical, siege, magic, fire, and poison. Armor reduces physical damage and half as much siege damage. Magic resistance reduces magic. Fire ignores most of both, and poison ignores armor but fails against skeletons and rams. Counters are strong preferences. A tower facing the wrong enemy still contributes.
+
+The compendium is open from the start so players can look up a counter before they meet it, and the battle pauses while it is open. The first sighting of each monster announces its counter.
 
 ### Pacing and wave curves
 
 - Waves are authored per map as groups with their own entrance, count, spacing, and delay.
 - A baseline threat curve tracks expected player spending. Each wave has a stress value, so the campaign climbs in a sawtooth: build up, spike, breather.
 - A new monster debuts alone or in a small group, then returns mixed with others two or three waves later.
-- The next wave's makeup is shown before it arrives.
+- The next wave's makeup is shown as portraits before it arrives.
 - The first wave waits for the player. Later waves can be called early for bonus gold.
 
 ### Economy
@@ -94,27 +100,34 @@ Damage comes in physical, siege, magic, and fire. Armor reduces physical damage,
 
 ### Generated maps
 
-A future endless mode will play on maps generated from a seed. Milestone 3 builds the groundwork alongside the hand-painted hero maps.
+A future random infinite-run mode will play on maps generated from a seed. Milestone 3 builds the groundwork alongside the hand-painted hero maps, because both need the same things: several entrances, clear boundaries, and a balance simulation that can judge any layout.
 
-- **Terrain kit.** Seamlessly tiling painted terrain in the same style as Greenvale: grass, dirt, stone, water, and cliffs, with transitions and autotiling between them.
+- **Terrain kit.** A modular, seamlessly tiling painted kit in the same style as Greenvale: grass, dirt, stone, water, and cliffs, with transitions and autotiling between them.
 - **Roads and rivers.** Modular straight, curved, T, and crossroads segments, river pieces, bridges where a road crosses a river, and build plots.
-- **Props.** Trees, rocks, houses, a windmill, castle gates and walls, fences, banners, and torches. Each prop carries its own shadow and light so any arrangement composes cleanly under the shared upper-left key light.
+- **Props.** Trees, rocks, houses, a windmill, castle gates and walls, fences, banners, and torches. Each prop carries its own shadow and light so any arrangement composes cleanly under the shared upper-left key light and the dusk grade.
 - **Generator.** The same seed always produces the same map. Every map has one or more entrances joined to a castle, optional flyer routes, build plots along the roads, and clear boundaries. Props never cover the road or hide enemies. Difficulty scaling hooks let a later mode raise the challenge from map to map.
-- **Validation.** A headless test generates many seeds and checks that paths are valid, that each map has enough plots, and that the balance simulation can win.
-- **Access.** A debug entry such as `?seed=123` opens a generated map. The endless mode interface comes later.
+- **Validation.** A headless validator and a test generate many seeds and check that paths are valid, that each map has the right number of plots, and that the balance simulation can win.
+- **Access.** A debug entry such as `?seed=123` opens a generated map for play. The infinite-run interface comes later.
+- **Review.** The milestone 3 report includes screenshots of two or three generated maps.
 
 ### Juice and feedback
 
 - Towers drop in with dust and overshoot, recoil when firing, and burst with gold sparks on upgrade.
+- Catapult and trebuchet arms swing and reload. Ballistas and bombards turn toward their target and recoil. Banners wave, crystals orbit, and vats bubble.
+- Creatures blend painted key poses for windups and strikes with a deformable mesh that carries each gait: a goblin's hop, an orc's stomp, a warg's gallop, a necromancer's glide, and wingbeats for flyers.
 - Projectiles arc and trail. Impacts throw sparks, embers, ice shards, smoke, and debris, and leave brief scorch or frost marks.
-- Hits flash and nudge the target. Health bars show a trailing chip of recent damage. Deaths topple in a puff of dust.
+- Hits flash and nudge the target. Health bars show a trailing chip of recent damage, with small marks for burning, poison, chill, and cracked armor. Deaths topple in a puff of dust, flyers drop, skeletons scatter, and rams leave a wreck.
 - The world stays alive between waves: flowing water, waterfall mist, chimney smoke, turning sails, torches, drifting leaves, birds, and cloud shadows.
 - Daylight sinks toward dusk as the campaign advances, and torches, windows, and towers light the ground.
 - Screen shake is short and can be turned off. Reduced motion stills ambient animation and removes shake and overshoot.
 
 ### Boss waves
 
-A boss arrives every fifth wave with an escort, its own music, and a larger health bar. From milestone 2 the dragon has phases tied to health thresholds, such as a roar that hastens its escort and a breath that silences a tower. Each phase is telegraphed so the player can answer with Meteor or Guard.
+The Red Dragon arrives every fifth wave with an escort, its own music, and a larger health bar marked at two thirds and one third.
+
+- At two thirds it roars, which hastens its escort and calls bats. From then on it breathes fire that silences a tower for five seconds.
+- At one third it enrages: it moves faster, breathes more often, and scorches nearby soldiers.
+- Every ability winds up for 1.6 seconds with a warning on the ground. Meteor breaks the windup. Guard shields every tower for ten seconds, restores disabled ones, heals soldiers, and mends up to three lives, never past the starting count.
 
 ### Difficulty
 
@@ -123,7 +136,7 @@ A boss arrives every fifth wave with an escort, its own music, and a larger heal
 - **Warlord** (hard): demands counters and good plots. v2 hard mode is close to unwinnable, and v3 fixes that.
 - **Endless** continues past the final wave.
 
-A headless simulation plays every map on every difficulty in CI. A reasonable mixed build must win, and a careless build, such as one tower type or too few towers, must lose on normal and above.
+A headless simulation plays every map on every difficulty in CI. A reasonable mixed build must win, and a careless build, such as one tower type or too few towers, must lose on normal and above. `battle_tests.blood` already runs this for Greenvale. Milestone 3 extends it to every map and tunes the curves.
 
 ## Art direction
 
@@ -152,8 +165,10 @@ Storybook gouache with chunky, slightly exaggerated proportions, seen from a ste
 1. Sketch the layout and generate a 1280x720 master painting over it.
 2. Repaint four overlapping quadrants at higher detail and outpaint 400 px above and below. `tools/art/stitch.py` registers, color-matches, and blends them into a 2560x3040 painting.
 3. `tools/art/trace_road.py` snaps rough waypoints to the painted road. The result, the flight path, and the plots live in `tools/art/layouts/`, and `tools/art/gen_layout.py` compiles them to `layouts.blood`.
-4. Sprites are generated on a flat chroma background, cut by `tools/art/cutout.py`, and packed with procedural effects by `tools/art/pack.py`.
-5. `web/painted.js` draws everything in a few WebGL2 batches. `web/art3.js` holds sizes, anchors, and light positions.
+4. Sprites are generated on a flat chroma background and glowing effects on black. `tools/art/cutout.py` cuts them, and `tools/art/pack.py` registers each creature's poses to one another and packs everything with procedural effects into one atlas.
+5. `tools/gen_roster.py` holds every stat, description, and wave. It writes `roster.blood` for the simulation and `web/roster.js` for the interface.
+6. `battle.blood` simulates combat and reports hits, casts, and deaths as events. `wire3.blood` and `web/wire3.js` carry them to the browser.
+7. `web/painted.js` draws everything in a few WebGL2 batches. `web/battle3.js` stages combat, `web/anim3.js` animates creatures, `web/rig3.js` assembles siege engines, and `web/art3.js` holds sizes, anchors, and light positions. `web/ui3.js` builds the dock, specialization choices, wave preview, and compendium.
 
 ## Sources
 

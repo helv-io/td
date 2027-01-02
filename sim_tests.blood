@@ -182,7 +182,7 @@ test "weakest targeting prefers the hurt enemy" {
 }
 
 test "meteor spends gold and guard restores lives" {
-    let g = new_game(0, 1, 2)
+    let g = new_game(1, 1, 2)
     let gold = g.gold
     let lives = g.lives
     action_game(mut g, 12, 0)

@@ -305,7 +305,7 @@ pub fn v3_hp(d: u32) -> f32 {
     match d {
         0 => 0.8,
         1 => 1.0,
-        _ => 1.1,
+        _ => 1.04,
     }
 }
 
@@ -923,14 +923,14 @@ pub fn v3_rally(mut g: Game, i: u64, x: f32, y: f32) -> bool {
 
 priv fn post(g: Game, k: Keep, slot: u8) -> (f32, f32) {
     let along = match slot {
-        0 => 10.0,
-        1 => -8.0,
-        _ => -8.0,
+        0 => -12.0,
+        1 => 10.0,
+        _ => 12.0,
     }
     let side = match slot {
         0 => 0.0,
-        1 => 11.0,
-        _ => -11.0,
+        1 => 13.0,
+        _ => -13.0,
     }
     let p = track_at(g.b.road, k.rally_d + along)
     let q = track_at(g.b.road, k.rally_d + along + 6.0)
@@ -1074,12 +1074,12 @@ priv fn tick_squad(mut g: Game, dt: f32) {
         let ti = target.to_u64()
         let f = g.b.foes[ti]
         let lead = f.blocker == si.to_i32()
-        let gap = if f.def.boss { 40.0 } else if f.def.heavy { 26.0 } else { 17.0 }
+        let gap = if f.def.boss { 44.0 } else if f.def.heavy { 30.0 } else { 20.0 }
         // stand on the side of the foe that faces the castle
         let side = if f.dx >= -0.2 { 1.0 } else { -1.0 }
         let rank = if lead { 0 } else { (s.slot.to_i32() + 3 - (f.blocker % 3)) % 3 }
         let ox = if rank == 0 { side * gap } else if rank == 1 { -side * gap } else { side * gap * 0.6 }
-        let oy = if rank == 0 { 2.0 } else if rank == 1 { 6.0 } else { 14.0 }
+        let oy = if rank == 0 { 0.0 } else if rank == 1 { 8.0 } else { 18.0 }
         if g.b.squad[si].state == 2 || within(s.x, s.y, f.x + ox, f.y + oy, 8.0) || (g.b.squad[si].swing > 0.0) {
             if !within(s.x, s.y, f.x, f.y, gap + 16.0) {
                 g.b.squad[si].state = 1
@@ -1117,13 +1117,15 @@ priv fn tick_squad(mut g: Game, dt: f32) {
 
 // ---------- foe behaviour ----------
 
-priv fn nearest_keep(g: Game, x: f32, y: f32, r: f32) -> i32 {
+// `sideways` favours keeps off to one side, where a breath of fire reads best.
+priv fn nearest_keep(g: Game, x: f32, y: f32, r: f32, sideways: bool) -> i32 {
     let best: i32 = -1
     let score: f32 = -1.0e18
     for i in 0..g.b.keeps.len() {
         let k = g.b.keeps[i]
         if !k.alive || k.off > 0.0 || k.kind == T_BANNER || !within(x, y, k.x, k.y, r) { continue }
         let s = k.invested.to_f32() - std.f32.hypot(k.x - x, k.y - y)
+        if sideways { s += (std.f32.abs(k.x - x) - std.f32.abs(k.y - y)) * 3.0 }
         if s > score {
             score = s
             best = i.to_i32()
@@ -1192,7 +1194,7 @@ priv fn unleash(mut g: Game, i: u64) {
         4 => {
             g.b.foes[i].phase = 1
             g.b.foes[i].state_t = 1.2
-            g.b.foes[i].ability_cd = 4.0
+            g.b.foes[i].ability_cd = 2.5
             emit(mut g, EV_ROAR, 0, f.x, f.y, 0.0, 0.0, 260.0)
             for j in 0..g.b.foes.len() {
                 if j != i && g.b.foes[j].alive {
@@ -1262,10 +1264,10 @@ priv fn try_ability(mut g: Game, i: u64, dt: f32) {
     } else if f.kind == E_NECRO {
         if f.dist > 60.0 { begin(mut g, i, A_RAISE, 0.9, -1) }
     } else if f.kind == E_RAM {
-        let k = nearest_keep(g, f.x, f.y, 115.0)
+        let k = nearest_keep(g, f.x, f.y, 115.0, false)
         if k >= 0 { begin(mut g, i, A_RAM, 1.0, k) }
     } else if f.def.boss {
-        let k = nearest_keep(g, f.x, f.y, 190.0)
+        let k = nearest_keep(g, f.x, f.y, 190.0, true)
         if k >= 0 { begin(mut g, i, A_BREATH, 1.6, k) }
     }
 }
@@ -1491,13 +1493,15 @@ pub fn v3_meteor(mut g: Game) {
     push_sfx(mut g, SFX_BOOM)
 }
 
+// Guard mends up to three lives, never past the starting count, and cannot
+// be stacked while its ward holds.
 pub fn v3_guard(mut g: Game) {
-    if g.phase != PHASE_PLAY || g.gold < 35 {
+    if g.phase != PHASE_PLAY || g.gold < 35 || g.b.ward > 0.0 {
         push_sfx(mut g, SFX_INVALID)
         return
     }
     g.gold -= 35
-    g.lives += 3
+    g.lives = std.num.min(v3_lives(g.difficulty), g.lives + 3)
     g.b.ward = 10.0
     for i in 0..g.b.keeps.len() { g.b.keeps[i].off = 0.0 }
     for si in 0..g.b.squad.len() {
@@ -1528,7 +1532,7 @@ pub fn v3_action(mut g: Game, act: u32, arg: i32) -> bool {
             }
         },
         2 => {
-            if g.selected_kind >= 0 { let _ = v3_build(mut g, g.selected_kind.to_u8(), g.hover_col, g.hover_row) }
+            if g.selected_kind >= 0 && g.phase == PHASE_PLAY { let _ = v3_build(mut g, g.selected_kind.to_u8(), g.hover_col, g.hover_row) }
         },
         3 => {
             if sel >= 0 { let _ = v3_upgrade(mut g, i, 0) }

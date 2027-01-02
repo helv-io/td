@@ -83,7 +83,7 @@ tower("mage", "Mage", "Arcane bolts that ignore armor.", "magic", 100,
 tower("ballista", "Ballista", "Heavy long range bolts that pierce armor.", "phys", 130,
       dict(range=200, dmg=55, cd=2.2, speed=700, pierce=0.5),
       [dict(range=212, dmg=92), dict(range=225, dmg=145)],
-      [("Dragonslayer", "Double damage to bosses and flyers.", 2.4, dict(range=260, dmg=280, cd=2.5, speed=850, pierce=1.0, slay=2.0)),
+      [("Dragonslayer", "Bonus damage against bosses and flyers.", 2.4, dict(range=260, dmg=280, cd=2.5, speed=850, pierce=1.0, slay=1.6)),
        ("Repeater", "Rapid bursts of four bolts.", 2.2, dict(range=225, dmg=72, cd=2.0, burst=4, speed=750))])
 
 tower("banner", "War Banner", "Nearby towers hit harder and faster.", "phys", 100,
@@ -121,7 +121,7 @@ ENEMIES = [
     foe("shaman", "Shaman", "Heals the allies around it.", "Ballista set to Strong",
         hp=120, speed=38, resist=0.3, gold=15, atk=5, heal=0.12, ability=3.0),
     foe("dragon", "Red Dragon", "Roars to rally its horde and burns towers silent.", "Mixed defense. Meteor breaks its windup, Guard shields towers.",
-        hp=2600, speed=23, armor=0.35, resist=0.35, fire=0.5, venom=0.7, gold=200, leak=10, atk=60, atk_cd=1.6, ability=9.0, heavy=True, boss=True),
+        hp=2500, speed=25, armor=0.35, resist=0.35, fire=0.5, venom=0.7, gold=200, leak=10, atk=60, atk_cd=1.6, ability=9.0, heavy=True, boss=True),
     foe("warg", "Warg", "Outruns slow towers.", "Barracks, Frost Spire",
         hp=70, speed=92, gold=10, atk=8, atk_cd=0.9),
     foe("shield", "Shield-bearer", "Blocks arrows from the front.", "Catapult, Alchemist, Barracks",
@@ -165,7 +165,7 @@ WAVES = [
 
 # Health growth per wave and the boss's share of its full health by appearance.
 GROWTH = 0.12
-CURVE = 0.0065
+CURVE = 0.0068
 BOSS = {5: 0.4, 10: 0.6, 15: 0.8, 20: 1.0}
 
 
@@ -225,7 +225,8 @@ def render_blood():
     arms = "".join(f"        {i} => {value('FoeDef', E_FIELDS, e['stats'])},\n" for i, e in enumerate(ENEMIES))
     o.append(f"pub fn foe_def(kind: u8) -> FoeDef {{\n    match kind {{\n{arms}        _ => FoeDef {{}},\n    }}\n}}\n")
     arms = "".join(f"        {w} => {lit(m, 'f32')},\n" for w, m in BOSS.items())
-    o.append(f"pub fn boss_share(wave: u32) -> f32 {{\n    match wave {{\n{arms}        _ => {lit(BOSS[20], "f32")},\n    }}\n}}\n")
+    last = lit(BOSS[20], "f32")
+    o.append(f"pub fn boss_share(wave: u32) -> f32 {{\n    match wave {{\n{arms}        _ => {last},\n    }}\n}}\n")
     arms = ""
     for w, g in enumerate(WAVES, 1):
         flat = ", ".join(f"{lit(t, 'f32')}, {lit(k, 'f32')}" for t, k in schedule(g))

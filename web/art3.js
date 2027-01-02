@@ -75,11 +75,11 @@ export const TOWER_ART = [
     { size: 92, col: GOLD, glow: [[0.42, 0.8, 34]], sway: [0, 0.16], coins: [0.4, 0.78] },
   ] },
   { key: "barracks", levels: [
-    { size: 84, door: [0.33, 0.72] },
-    { size: 86, door: [0.32, 0.7] },
-    { size: 90, door: [0.32, 0.72] },
-    { size: 92, door: [0.35, 0.75], col: HOLY, glow: [[0.35, 0.55, 26], [0.5, 0.22, 30]], rays: true },
-    { size: 96, door: [0.33, 0.72], col: FIRE, glow: [[0.3, 0.8, 30]], fire: [[0.07, 0.7, 10], [0.53, 0.9, 10]] },
+    { size: 84 },
+    { size: 86 },
+    { size: 90 },
+    { size: 92, col: HOLY, glow: [[0.35, 0.55, 26], [0.5, 0.22, 30]], rays: true },
+    { size: 96, col: FIRE, glow: [[0.3, 0.8, 30]], fire: [[0.07, 0.7, 10], [0.53, 0.9, 10]] },
   ] },
   { key: "alchemist", levels: [
     { size: 76, at: [0.5, 0.36], col: FIRE, glow: [[0.5, 0.4, 30]], fizz: [[0.5, 0.36]], fire: [[0.5, 0.64, 10]] },

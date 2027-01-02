@@ -123,7 +123,9 @@ export const battle = {
       a.px = x;
       const moved = Math.max(0, d - a.d);
       a.step += (moved / 100) * a.art.gait * Math.PI;
-      if (simDt > 0) a.moving += ((moved > 0.01 ? 1 : 0) - a.moving) * Math.min(1, simDt * 10);
+      // read from state, since frames between simulation steps see no movement
+      const walking = e.state === FOE.WALK && !(e.flags & (FLAG.FROZEN | FLAG.STUN));
+      if (simDt > 0) a.moving += ((walking ? 1 : 0) - a.moving) * Math.min(1, simDt * 10);
       a.laneK += ((e.state === FOE.FIGHT ? 0 : 1) - a.laneK) * Math.min(1, dt * 6);
       if (!a.art.fly) {
         const p = this.along(d), q = this.along(d + 14), r = this.along(d - 14);
@@ -208,7 +210,10 @@ export const battle = {
         m = { uid: s.uid, kind: s.kind, level: s.level, sx: mz.x, sy, h0: mz.h, h1: s.air ? 62 : 18, air: s.air, freeze: s.freeze, bend: jitter, spin: rand(0, 6) };
         this.muzzle(m);
       }
-      m.tx = tx; m.ty = ty; m.t = s.t;
+      m.tx = tx; m.ty = ty;
+      // carry shots smoothly between simulation steps
+      m.t = s.t === m.raw ? Math.min(s.t + 0.05 / s.dur, m.t + simDt / s.dur) : s.t;
+      m.raw = s.t;
       next.push(m); byId.set(s.uid, m);
     }
     this.liveShots = next; this.shotById = byId;
@@ -352,13 +357,12 @@ export const battle = {
       case EV.ROAR:
       case EV.RAGE: {
         const col = e.kind === EV.RAGE ? RAGE : [1, 0.65, 0.3];
-        for (let i = 0; i < 3; i++) this.decals.push({ s: "fx-ring", x, y, size: 220 + i * 150, from: 0.15, life: 0.7 + i * 0.2, age: 0, col, add: 1, a: 0.8 });
-        this.glow(x, y, 80, col, 260, 0.6, 0.7);
+        for (let i = 0; i < 3; i++) this.decals.push({ s: "fx-ring", x, y, size: 220 + i * 150, from: 0.15, life: 0.7 + i * 0.2, age: 0, col, add: 0.8, a: 0.5 });
+        this.glow(x, y, 80, col, 220, 0.6, 0.45);
         this.lights.push({ x, y, r: 300, i: 1.3, col, life: 1.0, age: 0 });
         for (let i = 0; i < 30; i++) this.spark(x, y, 60, col, 220, 10, rand(0.5, 1.1));
         this.burstDust(x, y, 16);
         if (e.kind === EV.RAGE) this.pillar(x, y, RAGE, 170, 1.1);
-        this.onBoss?.(e.kind === EV.RAGE ? "rage" : "roar");
         break;
       }
       case EV.BREATH: {
@@ -366,15 +370,15 @@ export const battle = {
         const face = x2 > x ? 1 : -1;
         let mx = x, mh = 70;
         if (a) { a.face = face; const p = posePoint(a, 2, ...a.art.mouth[2]); mx = a.x + p.x; mh = p.h; }
-        this.beams.push({ type: "breath", x: mx, y, h: mh, x2, y2, h2: 30, age: 0, life: 1.15 });
-        this.lights.push({ x: lerp(x, x2, 0.6), y: lerp(y, y2, 0.6), r: 240, i: 1.4, col: [1, 0.5, 0.15], life: 1.2, age: 0 });
+        this.beams.push({ type: "breath", x: mx, y, h: mh, x2, y2, h2: 34, age: 0, life: 1.15, emit: 0 });
+        this.lights.push({ x: lerp(x, x2, 0.6), y: lerp(y, y2, 0.6), r: 220, i: 1.0, col: [1, 0.5, 0.15], life: 1.2, age: 0 });
         const t = this.towers.get(e.v); if (t) t.jolt = 1;
         break;
       }
       case EV.INTERRUPT:
         this.burst(x, y, 60, [0.8, 0.9, 1], 140, 0.4);
         this.ring(x, y, [0.8, 0.9, 1], 220, 0.5, 0.8);
-        this.onBoss?.("interrupt");
+        this.onBoss?.();
         break;
       case EV.FALLEN: {
         const a = this.unit(SOLDIER_ART[e.arg], x, y);
@@ -496,8 +500,8 @@ export const battle = {
   burstSparkle(x, y, top, grand) {
     const col = grand || GOLD;
     this.ring(x, y, col, grand ? 200 : 130, 0.6);
-    this.glow(x, y, top * 0.5, col, grand ? 180 : 120, 0.5);
-    if (grand) { this.pillar(x, y, col, 150, 0.9); this.decal("fx-sigil", x, y, 150, col, 1.2, 0.8); }
+    this.glow(x, y, top * 0.5, col, grand ? 160 : 120, 0.5, grand ? 0.6 : 0.8);
+    if (grand) { this.pillar(x, y, col, 120, 0.8); this.decal("fx-sigil", x, y, 150, col, 1.2, 0.8); }
     for (let i = 0; i < (grand ? 30 : 18); i++) this.add({ s: "fx-star", x: x + rand(-30, 30), y: y + rand(-10, 14), h: rand(0, top), vh: rand(30, 80), life: rand(0.5, 1), size: rand(8, 16), grow: 0.2, col, add: 1 });
   },
   explode(x, y, m = 1) {
@@ -620,6 +624,7 @@ export const battle = {
       a.clock += sdt;
       a.strike = Math.max(0, a.strike - sdt);
       if (a.art.fly) a.ph += sdt * (a.art.move === "flap" ? 7 : 6.5);
+      if (a.art.boss) a.wing = (a.wing || 0) + sdt * (a.rage ? 5 : 2.6) * (a.beat || 1) ** 0.6;
     }
     const m = a.art.move;
     let act = 0;
@@ -635,6 +640,8 @@ export const battle = {
     const sdt = this.simDt ?? dt;
     const live = sdt > 0;
     const chance = (rate) => live && Math.random() < sdt * rate;
+    // keeps per-frame emitters steady at any frame rate
+    const often = (p) => Math.random() < p * Math.min(1.5, sdt * 45);
 
     for (const a of this.enemies.values()) {
       this.animate(a, sdt, dt);
@@ -695,7 +702,7 @@ export const battle = {
       t.fade += ((hidden === 2 ? 0.45 : hidden ? 0.66 : 1) - t.fade) * Math.min(1, dt * 8);
       const lv = t.lv;
       if (t.off > 0) {
-        if (chance(10)) this.flame(t.x + rand(-20, 20), t.y + 4, rand(10, t.top * 0.8), rand(16, 26), 0.6);
+        if (chance(8)) this.flame(t.x + rand(-20, 20), t.y + 4, rand(10, t.top * 0.7), rand(14, 22), 0.6);
         if (chance(6)) this.puff(t.x, t.y, t.top * 0.8, { size: 16, col: [0.25, 0.22, 0.22], life: 1.4, a: 0.55, vh: 30 });
         continue;
       }
@@ -731,28 +738,29 @@ export const battle = {
 
     for (const b of this.beams) {
       b.age += sdt;
-      if (b.type === "breath" && live && b.age < b.life * 0.85) for (let i = 0; i < 3; i++) {
-        const T = rand(0.35, 0.5);
-        this.add({ s: i ? "fx-smoke" + i : "fx-fire", x: b.x, y: b.y, h: b.h, vx: (b.x2 - b.x + rand(-18, 18)) / T, vy: (b.y2 - b.y + rand(-10, 10)) / T, vh: (b.h2 - b.h + rand(-14, 14)) / T,
-          life: T, size: i ? 14 : 18, grow: 3.2, col: i ? [1, rand(0.4, 0.7), 0.15] : [1, 1, 1], add: 0.85, a: 0.85, rot: rand(0, 6), vr: rand(-4, 4) });
+      if (b.type === "breath" && live && b.age < b.life * 0.85) for (b.emit += sdt * 70; b.emit >= 1; b.emit--) {
+        const T = rand(0.3, 0.42), tongue = Math.random() < 0.3;
+        this.add({ s: tongue ? "fx-fire" : "fx-smoke" + ((Math.random() * 3) | 0), x: b.x, y: b.y, h: b.h, vx: (b.x2 - b.x + rand(-20, 20)) / T, vy: (b.y2 - b.y + rand(-12, 12)) / T, vh: (b.h2 - b.h + rand(-14, 14)) / T,
+          life: T, size: tongue ? 16 : 12, grow: 2.8, col: tongue ? [1, 0.9, 0.8] : [1, rand(0.35, 0.6), 0.12], add: tongue ? 0.4 : 0.75, a: tongue ? 0.8 : 0.5, rot: rand(0, 6), vr: rand(-4, 4), fadeIn: 0.2 });
+        if (Math.random() < 0.3) this.spark(b.x2 + rand(-20, 20), b.y2, b.h2, FIRE, 110, 7, 0.6);
       }
     }
     this.beams = this.beams.filter((b) => b.age < b.life);
 
     if (live) for (const m of this.liveShots) {
       const p = this.shotPos(m, this.shotU(m));
-      const trail = (col, size, life = 0.28) => this.add({ s: "fx-glow", x: p.x + rand(-2, 2), y: p.y, h: p.h + rand(-2, 2), life, size, grow: 0.2, col, add: 1 });
+      const trail = (col, size, life = 0.28) => often(1) && this.add({ s: "fx-glow", x: p.x + rand(-2, 2), y: p.y, h: p.h + rand(-2, 2), life, size, grow: 0.2, col, add: 1 });
       if (m.kind === CATAPULT && m.level === 4) {
         trail(FIRE, 26);
-        if (Math.random() < 0.7) this.puff(p.x, p.y, p.h, { size: 8, col: [0.35, 0.32, 0.3], life: 0.7, sp: 5, vh: 6, a: 0.5 });
-        if (Math.random() < 0.5) this.spark(p.x, p.y, p.h, FIRE, 25, 5);
+        if (often(0.7)) this.puff(p.x, p.y, p.h, { size: 8, col: [0.35, 0.32, 0.3], life: 0.7, sp: 5, vh: 6, a: 0.5 });
+        if (often(0.5)) this.spark(p.x, p.y, p.h, FIRE, 25, 5);
       } else if (m.kind === MAGE) {
         const col = m.level === 3 ? FROST : ARCANE;
         trail(col, m.freeze ? 24 : 16);
-        if (Math.random() < 0.4) this.add({ s: "fx-star", x: p.x, y: p.y, h: p.h, vh: -20, life: 0.4, size: 10, grow: 0.2, col, add: 1 });
+        if (often(0.4)) this.add({ s: "fx-star", x: p.x, y: p.y, h: p.h, vh: -20, life: 0.4, size: 10, grow: 0.2, col, add: 1 });
       } else if (m.kind === ALCHEMIST) {
-        if (Math.random() < 0.6) this.spark(p.x, p.y, p.h, m.level === 3 ? VENOM : FIRE, 20, 6, 0.35);
-      } else if (m.kind === ARCHER && m.level === 4 && Math.random() < 0.5) trail(VENOM, 8, 0.2);
+        if (often(0.6)) this.spark(p.x, p.y, p.h, m.level === 3 ? VENOM : FIRE, 20, 6, 0.35);
+      } else if (m.kind === ARCHER && m.level === 4 && often(0.5)) trail(VENOM, 8, 0.2);
       else if (m.kind === BALLISTA && m.level === 3) trail([1, 0.7, 0.3], 18, 0.25);
     }
   },
@@ -808,7 +816,7 @@ export const battle = {
     if (t.off > 0) {
       for (let i = 0; i < 3; i++) {
         const ang = T * 4 + i * 2.1;
-        this.air("p-star", t.x + Math.cos(ang) * 18, t.y, t.top + 8 + Math.sin(ang) * 5, 11, 11, this.style());
+        this.air("p-star", t.x + Math.cos(ang) * 22, t.y, t.top + 10 + Math.sin(ang) * 6, 15, 15, this.style());
       }
       return;
     }
@@ -847,10 +855,10 @@ export const battle = {
     let l = a.ally || art.fly ? 1 : lerp(0.35, 1, clamp(a.d / 70, 0, 1));
     let tn = 0, alpha = v;
     const k = art.boss ? 0.4 : 1;
-    if (f & FLAG.FROZEN) tn = tint(TINT.FROST, 0.5);
-    else if (a.slow > 0) tn = tint(TINT.FROST, 0.22 * k);
-    else if (f & FLAG.BURN) tn = tint(TINT.BURN, (0.16 + Math.sin(this.time * 20 + a.ph) * 0.05) * k);
-    else if (f & FLAG.VENOM) tn = tint(TINT.VENOM, 0.2 * k);
+    if (f & FLAG.FROZEN) tn = tint(TINT.FROST, 0.45);
+    else if (a.slow > 0) tn = tint(TINT.FROST, 0.2 * k);
+    else if (f & FLAG.BURN) tn = tint(TINT.BURN, (0.13 + Math.sin(this.time * 20 + a.ph) * 0.04) * k);
+    else if (f & FLAG.VENOM) tn = tint(TINT.VENOM, 0.14 * k);
     else if (a.mended > 0) tn = tint(a.ally ? TINT.HOLY : TINT.MEND, a.mended * 0.5);
     else if (a.rage) tn = tint(TINT.RAGE, 0.18 + Math.sin(this.time * 6) * 0.08);
     else if (f & FLAG.HASTE) tn = tint(TINT.RAGE, 0.15);
@@ -957,7 +965,10 @@ export const battle = {
       this.flat("fx-ring", sel.rx, sel.ry, 70, 50, this.style(0.5, 0.75, 1, 0.9, 1));
       if (this.rallying) for (let d = 0; d < this.pathLen; d += 22) {
         const p = this.along(d);
-        if (Math.hypot(p.x - sel.x, p.y - sel.y) < sel.range) this.flat("fx-dot", p.x, p.y, 10, 8, this.style(0.55, 0.8, 1, 0.6 + Math.sin(T * 6 - d * 0.05) * 0.3, 0.7));
+        if (Math.hypot(p.x - sel.x, p.y - sel.y) >= sel.range) continue;
+        const g = 0.75 + Math.sin(T * 6 - d * 0.05) * 0.25;
+        this.flat("fx-dot", p.x, p.y, 17, 13, this.style(0.1, 0.2, 0.5, 0.7 * g));
+        this.flat("fx-dot", p.x, p.y, 12, 9, this.style(0.6, 0.85, 1, g, 0.3));
       }
     }
   },
@@ -1018,10 +1029,14 @@ export const battle = {
         const a = Math.min(1, u * 6, (1 - u) * 4), reach = Math.min(1, u * 5);
         const ex = lerp(X0, X1, reach), ey = lerp(Y0, Y1, reach);
         const wob = 1 + Math.sin(this.time * 40) * 0.08;
-        this.seg("fx-breath", X0, Y0, ex + (X1 - X0) * 0.1, ey + (Y1 - Y0) * 0.1, 95 * z * wob, this.style(1, 1, 1, a, 0.5));
-        this.seg("fx-breath", X0, Y0, ex, ey, 60 * z / wob, this.style(1, 0.9, 0.7, a * 0.8, 1));
-        this.blit("fx-glow", X0, Y0, 60 * z, 60 * z, 0, this.style(1, 0.7, 0.3, a, 1));
-        if (reach >= 1) this.blit("fx-blast", X1, Y1, 90 * z * wob, 80 * z * wob, this.time * 2, this.style(1, 1, 1, a * 0.9, 0.6));
+        const wide = clamp(len * 0.62, 50 * z, 100 * z);
+        this.seg("fx-breath", X0, Y0, ex + (X1 - X0) * 0.12, ey + (Y1 - Y0) * 0.12, wide * wob, this.style(1, 0.95, 0.9, a, 0.25));
+        this.seg("fx-breath", X0, Y0, ex, ey, -wide * 0.7 / wob, this.style(1, 0.85, 0.6, a * 0.55, 0.9));
+        this.blit("fx-glow", X0, Y0, 44 * z, 44 * z, 0, this.style(1, 0.7, 0.3, a * 0.8, 1));
+        if (reach >= 1) {
+          this.blit("fx-glow", X1, Y1, 130 * z, 130 * z, 0, this.style(1, 0.5, 0.15, a * 0.6, 1));
+          this.blit("fx-blast", X1, Y1, 74 * z * wob, 70 * z * wob, this.time * 2, this.style(1, 1, 1, a * 0.85, 0.35));
+        }
       }
     }
   },
@@ -1071,18 +1086,23 @@ export const battle = {
     if (!a.ally && (a.state === FOE.BONES)) return;
     const boss = a.art.boss, f = a.flags || 0;
     const z = clamp(this._z, 0.75, 1.6);
-    const top = (a.art.fly || 0) + a.art.h + 8;
+    const top = (a.art.fly || 0) + a.art.h + (boss ? 26 : 8);
     // status marks ride above the bar
     const marks = [];
+    if (!boss) {
+      if (f & FLAG.BURN) marks.push("p-burn");
+      if (f & FLAG.VENOM) marks.push("p-poison");
+      if (a.slow > 0 || f & FLAG.FROZEN) marks.push("p-chill");
+    }
     if (f & FLAG.SHRED) marks.push("p-broken");
     if (f & FLAG.HASTE) marks.push("p-haste");
     if (f & FLAG.STUN) marks.push("p-star");
     if (!a.ally && a.state === FOE.WINDUP && (boss || a.ability === ABILITY.RAM)) {
       const s = this.S["p-alert"], k = (1 + Math.sin(this.time * 14) * 0.15) * (boss ? 30 : 22) * z;
       this.blit(s, this.sx(a.x), this.sy(a.y, top) - 22 * z, (k * s.w) / s.h, k, 0, this.style());
-    } else marks.forEach((mk, i) => {
-      const s = this.S[mk], k = 11 * z;
-      this.blit(s, this.sx(a.x) + (i - (marks.length - 1) / 2) * 13 * z, this.sy(a.y, top) - 9 * z, (k * s.w) / s.h, k, 0, this.style());
+    } else if (marks.length) (marks.length > 3 ? marks.slice(-3) : marks).forEach((mk, i, all) => {
+      const s = this.S[mk], k = 10 * z;
+      this.blit(s, this.sx(a.x) + (i - (all.length - 1) / 2) * 11 * z, this.sy(a.y, top) - 8 * z, (k * s.w) / s.h, k, 0, this.style());
     });
     if (a.hp >= 0.999 && !boss) return;
     const w = (boss ? 110 : a.ally ? 20 : clamp(a.art.h * 0.55, 22, 52)) * z, h = (boss ? 9 : a.ally ? 3 : 4) * z;
@@ -1092,7 +1112,7 @@ export const battle = {
     this.rect(X - b, Y - b, w + 2 * b, h + 2 * b, this.style(0.13, 0.08, 0.05, 0.9));
     this.rect(X, Y, w, h, this.style(0.3, 0.1, 0.08, 1));
     this.rect(X, Y, w * a.lag, h, this.style(1, 0.9, 0.6, 1));
-    const c = a.ally ? [0.4, 0.85, 0.35] : f & FLAG.VENOM ? [0.6, 0.85, 0.2] : boss ? (a.rage ? [1, 0.25, 0.1] : [0.9, 0.3, 0.15]) : [0.93, 0.3 + (1 - a.hp) * 0.25, 0.18];
+    const c = a.ally ? [0.4, 0.85, 0.35] : boss ? (a.rage ? [1, 0.25, 0.1] : [0.9, 0.3, 0.15]) : [0.93, 0.3 + (1 - a.hp) * 0.25, 0.18];
     this.rect(X, Y, w * a.hp, h, this.style(c[0], c[1], c[2], 1));
     this.rect(X, Y, w * a.hp, h * 0.4, this.style(1, 1, 1, 0.25));
     if (boss) {

@@ -5,9 +5,9 @@
 | Asset | Files | Source | License |
 | --- | --- | --- | --- |
 | Map paintings, title backdrop | `web/assets/v3/*.webp` | Generated for this project with AI image generation, stitched with `tools/art/stitch.py` | Original to this project |
-| Tower, monster, and prop sprites | `web/assets/v3/atlas.webp`, `web/assets/v3/icons/` | Generated for this project with AI image generation, cut out with `tools/art/cutout.py` | Original to this project |
+| Tower, monster, soldier, prop, and painted effect sprites | `web/assets/v3/atlas.webp`, `web/assets/v3/icons/` | Generated for this project with AI image generation, cut out with `tools/art/cutout.py` | Original to this project |
 | HUD frames and icons | `web/ui/v3/` | Generated for this project with AI image generation | Original to this project |
-| Effect sprites, water masks | `fx-*` in `web/assets/v3/atlas.webp`, `*-water.png` | Procedural, `tools/art/pack.py` | Original to this project |
+| Simple effect sprites, water masks | Remaining `fx-*` in `web/assets/v3/atlas.webp`, `*-water.png` | Procedural, `tools/art/pack.py` | Original to this project |
 
 ## Fonts
 

@@ -59,8 +59,7 @@ export function stats3(sel) {
   if (sel.kind === BANNER) lines.push(...[traits(sel.kind, d).slice(0, 2).join(", "), traits(sel.kind, d).slice(2).join(", ")].filter(Boolean), `Range ${Math.round(sel.range)}`);
   else if (sel.kind === BARRACKS) lines.push(`3 soldiers, ${Math.round(sel.damage)} damage`, traits(sel.kind, d).join(", "));
   else {
-    lines.push(`${hitText(d, sel.damage)} damage every ${sel.cooldown.toFixed(1)}s`);
-    lines.push(`Range ${Math.round(sel.range)}`);
+    lines.push(`${hitText(d, sel.damage)} damage every ${sel.cooldown.toFixed(1)}s`, `Range ${Math.round(sel.range)}${d.air ? "" : ", ground only"}`);
     lines.push(traits(sel.kind, d).join(", "));
   }
   if (sel.off > 0) lines.push("Out of action");
@@ -111,6 +110,7 @@ export function paintInspect3(hud, armed, rallying) {
   $("btn-aim").hidden = on && (sel.kind === BANNER || sel.kind === BARRACKS);
   rally.hidden = !(on && sel.kind === BARRACKS);
   rally.classList.toggle("active", !!rallying);
+  $("inspect").classList.toggle("rallying", on && !!rallying);
   const open = on && sel.tier === 2;
   $("btn-upgrade").hidden = open;
   fork.hidden = !open;
@@ -119,7 +119,7 @@ export function paintInspect3(hud, armed, rallying) {
   const t = ROSTER_TOWERS[sel.kind];
   fork.querySelectorAll(".fork-pick").forEach((btn, i) => {
     const cost = i ? sel.specB : sel.specA, isArmed = armed === `spec${i + 1}`;
-    if (shownFork !== t.key) {
+    if (shownFork !== t.key || !btn.querySelector(".fork-art").getAttribute("src")) {
       btn.querySelector(".fork-art").src = pic(`${t.key}-${3 + i}`, 128);
       btn.querySelector("strong").textContent = t.specs[i].name;
       btn.querySelector(".btn-cost b").textContent = cost;
@@ -172,9 +172,9 @@ export function fillBook3(root, show) {
   const facts = (list) => `<ul>${list.map((f) => `<li>${f}</li>`).join("")}</ul>`;
   const towerPage = (i, level) => {
     const t = ROSTER_TOWERS[i], d = t.tiers[level];
-    const base = i === BANNER ? [] : [`${hitText(d)} damage`];
-    const range = i === BARRACKS ? [] : [`Range ${d.range}`];
-    info.innerHTML = `<h3>${towerName(i, level)}</h3><p>${level > 2 ? t.specs[level - 3].blurb : t.role}</p>${facts([...base, ...range, ...traits(i, d), `${d.cost} gold`])}
+    const base = i === BANNER ? [] : [`${hitText(d)} damage every ${d.cd}s`];
+    const range = i === BARRACKS ? ["3 soldiers"] : [`Range ${d.range}`, ...(d.air ? [] : ["Ground only"])];
+    info.innerHTML = `<h3>${towerName(i, level)}</h3><p>${level > 2 ? t.specs[level - 3].blurb : `Tier ${level + 1}. ${t.role}`}</p>${facts([...base, ...range, ...traits(i, d), level ? `Upgrade ${d.cost} gold` : `${d.cost} gold`])}
       <div class="book-levels">${[0, 1, 2, 3, 4].map((l) => `<button type="button" data-level="${l}" class="${l === level ? "on" : ""}${l > 2 ? " spec" : ""}" aria-label="${l > 2 ? t.specs[l - 3].name : `Tier ${l + 1}`}" title="${l > 2 ? t.specs[l - 3].name : `Tier ${l + 1}`}"><img src="${pic(`${t.key}-${l}`, 96)}" alt=""></button>`).join("")}</div>`;
     info.querySelectorAll("[data-level]").forEach((b) => { b.onclick = () => towerPage(i, +b.dataset.level); });
     show(i, false, level);

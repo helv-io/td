@@ -182,9 +182,17 @@ test "rams disable towers and guard restores them" {
     let _ = foe_at(mut g, E_RAM, near(g, i) - 100.0)
     run(mut g, 6.0)
     assert g.b.keeps[i].off > 0.0
+    g.lives = 10
     action_game(mut g, 13, 0)
     assert g.b.keeps[i].off <= 0.0
-    assert g.b.ward > 0.0
+    assert g.b.ward > 0.0 && g.lives == 13
+    let gold = g.gold
+    action_game(mut g, 13, 0)
+    assert g.gold == gold
+    g.b.ward = 0.0
+    g.lives = 19
+    action_game(mut g, 13, 0)
+    assert g.lives == 20
 }
 
 test "the dragon changes phase and meteors break its windup" {
@@ -198,7 +206,7 @@ test "the dragon changes phase and meteors break its windup" {
     run(mut g, 3.0)
     assert g.b.foes[f].phase == 1
     assert v3_living(g) > 1
-    run(mut g, 4.5)
+    run(mut g, 3.0)
     assert g.b.foes[f].state == F_WINDUP && g.b.foes[f].ability == A_BREATH
     pointer_game(mut g, g.b.foes[f].x, g.b.foes[f].y, 0)
     action_game(mut g, 12, 0)
@@ -246,4 +254,64 @@ test "a modest defense clears the opening waves" {
     build_world(mut g)
     build_hud(mut g)
     assert g.draw.len() > 200 && g.hud.len() > 100
+}
+
+// A plain commander: builds in order, then upgrades evenly.
+priv fn spend(mut g: Game, order: [u64], mix: [u8], limit: u64) {
+    for _ in 0..20 {
+        let built: u64 = 0
+        let ups: u64 = 0
+        let pick: i32 = -1
+        for i in 0..g.b.keeps.len() {
+            let k = g.b.keeps[i]
+            if !k.alive { continue }
+            built += 1
+            ups += std.num.min(k.level, 3).to_u64()
+            if k.level < 3 && (pick < 0 || k.level < g.b.keeps[pick.to_u64()].level) { pick = i.to_i32() }
+        }
+        if pick >= 0 && (built >= limit || (built >= 4 && ups < built - 2)) {
+            let i = pick.to_u64()
+            let branch: u8 = if g.b.keeps[i].level == 2 { (i % 2).to_u8() + 1 } else { 0 }
+            let k = g.b.keeps[i]
+            let cost = keep_def(k.kind, if branch > 0 { 2 + branch } else { k.level + 1 }).cost
+            if g.gold < cost { return }
+            assert v3_upgrade(mut g, i, branch)
+        } else {
+            if built >= limit { return }
+            let kind = mix[built % mix.len()]
+            if g.gold < keep_def(kind, 0).cost { return }
+            let _ = raise(mut g, order[built], kind, 0)
+        }
+    }
+}
+
+priv fn campaign(diff: u32, mix: [u8], limit: u64) -> Game {
+    let g = new_game(0, diff, 5)
+    let order: Vec<u64> = [11, 4, 5, 10, 0, 3, 6, 9, 1, 14, 8, 15, 7, 13, 12, 2]
+    spend(mut g, order, mix, limit)
+    action_game(mut g, 5, 0)
+    let n: u32 = 0
+    while g.phase == PHASE_PLAY && n < 60000 {
+        tick_game(mut g, 50.0)
+        n += 1
+        if n % 10 == 0 {
+            spend(mut g, order, mix, limit)
+            if !g.wave_active { action_game(mut g, 5, 0) }
+        }
+    }
+    g
+}
+
+test "a mixed defense wins Greenvale on every difficulty" {
+    let mix: Vec<u8> = [T_ARCHER, T_BARRACKS, T_MAGE, T_CATAPULT, T_BALLISTA, T_ALCHEMIST, T_ARCHER, T_BANNER, T_MAGE, T_BALLISTA, T_CATAPULT, T_BARRACKS, T_ALCHEMIST, T_ARCHER, T_MAGE, T_BALLISTA]
+    for d in 0..3u32 {
+        let g = campaign(d, mix, 16)
+        assert g.phase == PHASE_WIN
+    }
+}
+
+test "a single tower type loses Greenvale on normal" {
+    let mix: Vec<u8> = [T_MAGE]
+    let g = campaign(1, mix, 16)
+    assert g.phase == PHASE_LOSE
 }
