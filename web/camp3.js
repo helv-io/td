@@ -915,7 +915,7 @@ async function stageReveal(d) {
       g.save(); g.globalAlpha = Math.min(1, u * 2.5);
       if (d.tower) {
         const b = towerBounds(atlas.sprites, ...d.tower), sc = Math.min(S / b.h, (S * 1.05) / b.w);
-        g.fillStyle = "rgba(20,10,5,0.45)"; g.beginPath(); g.ellipse(L.x + S * 0.04, L.y, b.w * sc * 0.48, S * 0.08, 0, 0, 7); g.fill();
+        g.save(); g.translate(L.x + S * 0.04, L.y - S * 0.03); g.scale(1, 0.3); glowAt(g, 0, 0, b.w * sc * 0.62, "20,10,5", 0.7); g.restore();
         g.translate(L.x, L.y - drop); g.scale(1 + squash, 1 - squash);
         drawTower2d(g, atlas, ...d.tower, -((b.x0 + b.x1) / 2) * sc, -b.y1 * sc * 0.6, sc, calm ? {} : { since: (t + 1.2) % 2.8, reload: 2.4 });
       } else {
