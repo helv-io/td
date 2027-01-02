@@ -195,7 +195,7 @@ priv fn scout_ahead(g: Game, mut c: Commander) {
     let span: u32 = if g.b.run.on { 3 } else { 4 }
     for j in 0..span {
         let w = first + j
-        if w > V3_WAVES && !g.endless { break }
+        if w > v3_last(g) && !g.endless { break }
         let wt = 1.0 / (1.0 + j.to_f32() * 0.7)
         for s in plan_wave(g, w) {
             if s.kind >= V3_FOES { continue }
@@ -204,7 +204,7 @@ priv fn scout_ahead(g: Game, mut c: Commander) {
             c.scout[SCOUT_ALL] += t
             if foe_def(s.kind).fly { c.scout[SCOUT_AIR] += t }
         }
-        if g.b.skies && w % 5 == 0 {
+        if g.b.skies && (if g.b.q.on { quest_boss(g.b.q, w) } else { w % 5 == 0 }) {
             let t = foe_threat(E_BAT) * 3.0 * wt
             c.scout[E_BAT.to_u64()] += t
             c.scout[SCOUT_ALL] += t
@@ -286,6 +286,7 @@ priv fn keep_plot(g: Game, k: Keep) -> u64 {
 
 priv fn is_gun(kind: u8) -> bool { kind != T_BANNER && kind != T_BARRACKS }
 priv fn hits_air(kind: u8) -> bool { is_gun(kind) && keep_def(kind, 0).air }
+priv fn air_ok(g: Game, kind: u8) -> bool { hits_air(kind) || (kind == T_ALCHEMIST && perk(g, U_FLAK)) }
 
 // Weight of sky coverage relative to road coverage.
 priv fn sky_weight(g: Game, c: Commander) -> f32 {
@@ -295,16 +296,16 @@ priv fn sky_weight(g: Game, c: Commander) -> f32 {
     // how much anti air already watches the sky
     let have: f32 = 0.0
     for k in g.b.keeps {
-        if k.alive && hits_air(k.kind) { have += sky_sight(c, keep_plot(g, k), k.kind) * (k.invested.to_f32() / 100.0) }
+        if k.alive && air_ok(g, k.kind) { have += sky_sight(c, keep_plot(g, k), k.kind) * (k.invested.to_f32() / 100.0) }
     }
     let need = std.f32.max(0.8, 1.5 - have / 900.0)
     0.5 * ratio * std.f32.sqrt(ratio) * need
 }
 
 // Quality of a plot for a tower, 1.0 being a good plot on this map.
-priv fn site_value(c: Commander, p: u64, kind: u8, skyw: f32) -> f32 {
+priv fn site_value(g: Game, c: Commander, p: u64, kind: u8, skyw: f32) -> f32 {
     let road = road_sight(c, p, kind)
-    let sky = if hits_air(kind) { sky_sight(c, p, kind) * skyw * (if kind == T_MAGE { 0.7 } else { 1.0 }) } else { 0.0 }
+    let sky = if air_ok(g, kind) { sky_sight(c, p, kind) * skyw * (if kind == T_MAGE { 0.7 } else { 1.0 }) } else { 0.0 }
     (road + sky * 0.6) / c.norm[kind.to_u64()]
 }
 
@@ -374,7 +375,7 @@ priv fn choose_plot(g: Game, c: Commander, kind: u8) -> (i32, f32) {
         let y = g.plots[i * 2 + 1]
         let s: f32 = 0.0
         if kind == T_BANNER {
-            s = banner_reach(g, x, y, keep_def(T_BANNER, 1).range, 2.5) / 600.0
+            s = banner_reach(g, x, y, quest_def(g, T_BANNER, 1).range, 2.5) / 600.0
             // spare the best gun plots
             s -= road_sight(c, i, T_ARCHER) / 3000.0
         } else if kind == T_BARRACKS {
@@ -387,7 +388,7 @@ priv fn choose_plot(g: Game, c: Commander, kind: u8) -> (i32, f32) {
         } else {
             let road = road_sight(c, i, kind)
             let sky = sky_sight(c, i, kind) * skyw
-            if hits_air(kind) {
+            if air_ok(g, kind) {
                 s = (road + sky * (if kind == T_MAGE { 0.7 } else { 1.0 })) / (r * 2.0)
             } else {
                 // leave the plots under the flight path to towers that hit air
@@ -399,7 +400,7 @@ priv fn choose_plot(g: Game, c: Commander, kind: u8) -> (i32, f32) {
                     s += 0.25 * (if keep_def(kind, 0).splash > 0.0 { 1.5 } else { 1.0 })
                 }
                 if k.kind == T_BANNER {
-                    let br = keep_def(T_BANNER, k.level).range
+                    let br = quest_def(g, T_BANNER, k.level).range
                     if dist2(k.x, k.y, x, y) <= br * br { s *= 1.15 }
                 }
             }
@@ -443,7 +444,7 @@ priv fn pick_kind(g: Game, c: Commander, built: u64, skip: u32) -> i32 {
         if !k.alive { continue }
         have[k.kind.to_u64()] += 1.0
         all_inv += k.invested.to_f32()
-        if hits_air(k.kind) { air_inv += k.invested.to_f32() * (if k.kind == T_MAGE { 0.7 } else { 1.0 }) }
+        if air_ok(g, k.kind) { air_inv += k.invested.to_f32() * (if k.kind == T_MAGE { 0.7 } else { 1.0 }) }
     }
     for j in 0..built + 4 {
         let k = plan[j % plan.len()].to_u64()
@@ -459,11 +460,11 @@ priv fn pick_kind(g: Game, c: Commander, built: u64, skip: u32) -> i32 {
         let debt = want[ki] - have[ki]
         if debt <= 0.0 && soon[ki] <= 0.0 && skip == 0 { continue }
         let s = debt * 2.0 + soon[ki] * 0.5
-        let def = keep_def(k, 1)
+        let def = quest_def(g, k, 1)
         if k != T_BANNER {
             s += (fitness(c, k, def) - 0.9) * 3.0
         }
-        if hits_air(k) && g.b.skies {
+        if air_ok(g, k) && g.b.skies {
             let target = std.f32.clamp(0.3 + air_share * 1.5, 0.3, 0.75)
             if air_have < target { s += (target - air_have) * 6.0 * (if k == T_MAGE { 0.6 } else { 1.0 }) }
         }
@@ -475,7 +476,7 @@ priv fn pick_kind(g: Game, c: Commander, built: u64, skip: u32) -> i32 {
             if built == 0 { s -= 3.0 }
             if have[ki] >= 1.0 + (built / 6).to_f32() { s -= 2.5 }
         }
-        if k == T_ALCHEMIST && have[ki] >= 1.0 + (built / 7).to_f32() { s -= 2.0 }
+        if k == T_ALCHEMIST && have[ki] >= 1.0 + (built / 7).to_f32() && !(g.b.q.on && std.u32.popcount(g.b.run.unlocked) <= 3) { s -= 2.0 }
         if s > top {
             top = s
             best = k.to_i32()
@@ -493,13 +494,15 @@ priv fn count_level(g: Game, kind: u8, level: u8) -> f32 {
 // The specialization that suits the coming waves.
 priv fn pick_branch(g: Game, c: Commander, i: u64) -> u8 {
     let k = g.b.keeps[i]
+    if !v3_spec_ok(g, k.kind, 1) { return 2 }
+    if !v3_spec_ok(g, k.kind, 2) { return 1 }
     if c.branch > 0 { return c.branch }
     if !c.smart { return (i % 2).to_u8() + 1 }
     if k.kind == T_BANNER {
         return if worth(g, c, k, 4, 0.0) > worth(g, c, k, 3, 0.0) { 2 } else { 1 }
     }
-    let a = keep_def(k.kind, 3)
-    let b = keep_def(k.kind, 4)
+    let a = quest_def(g, k.kind, 3)
+    let b = quest_def(g, k.kind, 4)
     let va = raw_power(k.kind, a) * std.f32.pow(fitness(c, k.kind, a), 0.7) * std.f32.sqrt(a.range / b.range) / std.f32.sqrt(a.cost.to_f32() / b.cost.to_f32())
     let vb = raw_power(k.kind, b) * std.f32.pow(fitness(c, k.kind, b), 0.7)
     // a second copy of the same specialization is worth less
@@ -535,12 +538,12 @@ priv fn banner_reach(g: Game, x: f32, y: f32, r: f32, grow: f32) -> f32 {
 
 priv fn waves_left(g: Game) -> f32 {
     if g.endless { return 10.0 }
-    std.f32.max(0.0, V3_WAVES.to_f32() - g.wave.to_f32() - (if g.wave_active { 0.5 } else { 0.0 }))
+    std.f32.max(0.0, v3_last(g).to_f32() - g.wave.to_f32() - (if g.wave_active { 0.5 } else { 0.0 }))
 }
 
 // Worth of a tower at `level`, in gold of fighting power.
 priv fn worth(g: Game, c: Commander, k: Keep, level: u8, skyw: f32) -> f32 {
-    let def = keep_def(k.kind, level)
+    let def = quest_def(g, k.kind, level)
     if k.kind == T_BANNER {
         let v = banner_reach(g, k.x, k.y, def.range, 3.0) * aura_gain(def)
         if def.income > 0 {
@@ -549,9 +552,9 @@ priv fn worth(g: Game, c: Commander, k: Keep, level: u8, skyw: f32) -> f32 {
         }
         return v
     }
-    let base = keep_def(k.kind, 0)
+    let base = quest_def(g, k.kind, 0)
     let rel = raw_power(k.kind, def) / std.f32.max(1.0, raw_power(k.kind, base))
-    let site = if k.kind == T_BARRACKS { 1.6 } else { site_value(c, keep_plot(g, k), k.kind, skyw) }
+    let site = if k.kind == T_BARRACKS { 1.6 } else { site_value(g, c, keep_plot(g, k), k.kind, skyw) }
     let range_gain = if k.kind == T_BARRACKS { 1.0 } else { std.f32.pow(def.range / base.range, 0.8) }
     base.cost.to_f32() * rel * std.f32.max(0.2, site) * range_gain * (1.0 + k.buff)
 }
@@ -572,6 +575,7 @@ pub fn command(mut g: Game, mut c: Commander) {
         if g.b.run.chest && c.smart { let _ = run_open_chest(mut g) }
     }
     if c.mix.len() == 0 { return }
+    if g.b.q.on && c.smart { cast_spells(mut g) }
     if g.gold < c.wait && c.seen == g.wave { return }
     if c.smart { scout_ahead(g, mut c) }
     let cap = std.num.min(c.limit, std.num.min(g.plots.len() / 2, g.b.keeps.len()))
@@ -600,7 +604,7 @@ pub fn command(mut g: Game, mut c: Commander) {
         for i in 0..g.b.keeps.len() {
             let k = g.b.keeps[i]
             if !k.alive { continue }
-            let can = k.level < 2 || (k.level == 2 && v3_can_spec(g)) || (k.level >= 3 && g.b.run.on && k.kind != T_BANNER && k.rank < 200)
+            let can = k.level < 2 || (k.level == 2 && v3_any_spec(g, k.kind)) || (k.level >= 3 && v3_trains(g) && k.kind != T_BANNER && k.rank < 200)
             if !can { continue }
             let branch: u8 = if k.level == 2 { pick_branch(g, c, i) } else { 0 }
             let next: u8 = if branch > 0 { 2 + branch } else if k.level < 2 { k.level + 1 } else { k.level }
@@ -612,7 +616,7 @@ pub fn command(mut g: Game, mut c: Commander) {
                 let now = worth(g, c, k, k.level, skyw)
                 let gain = if k.level >= 3 { now * 0.18 } else { std.f32.max(1.0, worth(g, c, k, next, skyw) - now) }
                 // a banner is bought for what it becomes, once the defense stands
-                if k.level < 2 && v3_can_spec(g) && k.kind == T_BANNER && g.wave >= 6 {
+                if k.level < 2 && v3_any_spec(g, k.kind) && k.kind == T_BANNER && g.wave >= 6 {
                     let br = pick_branch(g, c, i)
                     let rest = v3_cost(g, k.kind, 2 + br) + (if k.level == 0 { v3_cost(g, k.kind, 2) } else { 0 })
                     let whole = (worth(g, c, k, 2 + br, skyw) - now) / (cost + rest).to_f32()
@@ -637,7 +641,7 @@ pub fn command(mut g: Game, mut c: Commander) {
         let room = built < cap
         let want_up = pick >= 0 && (!room || (built >= 2 && width >= width_wanted(c, spent)))
         // nothing is saved during the final wave
-        let last_stand = !g.endless && g.wave >= V3_WAVES && g.wave_active
+        let last_stand = !g.endless && g.wave >= v3_last(g) && g.wave_active
         if want_up {
             if g.gold < pcost {
                 if last_stand && cheap >= 0 {
@@ -702,6 +706,48 @@ pub fn command(mut g: Game, mut c: Commander) {
     }
 }
 
+// Campaign spells. Meteor falls on the thickest crowd or breaks a dragon's
+// windup, and Guard mends lives once a few are lost.
+priv fn cast_spells(mut g: Game) {
+    if g.phase != PHASE_PLAY { return }
+    let missing = g.b.max_lives - std.num.min(g.lives, g.b.max_lives)
+    let free = guard_cost(g) == 0
+    if g.b.ward <= 0.0 && g.b.q.aegis_t <= 0.0 {
+        let mend = missing >= (if g.b.q.variant == Q_STORY { 3u32 } else { 2u32 }) && g.b.run.mends < g.wave / RUN_ACT + 1
+        let urgent = false
+        if free && g.wave_active {
+            for k in g.b.keeps { if k.alive && k.off > 0.0 { urgent = true } }
+        }
+        if (mend && g.gold >= guard_cost(g)) || urgent { v3_guard(mut g) }
+    }
+    if g.b.q.charges == 0 || !g.wave_active { return }
+    let best: i32 = -1
+    let top: f32 = 0.0
+    let hit = 110.0 * growth(g, g.wave)
+    for i in 0..g.b.foes.len() {
+        let f = g.b.foes[i]
+        if !targetable(f) || f.dist < 60.0 { continue }
+        let s: f32 = 0.0
+        if f.def.boss && f.state == F_WINDUP && f.ability == A_BREATH { s += 6.0 }
+        for o in g.b.foes {
+            if targetable(o) && dist2(f.x, f.y, o.x, o.y) < 90.0 * 90.0 { s += std.f32.min(o.hp, hit) / hit }
+        }
+        // foes near the gate matter more
+        let left = 1.0 - foe_progress(g, f)
+        if left < 0.3 { s *= 2.0 }
+        if s > top {
+            top = s
+            best = i.to_i32()
+        }
+    }
+    let need = if g.wave >= v3_last(g) || g.b.q.charges > 1 { 2.5 } else { 4.0 }
+    if best >= 0 && top >= need {
+        g.pointer_x = g.b.foes[best.to_u64()].x
+        g.pointer_y = g.b.foes[best.to_u64()].y
+        v3_meteor(mut g)
+    }
+}
+
 priv fn offer_worth(g: Game, b: u8) -> f32 {
     if b >= OFFER_TOWER {
         return match b - OFFER_TOWER {
@@ -753,6 +799,7 @@ priv fn call_wave(mut g: Game) {
             }
         }
         for i in 0..g.b.keeps.len() { g.b.keeps[i].off = std.f32.max(0.0, g.b.keeps[i].off - rest) }
+        if g.b.q.on { quest_tick(mut g, rest) }
         g.countdown = keep
     }
     v3_start_wave(mut g, true)

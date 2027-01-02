@@ -1,0 +1,708 @@
+namespace td
+
+// Campaign battles: the twelve stages of the overworld, their Heroic and Iron
+// challenges, and the Legendary gauntlet. The armory's permanent upgrades
+// apply here and nowhere else. Tables come from camp_defs.blood.
+
+// Map ids from QUEST_MAP up open a campaign battle: stage * 4 + variant.
+pub const QUEST_MAP: u32 = 300
+pub const Q_STORY: u8 = 0
+pub const Q_HEROIC: u8 = 1
+pub const Q_IRON: u8 = 2
+pub const Q_LEGEND: u8 = 3
+pub const HEROIC_WAVES: u32 = 6
+pub const IRON_WAVES: u32 = 4
+pub const HEROIC_LIVES: u32 = 10
+pub const IRON_LIVES: u32 = 10
+pub const METEOR_CD: f32 = 45.0
+pub const AEGIS_CD: f32 = 30.0
+// spawn and foe marker for the champion that closes an ordinary stage
+pub const CHAMP_BIT: u8 = 16
+
+@derive(Copy)
+pub struct Quest {
+    pub on: bool = false
+    pub stage: u32 = 0
+    pub variant: u8 = 0
+    pub seed: u64 = 0
+    pub waves: u32 = 20
+    // stretch of the twenty wave curve this battle covers
+    pub v0: f32 = 1.0
+    pub v1: f32 = 20.0
+    pub hp: f32 = 1.0
+    pub boss: f32 = 1.0
+    pub elite: f32 = 0.0
+    pub owned: u64 = 0
+    pub cleared: u32 = 0
+    pub gold: u32 = 270
+    pub lives: u32 = 20
+    pub charges: u8 = 1
+    pub charge_t: f32 = 0.0
+    pub aegis_t: f32 = 0.0
+    pub burning: bool = false
+    pub champ: u8 = 0
+    pub purse: f32 = 1.0
+}
+
+pub fn quest_id(stage: u32, variant: u8) -> u32 { QUEST_MAP + stage * 4 + variant.to_u32() }
+pub fn legend_id() -> u32 { quest_id(STAGES, Q_LEGEND) }
+pub fn is_quest(map_id: u32) -> bool { map_id >= QUEST_MAP && map_id <= legend_id() }
+
+pub fn owns_up(owned: u64, u: u32) -> bool { (owned & (1u64 << u.to_u64())) != 0 }
+pub fn perk(g: Game, u: u32) -> bool { g.b.q.on && owns_up(g.b.q.owned, u) }
+pub fn all_upgrades() -> u64 { (1u64 << UPGRADES.to_u64()) - 1 }
+
+// Towers earned by clearing the first `cleared` stages.
+pub fn towers_after(cleared: u32) -> u32 {
+    let m = START_TOWERS
+    for i in 0..std.num.min(cleared, STAGES) {
+        let u = stage_def(i).unlock
+        if u < V3_TOWERS { m = m | (1u32 << u.to_u32()) }
+    }
+    m
+}
+
+pub fn v3_last(g: Game) -> u32 { if g.b.q.on { g.b.q.waves } else { V3_WAVES } }
+
+// ---------- setup ----------
+
+priv fn lay_on(lay: u32, i: u32) -> f32 { if (lay & (1u32 << i)) != 0 { 1.0 } else { 0.0 } }
+
+pub fn stage_opts(d: StageDef) -> GenOpts {
+    GenOpts { depth: 0, entrances: lay_on(d.lay, 0), third: lay_on(d.lay, 1), cross: lay_on(d.lay, 2), river: lay_on(d.lay, 3), flyers: lay_on(d.lay, 4), plots: d.plots, steps: d.steps, look: d.biome + 1 }
+}
+
+pub fn legend_map(seed: u64) -> u32 {
+    let d = dice(seed, 40, 0)
+    below(mut d, MAP_COUNT.to_u64()).to_u32()
+}
+
+pub fn new_quest(map_id: u32, difficulty: u32, seed: u64) -> Game {
+    let code = map_id - QUEST_MAP
+    let stage = std.num.min(code / 4, STAGES)
+    let variant: u8 = if stage == STAGES { Q_LEGEND } else { std.num.min(code % 4, 2).to_u8() }
+    let flags: u32 = 1 | (difficulty & 8)
+    let d = stage_def(stage)
+    let hero = if variant == Q_LEGEND { legend_map(seed).to_i32() } else { d.hero }
+    let g = if hero >= 0 { new_game(hero.to_u32(), flags, 11) } else { new_run_game(generate(d.seed, stage_opts(d)), flags) }
+    g.endless = false
+    let wseed = if variant == Q_LEGEND { seed } else { 7000 + stage.to_u64() * 31 + variant.to_u64() * 7 }
+    g.b.run = new_run(true, wseed, 0)
+    g.b.run.crit = 0.0
+    g.b.run.specs = true
+    g.b.run.open = g.b.lanes
+    g.b.stride = 4
+    g.b.squad = Vec.filled<Soldier>(24 * 4, Soldier {})
+    let q = Quest { on: true, stage, variant, seed: wseed, waves: d.waves, v0: d.v0, v1: d.v1, hp: d.hp, boss: d.boss, elite: d.elite, cleared: stage, champ: d.champ }
+    let extra = d.gold
+    match variant {
+        1 => {
+            q.waves = HEROIC_WAVES
+            q.v1 = d.v1 + 1.0
+            q.v0 = std.f32.max(3.0, d.v1 - 5.0)
+            q.hp = d.heroic
+            q.elite = d.elite + 0.12
+            q.lives = HEROIC_LIVES
+            q.cleared = stage + 1
+        },
+        2 => {
+            q.waves = IRON_WAVES
+            q.v1 = d.v1 - 1.0
+            q.v0 = std.f32.max(3.0, d.v1 - 5.0)
+            q.hp = d.irons
+            q.elite = d.elite * 0.5
+            q.lives = IRON_LIVES
+            q.cleared = stage + 1
+        },
+        3 => {
+            q.waves = LEGEND_WAVES
+            q.v0 = 4.0
+            q.v1 = 20.0
+            q.hp = legend_hp(g.map_id)
+            q.boss = LEGEND_BOSS
+            q.elite = 0.16
+            q.lives = LEGEND_LIVES
+            q.cleared = STAGES
+            extra = campaign_def(g.map_id).gold
+        },
+        _ => {},
+    }
+    if d.hero >= 0 { q.champ = if d.hero == 0 { E_KNIGHT } else if d.hero == 1 { E_RAM } else { E_TROLL } }
+    let base = if variant == Q_LEGEND { LEGEND_GOLD } else { 270 }
+    // most of the gold of the waves skipped is in hand at the start, the
+    // rest arrives over the battle
+    let ahead = q_wealth(q.v0)
+    let held = if variant == Q_IRON { 1.0 } else { 0.8 }
+    q.gold = base + extra + ((ahead * held / 10.0).to_u32() * 10)
+    let during = (q_wealth(q.v1 + 1.0) - ahead) * q_step(q) * q.waves.to_f32() / (q.v1 - q.v0 + 1.0)
+    q.purse = 1.0 + ahead * (1.0 - held) / std.f32.max(1.0, during)
+    g.b.q = q
+    quest_load(mut g, 0, q.cleared)
+    set_weather(mut g, 1)
+    v3_refresh_preview(mut g)
+    g
+}
+
+// Arms the battle with the player's upgrades. Only before the first wave.
+pub fn quest_load(mut g: Game, owned: u64, cleared: u32) {
+    if !g.b.q.on || g.wave > 0 { return }
+    let q = g.b.q
+    g.b.q.owned = owned & all_upgrades()
+    g.b.q.cleared = std.num.max(cleared, if q.variant == Q_STORY { q.stage } else { std.num.min(q.stage + 1, STAGES) })
+    g.b.run.unlocked = if q.variant == Q_IRON { stage_def(q.stage).iron } else { towers_after(g.b.q.cleared) }
+    g.gold = q.gold + (if perk(g, U_CHEST) { 100 } else { 0 })
+    g.lives = q.lives
+    g.b.max_lives = q.lives
+    g.b.q.charges = max_charges(g)
+    g.b.q.charge_t = 0.0
+}
+
+// ---------- curves ----------
+
+pub fn q_v(q: Quest, wave: u32) -> f32 {
+    let w = std.num.max(wave, 1)
+    if q.waves <= 1 { return q.v1 }
+    q.v0 + (q.v1 - q.v0) * (w - 1).to_f32() / (q.waves - 1).to_f32()
+}
+
+priv fn q_step(q: Quest) -> f32 {
+    if q.waves <= 1 { 1.0 } else { (q.v1 - q.v0) / (q.waves - 1).to_f32() }
+}
+
+pub fn q_growth(v: f32) -> f32 {
+    let w = std.f32.max(0.0, v - 1.0)
+    1.0 + V3_GROWTH * w + V3_CURVE * w * w
+}
+
+priv fn q_budget(v: f32) -> f32 {
+    let w = std.f32.max(0.0, v - 1.0)
+    430.0 + 150.0 * w + 17.5 * w * w
+}
+
+// Same shaping as the authored campaigns: a firmer middle and an easier end.
+priv fn q_shape(v: f32) -> f32 {
+    1.0 + 0.012 * (std.f32.min(v, 12.0) - 1.0) - 0.012 * std.f32.max(0.0, v - 12.0)
+}
+
+priv fn q_bounty(v: f32) -> f32 { 80.0 + 17.0 * (v - 1.0) }
+priv fn q_bonus(v: f32) -> f32 { 40.0 + 4.0 * v }
+
+// Gold the authored curve has paid before virtual wave `v`.
+pub fn q_wealth(v: f32) -> f32 {
+    let n = std.f32.max(0.0, v - 1.0)
+    // sum over k in 1..n of 120 + 17 (k - 1) + 4 k
+    n * 124.0 + 21.0 * n * (n - 1.0) * 0.5
+}
+
+pub fn quest_growth(g: Game, wave: u32) -> f32 { q_growth(q_v(g.b.q, wave)) }
+
+pub fn quest_bonus(g: Game) -> u32 {
+    (q_bonus(q_v(g.b.q, g.wave)) * q_step(g.b.q) * g.b.q.purse + 0.5).to_u32()
+}
+
+// ---------- waves ----------
+
+pub fn quest_boss(q: Quest, wave: u32) -> bool {
+    if q.variant == Q_LEGEND { return wave % 5 == 0 }
+    if q.variant != Q_STORY || stage_def(q.stage).hero < 0 { return false }
+    wave == q.waves || (q.waves >= 12 && wave == q.waves / 2) || (q.waves >= 20 && wave % 5 == 0)
+}
+
+priv fn quest_champ(q: Quest, wave: u32) -> bool {
+    wave == q.waves && (q.variant == Q_HEROIC || (q.variant == Q_STORY && stage_def(q.stage).hero < 0))
+}
+
+priv fn in_mask(m: u32, k: u8) -> bool { (m & (1u32 << k.to_u32())) != 0 }
+priv fn without(m: u32) -> u32 { 0xFFFFu32 ^ m }
+
+// Wave on which the i-th newcomer of a stage debuts.
+priv fn debut_wave(q: Quest, i: u64, n: u64, first: bool) -> u32 {
+    if first { return if i == 0 { 1 } else { 3 } }
+    let span = std.f32.max(1.0, q.waves.to_f32() * 0.5)
+    let w = 2 + ((i.to_f32() * span) / n.to_f32()).to_u32()
+    if quest_boss(q, w) { w + 1 } else { w }
+}
+
+// Monsters that may march on `wave`.
+pub fn quest_roster(g: Game, wave: u32) -> u32 {
+    let q = g.b.q
+    if q.variant == Q_LEGEND {
+        let m: u32 = 0
+        for k in 0..V3_FOES {
+            // the whole host is on the march by wave 8
+            if k != E_DRAGON && run_debut(q.seed, k) <= wave * 2 + 2 { m = m | (1u32 << k.to_u32()) }
+        }
+        return m
+    }
+    let d = stage_def(q.stage)
+    let m = d.foes
+    if q.variant == Q_STORY {
+        m = m & without(d.fresh)
+        let fresh = stage_fresh(q.stage)
+        for i in 0..fresh.len() {
+            if debut_wave(q, i, fresh.len(), d.foes == d.fresh) <= wave { m = m | (1u32 << fresh[i].to_u32()) }
+        }
+    }
+    if q.variant == Q_IRON {
+        // a restricted defense is never asked for an answer it cannot build
+        let air = in_mask(d.iron, T_ARCHER) || in_mask(d.iron, T_BALLISTA) || in_mask(d.iron, T_MAGE)
+        if !air { m = m & without((1u32 << E_BAT.to_u32()) | (1u32 << E_WYVERN.to_u32())) }
+        if !in_mask(d.iron, T_BALLISTA) && !in_mask(d.iron, T_ARCHER) { m = m & without(1u32 << E_WYVERN.to_u32()) }
+    }
+    m
+}
+
+priv fn newcomer(q: Quest, wave: u32) -> i32 {
+    if q.variant != Q_STORY { return -1 }
+    let d = stage_def(q.stage)
+    let fresh = stage_fresh(q.stage)
+    for i in 0..fresh.len() {
+        if debut_wave(q, i, fresh.len(), d.foes == d.fresh) == wave { return fresh[i].to_i32() }
+    }
+    -1
+}
+
+priv fn q_stress(q: Quest, wave: u32) -> f32 {
+    if q.variant == Q_IRON { return 1.25 }
+    if q.variant == Q_HEROIC { return 1.0 + wave.to_f32() * 0.02 }
+    if q.variant == Q_LEGEND { return run_stress(q.seed, wave + 5) }
+    if wave == q.waves { return 1.05 }
+    if wave == q.waves - 1 { return 1.08 }
+    if wave > 1 && quest_boss(q, wave - 1) { return 0.94 }
+    match wave % 4 {
+        1 => 0.96,
+        2 => 1.0,
+        3 => 1.03,
+        _ => 1.06,
+    }
+}
+
+priv fn q_boss_share(v: f32) -> f32 {
+    if v <= 5.0 { return 0.4 }
+    if v <= 10.0 { return std.f32.lerp(0.4, 0.62, (v - 5.0) / 5.0) }
+    if v <= 15.0 { return std.f32.lerp(0.62, 0.8, (v - 10.0) / 5.0) }
+    std.f32.lerp(0.8, 0.88, std.f32.min(1.0, (v - 15.0) / 5.0))
+}
+
+// Health a champion carries, as a multiple of its kind.
+priv fn champ_mul(kind: u8, v: f32) -> f32 {
+    std.f32.clamp(q_budget(v) * 0.35 / foe_threat(kind), 1.5, 12.0)
+}
+
+// Corrections to raw threat for composed waves, measured in the simulation.
+priv fn q_cost(k: u8) -> f32 {
+    foe_threat(k) * match k {
+        1 => 1.15,
+        12 => 1.3,
+        4 => 1.4,
+        7 => 0.95,
+        3 => 0.97,
+        9 => 0.88,
+        10 => 0.9,
+        6 => 0.93,
+        _ => 1.0,
+    }
+}
+
+priv fn nth_kind(m: u32, n: u64) -> u8 {
+    let left = n % std.num.max(1, std.u32.popcount(m)).to_u64()
+    for k in 0..V3_FOES {
+        if !in_mask(m, k) { continue }
+        if left == 0 { return k }
+        left -= 1
+    }
+    E_GOBLIN
+}
+
+priv fn q_lanes(g: Game, wave: u32) -> u8 {
+    let q = g.b.q
+    if q.variant != Q_STORY { return g.b.lanes }
+    let n: u8 = if wave >= 2 { 2 } else { 1 }
+    if wave >= 5 { n = 3 }
+    std.num.min(n, g.b.lanes)
+}
+
+pub fn quest_wave(g: Game, wave: u32) -> Vec<Spawn> {
+    let q = g.b.q
+    let d = dice(q.seed, 41, wave.to_u64())
+    let out: Vec<Spawn> = []
+    let v = q_v(q, wave)
+    let vi = std.num.max(1, (v + 0.5).to_u32())
+    let along = if q.waves > 1 { (wave - 1).to_f32() / (q.waves - 1).to_f32() } else { 1.0 }
+    // a compressed stage opens with gold in hand, so its pressure is flatter
+    let ramp = if q.variant == Q_LEGEND { 1.0 + LEGEND_RAMP * (wave.to_f32() - 8.0) } else if q.variant == Q_STORY { std.f32.lerp(1.15, 0.92, along) * quest_trim(q.stage, q.variant, wave) } else { quest_trim(q.stage, q.variant, wave) }
+    let mul = q_growth(v) * q_shape(v) * q.hp * ramp
+    let lanes = q_lanes(g, wave)
+    let lead = below(mut d, lanes.to_u64()).to_u8()
+    let budget = q_budget(v) * q_stress(q, wave)
+    if q.variant == Q_LEGEND {
+        // weather shifts the odds, so each kind gets its own allowance
+        budget *= match quest_weather(g, wave) {
+            1 => 0.97,
+            2 => 0.83,
+            3 => 1.15,
+            4 => 1.1,
+            _ => 1.0,
+        }
+    }
+    let boss = quest_boss(q, wave)
+    let champ = quest_champ(q, wave)
+    let t: f32 = 0.3
+    if boss {
+        let x: u8 = 0
+        if q.variant == Q_LEGEND || (q.stage >= 7 && wave == q.waves) {
+            let traits: Vec<u8> = [X_IRONCLAD, X_SWIFT, X_WARDED, X_MENDING]
+            x = if q.variant == Q_LEGEND { traits[below(mut d, 4)] } else if q.stage == 7 { X_IRONCLAD } else { X_WARDED }
+        }
+        let scale = q.hp * q.boss * ramp * (if q.variant == Q_LEGEND { 0.8 + wave.to_f32() * 0.06 } else { 1.0 })
+        out.push(Spawn { at: t, kind: E_DRAGON, hp_mul: q_growth(v) * q_boss_share(v) * scale, lane: lead, affix: x })
+        budget *= 0.42
+        t = 5.0
+    } else if champ {
+        out.push(Spawn { at: t, kind: q.champ, hp_mul: mul * champ_mul(q.champ, v) * q.boss, lane: lead, affix: CHAMP_BIT })
+        budget *= 0.6
+        t = 3.0
+    }
+    let roster = quest_roster(g, wave)
+    let fresh = newcomer(q, wave)
+    let groups: u64 = if q.variant == Q_IRON { 5 } else if wave == 1 && v < 2.0 { 1 } else if boss || champ { 2 } else if v < 5.0 { 2 } else if v < 11.0 { 3 } else { 4 }
+    if boss && v >= 15.0 { groups = 3 }
+    let kinds: Vec<u8> = []
+    if fresh >= 0 { kinds.push(fresh.to_u8()) }
+    let fav = if q.variant == Q_LEGEND { 255u8 } else { stage_def(q.stage).lead }
+    if fav < V3_FOES && in_mask(roster, fav) && !kinds.contains(fav) && kinds.len() < groups && chance(mut d, 0.6) { kinds.push(fav) }
+    let band = theme(below(mut d, 8))
+    for k in band {
+        if kinds.len() < groups && in_mask(roster, k) && !kinds.contains(k) { kinds.push(k) }
+    }
+    for _ in 0..16 {
+        if kinds.len() >= groups { break }
+        let k = nth_kind(roster, below(mut d, 64))
+        if !kinds.contains(k) { kinds.push(k) }
+    }
+    let spent: f32 = 0.0
+    let count: u32 = 0
+    let elite_p = if q.variant == Q_LEGEND {
+        if wave < 2 { 0.0 } else { q.elite * std.f32.min(1.0, 0.5 + wave.to_f32() * 0.05) }
+    } else if q.variant == Q_STORY && wave < 3 { 0.0 } else { q.elite }
+    let squeeze = std.f32.max(0.6, 1.0 - v * 0.02) * (if q.variant == Q_IRON { 1.25 } else { 1.0 })
+    let most: u32 = if q.variant == Q_IRON { 60 } else { 48 }
+    let air: f32 = 0.0
+    let i: u64 = 0
+    while i < kinds.len() {
+        let k = kinds[i]
+        let def = foe_def(k)
+        let share = std.f32.max(0.0, budget - spent) / (kinds.len() - i).to_f32()
+        let cost = q_cost(k)
+        let n = std.num.max(1, (share / cost + 0.5).to_u32())
+        n = std.num.min(n, group_cap(k, vi))
+        n = std.num.min(n, if q.variant == Q_IRON { 18 } else { 16 })
+        let debuting = k.to_i32() == fresh
+        if debuting { n = std.num.max(1, n * 2 / 3) }
+        if def.fly {
+            // flyers never carry most of a wave
+            let room = std.f32.max(cost, budget * 0.35 - air)
+            n = std.num.min(n, std.num.max(1, (room / cost).to_u32()))
+            n = std.num.min(n, if k == E_WYVERN { 1 + vi / 4 } else { 4 + vi * 3 / 4 })
+            air += cost * n.to_f32()
+        }
+        let lane = if boss || champ { lead } else { ((lead.to_u64() + i) % lanes.to_u64()).to_u8() }
+        let gap = spacing(k) * squeeze
+        let start = t
+        let x0 = below(mut d, AFFIXES.to_u64()).to_u8() + 1
+        for j in 0..n {
+            if count >= most { break }
+            let x: u8 = 0
+            if elite_p > 0.0 && !debuting && chance(mut d, elite_p * (if j == 0 { 2.5 } else { 0.8 })) { x = x0 }
+            out.push(Spawn { at: start + j.to_f32() * gap, kind: k, hp_mul: mul, lane, affix: x })
+            spent += cost * affix_cost(x)
+            count += 1
+        }
+        let span = (n - 1).to_f32() * gap
+        t = if lanes > 1 && !boss && i % 2 == 0 { start + 1.5 } else { start + span * between(mut d, 0.3, 0.75) + 1.0 }
+        i += 1
+        // capped groups leave budget over, which more infantry takes up
+        if i == kinds.len() && spent < budget * 0.85 && kinds.len() < 7 && count < most {
+            let fill: Vec<u8> = [E_ORC, E_KNIGHT, E_SHIELD, E_SKELETON, E_WARG, E_GOBLIN]
+            let off = below(mut d, fill.len())
+            let pick: i32 = -1
+            for f in 0..fill.len() {
+                let c = fill[(f + off) % fill.len()]
+                if !in_mask(roster, c) { continue }
+                if pick < 0 || !kinds.contains(c) { pick = c.to_i32() }
+                if !kinds.contains(c) { break }
+            }
+            if pick >= 0 { kinds.push(pick.to_u8()) }
+        }
+    }
+    let even = std.f32.clamp(budget / std.f32.max(1.0, spent), 0.7, 1.6)
+    for i in 0..out.len() {
+        if out[i].kind != E_DRAGON && out[i].affix != CHAMP_BIT { out[i].hp_mul *= even }
+    }
+    for i in 1..out.len() {
+        let j = i
+        while j > 0 && out[j - 1].at > out[j].at {
+            out.swap(j - 1, j)
+            j -= 1
+        }
+    }
+    out
+}
+
+pub fn quest_weather(g: Game, wave: u32) -> u8 {
+    let q = g.b.q
+    if q.variant == Q_LEGEND {
+        // every act after the first brings weather
+        let act = (std.num.max(wave, 1) - 1) / RUN_ACT
+        if act == 0 { return W_CLEAR }
+        // one harsh sky and one kinder one, in either order
+        let d = dice(q.seed, 42, 0)
+        let harsh = if chance(mut d, 0.5) { W_MOON } else { W_FOG }
+        let mild = if chance(mut d, 0.5) { W_RAIN } else { W_GALE }
+        return if (act == 1) == chance(mut d, 0.5) { harsh } else { mild }
+    }
+    let d = stage_def(q.stage)
+    if wave * 2 > q.waves { d.late } else { d.weather }
+}
+
+pub fn quest_foe(g: Game, base: FoeDef, x: u8) -> FoeDef {
+    let f = base
+    f.speed *= run_pace(g)
+    if hinders(g, W_MOON) { f.hp *= 1.1 }
+    if f.fly && hinders(g, W_GALE) { f.speed *= 1.2 }
+    if x == CHAMP_BIT {
+        f.leak = 5
+        f.heavy = true
+        f.gold = 60
+        f.atk *= 2.5
+        f.speed = std.f32.min(f.speed, 40.0)
+        return f
+    }
+    if x == 0 { return f }
+    affix_foe(f, x)
+}
+
+pub fn quest_begin_wave(mut g: Game) {
+    set_weather(mut g, g.wave)
+    let raw: f32 = 0.0
+    let boss = false
+    for s in g.spawns {
+        if s.kind == E_DRAGON { boss = true } else if s.affix == CHAMP_BIT { raw += 60.0 } else {
+            raw += foe_def(s.kind).gold.to_f32() * (if s.affix > 0 { 2.0 } else { 1.0 })
+        }
+    }
+    let v = q_v(g.b.q, g.wave)
+    let want = q_bounty(v) * q_step(g.b.q) * g.b.q.purse * (if boss { 0.45 } else { 1.0 })
+    g.b.pay = std.f32.clamp(want / std.f32.max(1.0, raw), 0.3, 4.0)
+}
+
+pub fn quest_end_wave(mut g: Game) {
+    let next = g.wave + 1
+    set_weather(mut g, next)
+}
+
+// ---------- upgrades in battle ----------
+
+pub fn v3_spec_ok(g: Game, kind: u8, branch: u8) -> bool {
+    if g.b.q.on { return owns_up(g.b.q.owned, kind.to_u32() * 2 + branch.to_u32() - 1) }
+    v3_can_spec(g)
+}
+
+pub fn v3_any_spec(g: Game, kind: u8) -> bool { v3_spec_ok(g, kind, 1) || v3_spec_ok(g, kind, 2) }
+
+pub fn squad_size(g: Game) -> u64 { if perk(g, U_RECRUIT) { 4 } else { V3_SQUAD } }
+
+// A tower level's stats with the armory's upgrades applied.
+pub fn quest_def(g: Game, kind: u8, level: u8) -> KeepDef {
+    let d = keep_def(kind, level)
+    if !g.b.q.on || g.b.q.owned == 0 { return d }
+    match kind {
+        0 => {
+            if perk(g, U_TWIN) { d.volley += 1 }
+        },
+        1 => {
+            if perk(g, U_QUAKE) {
+                d.shred = 0.3
+                d.slow = 0.25
+                d.slow_t = 2.0
+            }
+        },
+        2 => {
+            if perk(g, U_SNARE) && d.slow < 0.3 {
+                d.slow = 0.3
+                d.slow_t = 2.0
+            }
+        },
+        4 => {
+            if perk(g, U_DRUMS) { d.range *= 1.3 }
+        },
+        5 => {
+            if perk(g, U_BULWARK) {
+                d.hp *= 1.5
+                d.respawn *= 0.5
+            }
+        },
+        6 => {
+            if perk(g, U_FLAK) {
+                d.air = true
+                d.splash *= 1.25
+            }
+        },
+        _ => {},
+    }
+    d
+}
+
+pub fn quest_hit(g: Game, f: Foe) -> f32 {
+    let m: f32 = 1.0
+    if f.mark > 0.0 { m += 0.2 }
+    if (f.def.boss || f.affix > 0) && perk(g, U_BANE) { m += 0.25 }
+    m
+}
+
+// Called as a tower fires. Returns whether this shot marks its target.
+pub fn quest_fire(mut g: Game, i: u64) -> bool {
+    let k = g.b.keeps[i]
+    // casts 3, 7, 11 and so on echo, so every third cast strikes twice
+    if k.kind == T_MAGE && k.burst == 0 && k.shots % 4 == 3 && perk(g, U_ECHO) {
+        g.b.keeps[i].burst = 1
+        g.b.keeps[i].burst_t = 0.3
+    }
+    k.kind == T_ARCHER && k.shots % 4 == 1 && perk(g, U_MARK)
+}
+
+// Extra effects of a bolt that has landed on foe `i`.
+pub fn quest_land(mut g: Game, b: Bolt, i: u64, raw: f32) {
+    let f = g.b.foes[i]
+    if b.mark && targetable(f) {
+        if f.mark <= 0.0 { emit(mut g, EV_PERK, 0, f.x, f.y, if f.def.fly { 1.0 } else { 0.0 }, 0.0, 0.0) }
+        g.b.foes[i].mark = 4.0
+    }
+    if b.kind != T_BALLISTA { return }
+    if targetable(f) && !f.def.boss && f.hp < f.max_hp * 0.15 && perk(g, U_EXECUTE) {
+        emit(mut g, EV_PERK, 1, f.x, f.y, if f.def.fly { 1.0 } else { 0.0 }, 0.0, 0.0)
+        wound(mut g, i, f.hp + f.max_hp, D_SIEGE, true)
+    }
+    if perk(g, U_SKEWER) {
+        let next: i32 = -1
+        let best: f32 = 90.0 * 90.0
+        for j in 0..g.b.foes.len() {
+            if j == i || !targetable(g.b.foes[j]) { continue }
+            let d2 = dist2(f.x, f.y, g.b.foes[j].x, g.b.foes[j].y)
+            if d2 < best {
+                best = d2
+                next = j.to_i32()
+            }
+        }
+        if next >= 0 {
+            let o = g.b.foes[next.to_u64()]
+            emit(mut g, EV_PERK, 2, f.x, f.y, o.x, o.y, (if f.def.fly { 1.0 } else { 0.0 }) + (if o.def.fly { 2.0 } else { 0.0 }))
+            let _ = strike(mut g, next.to_u64(), raw * 0.5, b.def.dtype, b.def.pierce)
+        }
+    }
+}
+
+// Three stones skip on from where a boulder landed.
+pub fn quest_scatter(mut g: Game, b: Bolt) {
+    if b.kind != T_CATAPULT || b.shard || !perk(g, U_CLUSTER) { return }
+    let def = KeepDef { cost: 0, range: b.def.range, dmg: b.def.dmg, cd: b.def.cd, splash: 34.0, speed: 200.0, dtype: b.def.dtype, air: false, lob: true }
+    let made: u32 = 0
+    let turn = (b.uid % 7).to_f32()
+    for n in 0..g.b.bolts.len() {
+        if made >= 3 { break }
+        if g.b.bolts[n].alive { continue }
+        let a = turn + made.to_f32() * 2.094
+        let r = b.def.splash * 1.05
+        let uid = next_uid(mut g)
+        g.b.bolts[n] = Bolt { alive: true, uid, kind: T_CATAPULT, level: b.level, def, dmg: b.dmg * 0.4, sx: b.tx, sy: b.ty, tx: b.tx + std.f32.cos(a) * r, ty: b.ty + std.f32.sin(a) * r * 0.8, dur: 0.4 + made.to_f32() * 0.06, target: b.target, target_uid: 0, shard: true }
+        made += 1
+    }
+}
+
+pub fn quest_slain(mut g: Game, f: Foe) {
+    if g.b.q.burning || f.def.fly || (f.burn_t <= 0.0 && f.venom_t <= 0.0) || !perk(g, U_WILDFIRE) { return }
+    g.b.q.burning = true
+    let dmg = std.f32.max(f.burn, f.venom) * 1.5
+    emit(mut g, EV_PERK, 3, f.x, f.y, 0.0, 0.0, 55.0)
+    for j in 0..g.b.foes.len() {
+        let o = g.b.foes[j]
+        if !o.alive || o.def.fly || !within(f.x, f.y, o.x, o.y, 55.0) { continue }
+        if o.state == F_BONES { crush_bones(mut g, j, D_FIRE) } else { let _ = strike(mut g, j, dmg, D_FIRE, 0.0) }
+    }
+    g.b.q.burning = false
+}
+
+// ---------- spells ----------
+
+pub fn max_charges(g: Game) -> u8 { if perk(g, U_COMETS) { 2 } else { 1 } }
+
+pub fn quest_tick(mut g: Game, dt: f32) {
+    if g.b.q.aegis_t > 0.0 { g.b.q.aegis_t -= dt }
+    if g.b.q.charges < max_charges(g) {
+        g.b.q.charge_t -= dt
+        if g.b.q.charge_t <= 0.0 {
+            g.b.q.charges += 1
+            g.b.q.charge_t = if g.b.q.charges < max_charges(g) { METEOR_CD } else { 0.0 }
+        }
+    }
+}
+
+// Spends a meteor charge. Campaign meteors cost no gold.
+pub fn quest_meteor(mut g: Game, x: f32, y: f32) -> bool {
+    if g.b.q.charges == 0 { return false }
+    if g.b.q.charges == max_charges(g) { g.b.q.charge_t = METEOR_CD }
+    g.b.q.charges -= 1
+    emit(mut g, EV_PERK, 4, x, y, 0.0, 0.0, 96.0)
+    if perk(g, U_CRATER) {
+        for i in 0..g.b.foes.len() {
+            if within(x, y, g.b.foes[i].x, g.b.foes[i].y, 96.0) { hold(mut g, i, 1.0, false) }
+        }
+        add_zone(mut g, KeepDef { zone: 1, zone_t: 4.0, zone_dps: 12.0 * growth(g, g.wave), splash: 90.0 }, x, y)
+    }
+    true
+}
+
+pub fn guard_cost(g: Game) -> u32 { if perk(g, U_AEGIS) { 0 } else { 35 } }
+
+pub fn quest_guard(mut g: Game) {
+    g.b.q.aegis_t = AEGIS_CD
+    g.b.ward = 15.0
+    for si in 0..g.b.squad.len() {
+        if g.b.squad[si].used && !g.b.squad[si].alive { g.b.squad[si].respawn = 0.0 }
+    }
+}
+
+// ---------- rewards ----------
+
+pub fn quest_stars(lives: u32, max: u32) -> u32 {
+    if lives * 10 >= max * 9 { 3 } else if lives * 2 >= max { 2 } else { 1 }
+}
+
+priv fn whole(v: f32) -> u32 { (v + 0.5).to_u32() }
+
+// Renown for one play, won or lost.
+pub fn play_renown(stage: u32, variant: u8, cleared: u32, won: bool) -> u32 {
+    if variant == Q_LEGEND { return whole(R_LEGEND_WAVE * cleared.to_f32() + (if won { R_LEGEND_WIN } else { 0.0 })) }
+    let s = stage.to_f32()
+    // challenge waves are longer, so each counts for more
+    let per = (R_WAVE + R_WAVE_STEP * s) * (if variant == Q_STORY { 1.0 } else { 2.0 })
+    whole(per * cleared.to_f32() + (if won { R_WIN + R_WIN_STEP * s } else { 0.0 }))
+}
+
+// Renown paid once, for a first clear and for each new star.
+pub fn first_renown(stage: u32, variant: u8, first: bool, stars: u32) -> u32 {
+    if variant == Q_LEGEND { return 0 }
+    let s = stage.to_f32()
+    let r: f32 = 0.0
+    if variant == Q_STORY {
+        if first { r += R_FIRST + R_FIRST_STEP * s }
+        r += R_STAR * stars.to_f32()
+    } else if first {
+        r += R_TRIAL + R_TRIAL_STEP * s
+    }
+    whole(r)
+}
+
+pub fn waves_cleared(g: Game) -> u32 {
+    if g.phase == PHASE_WIN || !g.wave_active { g.wave } else if g.wave > 0 { g.wave - 1 } else { 0 }
+}

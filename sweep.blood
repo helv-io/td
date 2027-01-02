@@ -8,60 +8,10 @@ namespace td
 //   blood run --release main -- all 12            the first 12 builds per cell
 //   blood run --release main -- all 36 waves      also lives lost per wave
 //   blood run --release main -- runs 12           endless runs, 12 seeds per depth
-
-priv const SWEEP_BUILDS: u64 = 36
-
-// Build orders, one digit per tower: 0 archer, 1 catapult, 2 mage,
-// 3 ballista, 4 war banner, 5 barracks, 6 alchemist.
-priv fn sweep_mix(i: u64) -> Vec<u8> {
-    let code: str = match i % SWEEP_BUILDS {
-        0 => "052136042315",
-        1 => "025310624310",
-        2 => "501263021356",
-        3 => "352061342013",
-        4 => "205613034210",
-        5 => "015230263410",
-        6 => "052313613250",
-        7 => "025234123531",
-        8 => "502031226435",
-        9 => "012635634310",
-        10 => "250534162630",
-        11 => "051123621323",
-        12 => "201350622303",
-        13 => "023015602452",
-        14 => "523012463026",
-        15 => "102035631312",
-        16 => "205034123301",
-        17 => "035021611303",
-        18 => "503621362210",
-        19 => "062031503216",
-        20 => "251032056021",
-        21 => "302014560232",
-        22 => "052031650321",
-        23 => "502231135300",
-        24 => "250132334521",
-        25 => "051231645002",
-        26 => "201635003321",
-        27 => "352304162015",
-        28 => "023215665032",
-        29 => "102035622451",
-        30 => "035621260121",
-        31 => "062135002316",
-        32 => "251033626512",
-        33 => "302210104156",
-        34 => "052310642236",
-        35 => "025031634622",
-        _ => "0521360423",
-    }
-    let out: Vec<u8> = []
-    for j in 0..code.len() { out.push(code.byte(j) - 48) }
-    out
-}
-
-priv fn sweep_bias(i: u64) -> f32 {
-    let all: Vec<f32> = [1.0, 0.85, 1.2, 1.0, 0.9, 1.1, 1.25, 0.8, 1.0, 0.85, 1.2, 1.0, 0.9, 1.1, 1.25, 0.8, 1.0, 0.85, 1.2, 1.0, 0.9, 1.1, 1.25, 0.8, 1.0, 0.85, 1.2, 1.0, 0.9, 1.1, 1.25, 0.8, 1.0, 0.85, 1.2, 1.0]
-    all[i % SWEEP_BUILDS]
-}
+//   blood run --release main -- stages 24 [v]     campaign stages and challenges
+//   blood run --release main -- legend 300        Legendary at several upgrade levels
+//   blood run --release main -- perks 200         worth of each armory upgrade
+//   blood run --release main -- career 16         whole careers, for pacing
 
 @derive(Copy)
 priv struct SweepJob {
@@ -214,9 +164,247 @@ priv fn sweep_table(jobs: Vec<SweepJob>, ends: Vec<SweepEnd>, per_wave: bool) ->
     out
 }
 
+// ---------- campaign ----------
+
+@derive(Copy)
+priv struct CampJob {
+    stage: u32 = 0
+    variant: u8 = 0
+    build: u64 = 0
+    seed: u64 = 1
+    owned: u64 = 0
+    cleared: u32 = 0
+    scale: f32 = 1.0
+    cell: u32 = 0
+}
+
+@derive(Copy)
+priv struct CampEnd {
+    won: bool = false
+    lives: u32 = 0
+    stars: u32 = 0
+    wave: u32 = 0
+    gold: u32 = 0
+    secs: f32 = 0.0
+    map: u32 = 0
+    renown: u32 = 0
+    towers: u32 = 0
+}
+
+priv fn camp_play(j: CampJob) -> CampEnd {
+    let g = new_quest(quest_id(j.stage, j.variant), 1, j.seed)
+    g.b.q.hp *= j.scale
+    quest_load(mut g, j.owned, j.cleared)
+    let c = sweep_commander(g, j.build, true)
+    let last = v3_last(g)
+    play_out(mut g, mut c, last)
+    let won = g.phase == PHASE_WIN
+    let towers: u32 = 0
+    for k in g.b.keeps { if k.alive { towers += 1 } }
+    CampEnd {
+        won, lives: g.lives, stars: if won { quest_stars(g.lives, g.b.max_lives) } else { 0 }, wave: g.wave, gold: g.gold,
+        secs: g.time, map: g.map_id, renown: play_renown(j.stage, j.variant, waves_cleared(g), won), towers,
+    }
+}
+
+priv fn pct(a: u32, n: u32) -> str {
+    if n == 0 { return "-" }
+    let t = (a * 1000 + n / 2) / n
+    "${t / 10}.${t % 10}%"
+}
+
+priv fn camp_row(jobs: Vec<CampJob>, ends: Vec<CampEnd>, cell: u32, map: u32) -> str {
+    let n: u32 = 0
+    let w: u32 = 0
+    let lives: u32 = 0
+    let stars: u32 = 0
+    let gold: u32 = 0
+    let secs: u32 = 0
+    let fell: u32 = 0
+    let ren: u32 = 0
+    let tw: u32 = 0
+    for i in 0..jobs.len() {
+        if jobs[i].cell != cell || (map < 9 && ends[i].map != map) { continue }
+        let e = ends[i]
+        n += 1
+        secs += e.secs.to_u32()
+        ren += e.renown
+        tw += e.towers
+        if e.won {
+            w += 1
+            lives += e.lives
+            stars += e.stars
+            gold += e.gold
+        } else { fell += e.wave }
+    }
+    if n == 0 { return "" }
+    "${sweep_pad(pct(w, n), 8)}${sweep_pad(sweep_avg(lives, w), 7)}${sweep_pad(sweep_avg(stars, w), 6)}${sweep_pad(sweep_avg(fell, n - w), 7)}${sweep_pad("${if w > 0 { gold / w } else { 0 }}", 6)}${sweep_pad(sweep_avg(tw, n), 6)}${sweep_pad("${secs / n}s", 7)}${ren / n}"
+}
+
+priv const CAMP_HEAD: str = "wins    lives  stars fell   gold  twr   time   renown\n"
+
+priv fn scale_arg(a: Vec<str>, i: u64) -> f32 { sweep_arg(a, i, 100).to_f32() / 100.0 }
+
+priv fn camp_main(a: Vec<str>) -> str needs { std.tasks.Tasks } {
+    let mode = a[0]
+    let n = std.num.max(1, sweep_arg(a, 1, 24))
+    let jobs: Vec<CampJob> = []
+    let out: str = ""
+    if mode == "career" {
+        let limit = sweep_arg(a, 2, 250).to_u32()
+        let seeds: Vec<u64> = []
+        for i in 0..n { seeds.push((i + 1) * 100000 + limit.to_u64()) }
+        let ends = std.tasks.par_map_dynamic(seeds, 1, career_job)
+        return career_table(ends)
+    }
+    if mode == "stages" {
+        // stages N [variant] [scale%] [kit offset]
+        let only = sweep_arg(a, 2, 9)
+        let scale = scale_arg(a, 3)
+        let bare = a.len() > 4 && a[4] == "bare"
+        for s in 0..STAGES {
+            for v in 0..3u8 {
+                if only < 9 && only != v.to_u64() { continue }
+                let cleared = if v == 0 { s } else { s + 1 }
+                for b in 0..n {
+                    let owned = if bare { 0u64 } else { loadout(expected_kit(s, v), cleared, b + 1) }
+                    jobs.push(CampJob { stage: s, variant: v, build: b, owned, cleared, scale, cell: s * 4 + v.to_u32() })
+                }
+            }
+        }
+        let ends = std.tasks.par_map_dynamic(jobs, 1, camp_play)
+        out.push("stage variant kit  ${CAMP_HEAD}")
+        for s in 0..STAGES {
+            for v in 0..3u8 {
+                if only < 9 && only != v.to_u64() { continue }
+                let name = match v { 0 => "story", 1 => "heroic", _ => "iron" }
+                out.push("${sweep_pad("${s + 1}", 6)}${sweep_pad(name, 8)}${sweep_pad("${expected_kit(s, v)}", 5)}${camp_row(jobs, ends, s * 4 + v.to_u32(), 9)}\n")
+            }
+        }
+        return out
+    }
+    if mode == "legend" {
+        // legend N [scale%] [only level]
+        let scale = scale_arg(a, 2)
+        let only = sweep_arg(a, 3, 99)
+        let levels: Vec<u32> = [0, 8, 16, 20, 24, 28, UPGRADES]
+        let base = sweep_arg(a, 4, 0)
+        for l in 0..levels.len() {
+            if only < 99 && only != levels[l].to_u64() { continue }
+            for b in 0..n {
+                let owned = loadout(levels[l], STAGES, b + 1)
+                jobs.push(CampJob { stage: STAGES, variant: Q_LEGEND, build: b, seed: 1000 + base + b * 7, owned, cleared: STAGES, scale, cell: l.to_u32() })
+            }
+        }
+        let ends = std.tasks.par_map_dynamic(jobs, 1, camp_play)
+        out.push("upgrades map        ${CAMP_HEAD}")
+        for l in 0..levels.len() {
+            if only < 99 && only != levels[l].to_u64() { continue }
+            out.push("${sweep_pad("${levels[l]}/${UPGRADES}", 9)}${sweep_pad("all", 11)}${camp_row(jobs, ends, l.to_u32(), 9)}\n")
+            for m in 0..MAP_COUNT { out.push("         ${sweep_pad(sweep_map(m), 11)}${camp_row(jobs, ends, l.to_u32(), m)}\n") }
+            let fell = Vec.filled<u32>(LEGEND_WAVES.to_u64() + 1, 0)
+            for i in 0..jobs.len() { if jobs[i].cell == l.to_u32() && !ends[i].won { fell[ends[i].wave.to_u64()] += 1 } }
+            out.push("         fell on:")
+            for w in 0..fell.len() { if fell[w] > 0 { out.push(" ${w}=${fell[w]}") } }
+            out.push("\n")
+        }
+        return out
+    }
+    if mode == "perks" {
+        // perks N [scale%]: worth of each upgrade, measured by leaving it out
+        let scale = scale_arg(a, 2)
+        for u in 0..=UPGRADES {
+            let owned = if u == UPGRADES { all_upgrades() } else { all_upgrades() ^ (1u64 << u.to_u64()) }
+            for b in 0..n { jobs.push(CampJob { stage: STAGES, variant: Q_LEGEND, build: b, seed: 5000 + b * 7, owned, cleared: STAGES, scale, cell: u }) }
+        }
+        let ends = std.tasks.par_map_dynamic(jobs, 1, camp_play)
+        out.push("without  ${CAMP_HEAD}")
+        out.push("${sweep_pad("none", 9)}${camp_row(jobs, ends, UPGRADES, 9)}\n")
+        for u in 0..UPGRADES { out.push("${sweep_pad("${u}", 9)}${camp_row(jobs, ends, u, 9)}\n") }
+        return out
+    }
+    "unknown mode\n"
+}
+
+priv fn career_job(code: u64) -> Career { run_career(code / 100000, (code % 100000).to_u32()) }
+
+priv fn median(move v: Vec<u32>) -> u32 {
+    if v.len() == 0 { return 0 }
+    v.sort()
+    v[v.len() / 2]
+}
+
+priv fn career_table(ends: Vec<Career>) -> str {
+    let out: str = "${ends.len()} careers\nstage  cleared on play  upgrades owned\n"
+    let n = ends.len().to_u32()
+    for s in 0..STAGES.to_u64() {
+        let p: Vec<u32> = []
+        let k: u32 = 0
+        for c in ends {
+            if c.reached[s] > 0 {
+                p.push(c.reached[s])
+                k += c.kit_at[s]
+            }
+        }
+        let m = p.len().to_u32()
+        out.push("${sweep_pad("${s + 1}", 7)}${sweep_pad("${median(move p)}", 17)}${sweep_avg(k, m)}\n")
+    }
+    out.push("tier  upgrades  first bought  half bought  all bought  plays each\n")
+    for t in 0..ARMORY_TIERS {
+        let first: Vec<u32> = []
+        let half: Vec<u32> = []
+        let all: Vec<u32> = []
+        let size: u32 = 0
+        for c in ends {
+            let p: Vec<u32> = []
+            for u in 0..UPGRADES {
+                if upgrade_def(u).tier == t { p.push(if c.bought[u.to_u64()] > 0 { c.bought[u.to_u64()] } else { 9999 }) }
+            }
+            p.sort()
+            size = p.len().to_u32()
+            first.push(p[0])
+            half.push(p[(p.len() - 1) / 2])
+            all.push(p[p.len() - 1])
+        }
+        // renown of the tier over the renown a play earns around then
+        let cost: u32 = 0
+        for u in 0..UPGRADES { if upgrade_def(u).tier == t { cost += upgrade_def(u).cost } }
+        out.push("${sweep_pad("${t + 1}", 6)}${sweep_pad("${size}", 10)}${sweep_pad("${median(move first)}", 14)}${sweep_pad("${median(move half)}", 13)}${sweep_pad("${median(move all)}", 12)}${cost / size} renown\n")
+    }
+    let plays: Vec<u32> = []
+    let hours: Vec<u32> = []
+    let kit: u32 = 0
+    let wins: u32 = 0
+    let total: u32 = 0
+    let lw: u32 = 0
+    let lt: u32 = 0
+    let ren: u32 = 0
+    let stars: u32 = 0
+    let maxed: u32 = 0
+    for c in ends {
+        plays.push(c.plays)
+        hours.push((c.secs / 360.0).to_u32())
+        kit += c.owned_at_end
+        wins += c.wins
+        total += c.plays
+        lw += c.legend_wins
+        lt += c.legend_tries
+        ren += c.earned
+        stars += career_stars(c)
+        if count_owned(c.owned) == UPGRADES { maxed += 1 }
+    }
+    let h = median(move hours)
+    out.push("maxed ${maxed}/${n}  plays ${median(move plays)}  hours ${h / 10}.${h % 10}  kit at campaign end ${sweep_avg(kit, n)}  win rate ${pct(wins, total)}  renown/play ${ren / std.num.max(1, total)}  stars ${sweep_avg(stars, n)}  legend ${lw}/${lt}\n")
+    out
+}
+
 pub fn main() fails { std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let a = std.os.args()
+        if a.len() > 0 && (a[0] == "stages" || a[0] == "legend" || a[0] == "perks" || a[0] == "career") {
+            std.sys.Stdio.write_out(std.bytes.of_str(camp_main(a)))?
+            return
+        }
         let jobs: Vec<SweepJob> = []
         let runs = a.len() > 0 && a[0] == "runs"
         let n = std.num.max(1, sweep_arg(a, 1, if runs { 12 } else { SWEEP_BUILDS }))

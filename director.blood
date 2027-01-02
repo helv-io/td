@@ -312,19 +312,25 @@ priv fn hinders(g: Game, w: u8) -> bool { g.b.run.weather == w && has(g, B_LANTE
 // ---------- effects on combat ----------
 
 pub fn run_pace(g: Game) -> f32 {
-    let p = run_haste(g.wave) * g.b.run.pace
+    let p = if g.b.q.on { 1.0 } else { run_haste(g.wave) * g.b.run.pace }
     if hinders(g, W_MOON) { p *= 1.15 }
     if g.b.run.weather == W_RAIN { p *= 0.85 }
     p
 }
 
 pub fn run_foe(g: Game, base: FoeDef, x: u8) -> FoeDef {
+    if g.b.q.on { return quest_foe(g, base, x) }
     let f = base
     f.speed *= run_pace(g)
     if !f.boss { f.armor = std.f32.min(0.8, f.armor + run_armor(g.wave)) }
     if hinders(g, W_MOON) { f.hp *= 1.1 }
     if f.fly && hinders(g, W_GALE) { f.speed *= 1.2 }
     if x == 0 { return f }
+    affix_foe(f, x)
+}
+
+priv fn affix_foe(base: FoeDef, x: u8) -> FoeDef {
+    let f = base
     let k = if f.boss { 0.5 } else { 1.0 }
     if !f.boss {
         f.hp *= 1.3
@@ -372,11 +378,16 @@ pub fn run_hit(g: Game, f: Foe, dtype: u8) -> f32 {
 }
 
 pub fn run_crit(mut g: Game) -> bool {
+    if g.b.q.on { return false }
     let p = g.b.run.crit
     chance(mut g.b.run.luck, p)
 }
 
 pub fn run_bounty(mut g: Game, f: Foe, gold: u32) -> u32 {
+    if g.b.q.on {
+        if g.b.run.weather != W_MOON { return gold }
+        return (gold.to_f32() * 1.3 + 0.5).to_u32()
+    }
     g.b.run.score += if f.def.boss { 500 } else if f.affix > 0 { 25 } else { 10 }
     if f.kind == E_CARAVAN {
         let prize = 120 + g.wave * 12
@@ -405,13 +416,14 @@ pub fn mend_lives(mut g: Game) -> u32 {
     let act = g.wave / RUN_ACT + 1
     if g.b.run.mends >= act || g.lives >= g.b.max_lives { return 0 }
     g.b.run.mends = act
+    if g.b.q.on { return if g.b.q.variant == Q_STORY { 3 } else { 2 } }
     if g.b.run.on { 2 } else { 3 }
 }
 
 // ---------- flow ----------
 
 priv fn set_weather(mut g: Game, wave: u32) {
-    let w = if g.b.run.forced < WEATHERS { g.b.run.forced } else { run_weather(g.b.run.seed, wave, g.b.run.depth) }
+    let w = if g.b.run.forced < WEATHERS { g.b.run.forced } else if g.b.q.on { quest_weather(g, wave) } else { run_weather(g.b.run.seed, wave, g.b.run.depth) }
     g.b.run.weather = w
     g.b.run.grip = if w == W_MOON { 2.0 } else { 1.0 }
     refresh_auras(mut g)
@@ -426,6 +438,10 @@ pub fn run_start(mut g: Game) {
 }
 
 pub fn run_begin_wave(mut g: Game) {
+    if g.b.q.on {
+        quest_begin_wave(mut g)
+        return
+    }
     set_weather(mut g, g.wave)
     let raw: f32 = 0.0
     let boss = false
@@ -440,6 +456,10 @@ pub fn run_begin_wave(mut g: Game) {
 }
 
 pub fn run_end_wave(mut g: Game) {
+    if g.b.q.on {
+        quest_end_wave(mut g)
+        return
+    }
     g.b.run.chest = false
     g.b.run.chest_at = -1.0
     g.b.run.score += 100

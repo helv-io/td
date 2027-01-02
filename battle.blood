@@ -54,6 +54,7 @@ pub const EV_LOOT: u8 = 25
 pub const EV_CHEST: u8 = 26
 pub const EV_CARAVAN: u8 = 27
 pub const EV_GATE: u8 = 28
+pub const EV_PERK: u8 = 29
 
 @derive(Copy)
 pub struct Foe {
@@ -99,6 +100,7 @@ pub struct Foe {
     pub free: f32 = 0.0
     pub lane: u8 = 0
     pub affix: u8 = 0
+    pub mark: f32 = 0.0
 }
 
 @derive(Copy)
@@ -146,6 +148,8 @@ pub struct Bolt {
     pub target_uid: u16 = 0
     pub freeze: bool = false
     pub crit: bool = false
+    pub mark: bool = false
+    pub shard: bool = false
 }
 
 @derive(Copy)
@@ -223,6 +227,9 @@ pub struct Battle {
     pub gates: u8
     pub max_lives: u32
     pub run: Run
+    pub q: Quest
+    // soldier slots kept for each tower
+    pub stride: u64
     pub layout: Vec<u8>
     pub preview: Vec<u8>
     pub seq: u32
@@ -254,6 +261,8 @@ pub fn new_battle(on: bool, sandbox: bool, road_x: Vec<f32>, road_y: Vec<f32>, s
         gates: 0,
         max_lives: 20,
         run: new_run(false, 0, 0),
+        q: Quest {},
+        stride: V3_SQUAD,
         layout: [],
         preview: Vec.filled<u8>(V3_FOES.to_u64(), 0),
         seq: 0,
@@ -415,6 +424,7 @@ pub fn v3_mult(def: FoeDef, dtype: u8, pierce: f32, shred: f32) -> f32 {
 
 // Health growth in force for this battle.
 pub fn growth(g: Game, wave: u32) -> f32 {
+    if g.b.q.on { return quest_growth(g, wave) }
     if g.b.run.on { run_growth(wave) } else { v3_growth(wave) }
 }
 
@@ -435,6 +445,7 @@ pub fn v3_wave(map_id: u32, wave: u32) -> Vec<Spawn> {
 }
 
 pub fn plan_wave(g: Game, wave: u32) -> Vec<Spawn> {
+    if g.b.q.on { return quest_wave(g, wave) }
     if g.b.run.on { return run_wave(g, wave) }
     v3_wave(g.b.camp, wave)
 }
@@ -444,12 +455,12 @@ pub fn v3_refresh_preview(mut g: Game) {
     g.b.gates = 0
     g.b.run.elites = 0
     let wave = g.wave + 1
-    if wave > V3_WAVES && !g.endless { return }
+    if wave > v3_last(g) && !g.endless { return }
     for s in plan_wave(g, wave) {
         let k = s.kind.to_u64()
         if k >= g.b.preview.len() { continue }
         if g.b.preview[k] < 250 { g.b.preview[k] += 1 }
-        if s.affix > 0 && g.b.run.elites < 250 { g.b.run.elites += 1 }
+        if s.affix > 0 && s.affix != CHAMP_BIT && g.b.run.elites < 250 { g.b.run.elites += 1 }
         // bit per entrance in use, bit 3 for the sky
         let bit: u8 = if foe_def(s.kind).fly { 8 } else { 1u8 << s.lane }
         g.b.gates = g.b.gates | bit
@@ -572,6 +583,7 @@ priv fn strike(mut g: Game, i: u64, raw: f32, dtype: u8, pierce: f32) -> f32 {
     let f = g.b.foes[i]
     let dmg = raw * v3_mult(f.def, dtype, pierce, f.shred)
     if g.b.run.on { dmg *= run_hit(g, f, dtype) }
+    if g.b.q.on { dmg *= quest_hit(g, f) }
     wound(mut g, i, dmg, dtype, false)
     dmg
 }
@@ -601,7 +613,7 @@ priv fn slay(mut g: Game, i: u64, dmg: f32, dtype: u8) {
     g.b.foes[i].alive = false
     g.kills += 1
     let gold = if f.summoned { f.def.gold / 2 } else { f.def.gold }
-    if f.def.boss && g.wave <= 5 { gold = gold / 2 }
+    if f.def.boss && (if g.b.q.on { q_v(g.b.q, g.wave) <= 5.5 } else { g.wave <= 5 }) { gold = gold / 2 }
     if !f.def.boss && f.kind != E_CARAVAN {
         // carry fractions so the wave's bounty scale pays out exactly
         g.b.owed += gold.to_f32() * g.b.pay
@@ -612,7 +624,7 @@ priv fn slay(mut g: Game, i: u64, dmg: f32, dtype: u8) {
     let tithe: f32 = 0.0
     for k in g.b.keeps {
         if k.alive && k.kind == T_BANNER && k.level == 4 {
-            let def = keep_def(k.kind, k.level)
+            let def = quest_def(g, k.kind, k.level)
             if within(k.x, k.y, f.x, f.y, def.range) { tithe = std.f32.max(tithe, def.tithe) }
         }
     }
@@ -629,6 +641,7 @@ priv fn slay(mut g: Game, i: u64, dmg: f32, dtype: u8) {
         for j in 0..g.b.foes.len() { g.b.foes[j].escort = false }
         g.shake = 0.04
     }
+    if g.b.q.on { quest_slain(mut g, f) }
 }
 
 // Fire and siege finish off bones lying in the blast.
@@ -660,7 +673,7 @@ priv fn hold(mut g: Game, i: u64, t: f32, frozen: bool) {
 
 pub fn keep_range(k: Keep) -> f32 {
     let def = keep_def(k.kind, k.level)
-    if k.kind == T_BANNER || k.kind == T_BARRACKS { def.range } else { def.range * (1.0 + k.reach) }
+    if k.kind == T_BARRACKS || (k.kind == T_BANNER && k.reach == 0.0) { def.range } else { def.range * (1.0 + k.reach) }
 }
 
 priv fn refresh_auras(mut g: Game) {
@@ -672,7 +685,7 @@ priv fn refresh_auras(mut g: Game) {
         if g.b.keeps[i].kind != T_BANNER {
             for k in g.b.keeps {
                 if !k.alive || k.kind != T_BANNER { continue }
-                let def = keep_def(k.kind, k.level)
+                let def = quest_def(g, k.kind, k.level)
                 if !within(k.x, k.y, g.b.keeps[i].x, g.b.keeps[i].y, def.range) { continue }
                 // the strongest banner counts in full, others add a third
                 buff = std.f32.max(buff, def.buff) + std.f32.min(buff, def.buff) * 0.33
@@ -683,13 +696,14 @@ priv fn refresh_auras(mut g: Game) {
         g.b.keeps[i].buff = std.f32.min(buff, 0.75)
         g.b.keeps[i].haste = std.f32.min(haste, 0.4)
         g.b.keeps[i].reach = reach
+        if g.b.keeps[i].kind == T_BANNER && perk(g, U_DRUMS) { g.b.keeps[i].reach = 0.3 }
         if g.b.run.on { run_aura(mut g, i, buff > 0.0) }
     }
 }
 
 // Stats of a built keep, including anything the run has granted it.
 pub fn stats_of(g: Game, k: Keep) -> KeepDef {
-    let def = keep_def(k.kind, k.level)
+    let def = quest_def(g, k.kind, k.level)
     if g.b.run.on && k.kind == T_BARRACKS {
         let m = run_might(g, k)
         return KeepDef { hp: def.hp * m, heal: def.heal * m, ..def }
@@ -707,6 +721,9 @@ pub fn v3_allowed(g: Game, kind: u8) -> bool {
 }
 
 pub fn v3_can_spec(g: Game) -> bool { !g.b.run.on || g.b.run.specs }
+
+// Endless runs let veterans train past their specialization.
+pub fn v3_trains(g: Game) -> bool { g.b.run.on && !g.b.q.on }
 
 priv fn might(g: Game, k: Keep) -> f32 {
     if g.b.run.on { (1.0 + k.buff) * run_might(g, k) } else { 1.0 + k.buff }
@@ -759,7 +776,7 @@ priv fn selected(g: Game) -> i32 {
 // branch 0 raises a shared tier; 1 or 2 commits to a specialization for good
 pub fn v3_upgrade(mut g: Game, i: u64, branch: u8) -> bool {
     let k = g.b.keeps[i]
-    if k.level >= 3 && branch == 0 && g.b.run.on {
+    if k.level >= 3 && branch == 0 && v3_trains(g) {
         // endless runs let veterans keep training past their specialization
         let price = rank_cost(g, k)
         if g.gold < price {
@@ -773,7 +790,7 @@ pub fn v3_upgrade(mut g: Game, i: u64, branch: u8) -> bool {
         push_sfx(mut g, SFX_UPGRADE)
         return true
     }
-    let next: u8 = if k.level < 2 && branch == 0 { k.level + 1 } else if k.level == 2 && (branch == 1 || branch == 2) && v3_can_spec(g) { 2 + branch } else { 0 }
+    let next: u8 = if k.level < 2 && branch == 0 { k.level + 1 } else if k.level == 2 && (branch == 1 || branch == 2) && v3_spec_ok(g, k.kind, branch) { 2 + branch } else { 0 }
     let cost = v3_cost(g, k.kind, next)
     if next == 0 || g.gold < cost {
         push_sfx(mut g, SFX_INVALID)
@@ -792,8 +809,8 @@ pub fn v3_upgrade(mut g: Game, i: u64, branch: u8) -> bool {
 priv fn v3_sell(mut g: Game, i: u64) {
     g.gold += g.b.keeps[i].invested * 70 / 100
     g.b.keeps[i].alive = false
-    for s in 0..V3_SQUAD {
-        let si = i * V3_SQUAD + s
+    for s in 0..g.b.stride {
+        let si = i * g.b.stride + s
         disengage(mut g, si)
         g.b.squad[si] = Soldier {}
     }
@@ -804,6 +821,10 @@ priv fn v3_sell(mut g: Game, i: u64) {
 
 priv fn disable(mut g: Game, i: u64, t: f32) {
     if g.b.ward > 0.0 || !g.b.keeps[i].alive { return }
+    if g.b.keeps[i].buff > 0.0 && perk(g, U_DRUMS) {
+        emit(mut g, EV_PERK, 5, g.b.keeps[i].x, g.b.keeps[i].y, 0.0, 0.0, 0.0)
+        return
+    }
     g.b.keeps[i].off = t
     g.b.keeps[i].burst = 0
 }
@@ -843,6 +864,10 @@ pub fn v3_pick(g: Game, k: Keep, def: KeepDef, skip: i32, skip2: i32) -> i32 {
 }
 
 priv fn launch(mut g: Game, i: u64, def: KeepDef, target: i32, freeze: bool) {
+    launch_as(mut g, i, def, target, freeze, false)
+}
+
+priv fn launch_as(mut g: Game, i: u64, def: KeepDef, target: i32, freeze: bool, mark: bool) {
     let k = g.b.keeps[i]
     let ti = target.to_u64()
     let f = g.b.foes[ti]
@@ -862,7 +887,7 @@ priv fn launch(mut g: Game, i: u64, def: KeepDef, target: i32, freeze: bool) {
         if g.b.bolts[b].alive { continue }
         let uid = next_uid(mut g)
         let scaled = KeepDef { burn: def.burn * power, venom: def.venom * power, zone_dps: def.zone_dps * power, ..def }
-        g.b.bolts[b] = Bolt { alive: true, uid, kind: k.kind, level: k.level, def: scaled, dmg, sx: k.x, sy: k.y, tx, ty, dur, target, target_uid: f.uid, freeze, crit }
+        g.b.bolts[b] = Bolt { alive: true, uid, kind: k.kind, level: k.level, def: scaled, dmg, sx: k.x, sy: k.y, tx, ty, dur, target, target_uid: f.uid, freeze, crit, mark }
         if !def.lob { g.b.foes[ti].incoming += dmg * v3_mult(f.def, def.dtype, def.pierce, f.shred) }
         return
     }
@@ -888,6 +913,7 @@ priv fn zap(mut g: Game, i: u64, def: KeepDef, first: i32) {
         let lift = if g.b.foes[ci].def.fly { 1.0 } else { 0.0 }
         emit(mut g, EV_ZAP, n, fx, fy, x, y, lift)
         hit.push(cur)
+        if def.slow > 0.0 { chill(mut g, ci, def.slow, def.slow_t) }
         let _ = strike(mut g, ci, dmg, def.dtype, def.pierce)
         dmg *= 0.82
         fx = x
@@ -914,19 +940,21 @@ priv fn fire_keep(mut g: Game, i: u64, def: KeepDef) -> bool {
     g.b.keeps[i].angle = std.f32.atan2(f.y - k.y, f.x - k.x)
     g.b.keeps[i].shots += 1
     emit(mut g, EV_FIRE, k.kind * 5 + k.level, k.x, k.y, f.x, f.y, i.to_f32())
+    let mark = g.b.q.on && quest_fire(mut g, i)
     if def.chain > 0 {
         zap(mut g, i, def, first)
         push_sfx(mut g, SFX_FROST)
         return true
     }
     let freeze = def.freeze > 0 && g.b.keeps[i].shots % def.freeze.to_u32() == 0
-    launch(mut g, i, def, first, freeze)
+    launch_as(mut g, i, def, first, freeze, mark)
     if def.volley > 1 {
         let second = v3_pick(g, k, def, first, -1)
         launch(mut g, i, def, if second >= 0 { second } else { first }, false)
         if def.volley > 2 {
             let third = if second >= 0 { v3_pick(g, k, def, first, second) } else { -1 }
             launch(mut g, i, def, if third >= 0 { third } else { first }, false)
+            if def.volley > 3 { launch(mut g, i, def, first, false) }
         }
     }
     push_sfx(mut g, match k.kind {
@@ -948,7 +976,7 @@ priv fn tick_keeps(mut g: Game, dt: f32) {
             continue
         }
         if k.kind == T_BARRACKS { continue }
-        let def = keep_def(k.kind, k.level)
+        let def = quest_def(g, k.kind, k.level)
         if k.burst > 0 {
             g.b.keeps[i].burst_t -= dt
             if g.b.keeps[i].burst_t <= 0.0 {
@@ -1005,6 +1033,7 @@ priv fn land(mut g: Game, b: Bolt, i: u64, share: f32) {
     if def.stun > 0.0 { hold(mut g, i, def.stun, false) }
     if b.freeze { hold(mut g, i, 1.6, true) }
     let dmg = strike(mut g, i, raw, def.dtype, def.pierce)
+    if g.b.q.on { quest_land(mut g, b, i, raw) }
     if b.crit && i.to_i32() == b.target { emit(mut g, EV_CRIT, 0, f.x, f.y, if f.def.fly { 1.0 } else { 0.0 }, 0.0, dmg) }
     if !def.lob && def.splash <= 0.0 {
         emit(mut g, if blocked { EV_BLOCK } else { EV_HIT }, b.kind * 5 + b.level, f.x, f.y, b.sx, b.sy, if f.def.fly { -dmg - 1.0 } else { dmg })
@@ -1044,7 +1073,7 @@ priv fn tick_bolts(mut g: Game, dt: f32) {
         if b.def.splash > 0.0 {
             let code = b.kind * 5 + b.level
             emit(mut g, if b.freeze { EV_FREEZE } else { EV_BLAST }, code, done.tx, done.ty, 0.0, 0.0, b.def.splash)
-            if b.def.lob && b.kind == T_CATAPULT { push_sfx(mut g, SFX_BOOM) }
+            if b.def.lob && b.kind == T_CATAPULT && !b.shard { push_sfx(mut g, SFX_BOOM) }
             for i in 0..g.b.foes.len() {
                 let f = g.b.foes[i]
                 if !f.alive || !within(done.tx, done.ty, f.x, f.y, b.def.splash + (if f.def.heavy { 14.0 } else { 0.0 })) { continue }
@@ -1057,6 +1086,7 @@ priv fn tick_bolts(mut g: Game, dt: f32) {
                 land(mut g, done, i, if edge < 0.5 || (live && i == ti) { 1.0 } else { 0.7 })
             }
             if b.def.zone > 0 { add_zone(mut g, b.def, done.tx, done.ty) }
+            if g.b.q.on { quest_scatter(mut g, done) }
         } else if live {
             land(mut g, done, ti, 1.0)
         }
@@ -1114,7 +1144,7 @@ pub fn v3_rally(mut g: Game, i: u64, x: f32, y: f32) -> bool {
     }
     g.b.keeps[i].lane = n.0
     set_rally(mut g, i, n.1)
-    for s in 0..V3_SQUAD { disengage(mut g, i * V3_SQUAD + s) }
+    for s in 0..g.b.stride { disengage(mut g, i * g.b.stride + s) }
     push_sfx(mut g, SFX_CLICK)
     true
 }
@@ -1123,11 +1153,13 @@ priv fn post(g: Game, k: Keep, slot: u8) -> (f32, f32) {
     let along = match slot {
         0 => -12.0,
         1 => 10.0,
+        3 => -14.0,
         _ => 12.0,
     }
     let side = match slot {
-        0 => 0.0,
+        0 => if g.b.stride > V3_SQUAD && perk(g, U_RECRUIT) { 12.0 } else { 0.0 },
         1 => 13.0,
+        3 => -12.0,
         _ => -13.0,
     }
     let p = lane_at(g.b, k.lane, k.rally_d + along)
@@ -1139,8 +1171,8 @@ priv fn post(g: Game, k: Keep, slot: u8) -> (f32, f32) {
 priv fn muster(mut g: Game, i: u64) {
     let k = g.b.keeps[i]
     let def = stats_of(g, k)
-    for s in 0..V3_SQUAD {
-        let si = i * V3_SQUAD + s
+    for s in 0..squad_size(g) {
+        let si = i * g.b.stride + s
         if g.b.squad[si].used && g.b.squad[si].alive {
             g.b.squad[si].max_hp = def.hp
             g.b.squad[si].hp = def.hp
@@ -1165,7 +1197,7 @@ priv fn hurt_soldier(mut g: Game, si: u64, raw: f32) {
     let s = g.b.squad[si]
     if !s.alive { return }
     let k = g.b.keeps[s.keep.to_u64()]
-    let def = keep_def(k.kind, k.level)
+    let def = quest_def(g, k.kind, k.level)
     g.b.squad[si].hp -= raw * (1.0 - def.armor)
     if g.b.squad[si].hp <= 0.0 {
         disengage(mut g, si)
@@ -1340,6 +1372,10 @@ priv fn begin(mut g: Game, i: u64, ability: u8, t: f32, aim: i32) {
     g.b.foes[i].swing = 0.0
 }
 
+priv fn raise_mul(g: Game, f: Foe) -> f32 {
+    if f.affix == CHAMP_BIT { growth(g, g.wave) * g.b.q.hp } else { f.mul }
+}
+
 priv fn summon(mut g: Game, kind: u8, mul: f32, d: f32, lane: u8) {
     let n = spawn_on(mut g, kind, mul, std.f32.max(0.0, d), lane, 0)
     if n < 0 { return }
@@ -1371,12 +1407,12 @@ priv fn unleash(mut g: Game, i: u64) {
                 let gr = g.b.graves[j]
                 if raised < 3 && gr.t > 0.0 && within(f.x, f.y, gr.x, gr.y, 130.0) {
                     g.b.graves[j].t = 0.0
-                    summon(mut g, E_SKELETON, f.mul, gr.dist, gr.lane)
+                    summon(mut g, E_SKELETON, raise_mul(g, f), gr.dist, gr.lane)
                     raised += 1
                 }
             }
             while raised < 2 {
-                summon(mut g, E_SKELETON, f.mul, f.dist + 22.0 - raised.to_f32() * 44.0, f.lane)
+                summon(mut g, E_SKELETON, raise_mul(g, f), f.dist + 22.0 - raised.to_f32() * 44.0, f.lane)
                 raised += 1
             }
         },
@@ -1501,6 +1537,7 @@ priv fn tick_foes(mut g: Game, dt: f32) {
             if g.b.foes[i].shred_t <= 0.0 { g.b.foes[i].shred = 0.0 }
         }
         if g.b.foes[i].haste > 0.0 { g.b.foes[i].haste -= dt }
+        if g.b.foes[i].mark > 0.0 { g.b.foes[i].mark -= dt }
         if g.b.foes[i].free > 0.0 { g.b.foes[i].free -= dt }
         let f = g.b.foes[i]
         if f.burn_t > 0.0 {
@@ -1592,7 +1629,7 @@ pub fn v3_living(g: Game) -> u32 {
 
 pub fn v3_start_wave(mut g: Game, early: bool) {
     if g.phase != PHASE_PLAY || g.wave_active { return }
-    if g.wave >= V3_WAVES && !g.endless { return }
+    if g.wave >= v3_last(g) && !g.endless { return }
     // an open boon offer holds the next wave
     if g.b.run.offer.len() > 0 { return }
     if early && g.wave > 0 && g.countdown > 0.5 { earn(mut g, (g.countdown * 2.0).to_u32()) }
@@ -1646,12 +1683,12 @@ priv fn tick_wave(mut g: Game, dt: f32) {
                 emit(mut g, EV_COIN, 0, k.x, k.y, 0.0, 0.0, pay.to_f32())
             }
         }
-        if g.wave >= V3_WAVES && !g.endless {
+        if g.wave >= v3_last(g) && !g.endless {
             g.phase = PHASE_WIN
             push_sfx(mut g, SFX_WIN)
         } else {
             g.countdown = V3_BREAK
-            earn(mut g, v3_clear_bonus(g.wave))
+            earn(mut g, if g.b.q.on { quest_bonus(g) } else { v3_clear_bonus(g.wave) })
             if g.b.run.on { run_end_wave(mut g) }
         }
     }
@@ -1668,6 +1705,7 @@ pub fn v3_tick(mut g: Game, dt: f32) {
     }
     tick_wave(mut g, dt)
     if g.b.run.on { run_tick(mut g, dt) }
+    if g.b.q.on { quest_tick(mut g, dt) }
     tick_foes(mut g, dt)
     if g.phase != PHASE_PLAY { return }
     tick_squad(mut g, dt)
@@ -1677,11 +1715,18 @@ pub fn v3_tick(mut g: Game, dt: f32) {
 }
 
 pub fn v3_meteor(mut g: Game) {
-    if g.phase != PHASE_PLAY || g.gold < 45 {
-        push_sfx(mut g, SFX_INVALID)
-        return
+    if g.b.q.on {
+        if g.phase != PHASE_PLAY || !quest_meteor(mut g, g.pointer_x, g.pointer_y) {
+            push_sfx(mut g, SFX_INVALID)
+            return
+        }
+    } else {
+        if g.phase != PHASE_PLAY || g.gold < 45 {
+            push_sfx(mut g, SFX_INVALID)
+            return
+        }
+        g.gold -= 45
     }
-    g.gold -= 45
     let x = g.pointer_x
     let y = g.pointer_y
     let scale = growth(g, g.wave)
@@ -1716,13 +1761,15 @@ pub fn v3_meteor(mut g: Game) {
 // Guard mends a few lives once in five waves, never past the starting count,
 // and cannot be stacked while its ward holds.
 pub fn v3_guard(mut g: Game) {
-    if g.phase != PHASE_PLAY || g.gold < 35 || g.b.ward > 0.0 {
+    let cost = guard_cost(g)
+    if g.phase != PHASE_PLAY || g.gold < cost || g.b.ward > 0.0 || g.b.q.aegis_t > 0.0 {
         push_sfx(mut g, SFX_INVALID)
         return
     }
-    g.gold -= 35
+    g.gold -= cost
     g.lives = std.num.min(g.b.max_lives, g.lives + mend_lives(mut g))
     g.b.ward = 10.0
+    if perk(g, U_AEGIS) { quest_guard(mut g) }
     for i in 0..g.b.keeps.len() { g.b.keeps[i].off = 0.0 }
     for si in 0..g.b.squad.len() {
         if g.b.squad[si].alive { g.b.squad[si].hp = g.b.squad[si].max_hp }
@@ -1778,6 +1825,16 @@ pub fn v3_action(mut g: Game, act: u32, arg: i32) -> bool {
         17 => {
             let _ = run_open_chest(mut g)
         },
+        18 => {
+            // low thirty bits of the armory upgrades owned
+            if arg >= 0 { quest_load(mut g, (g.b.q.owned & (all_upgrades() ^ 0x3FFFFFFFu64)) | arg.to_u64(), g.b.q.cleared) }
+        },
+        19 => {
+            if arg >= 0 { quest_load(mut g, (g.b.q.owned & 0x3FFFFFFFu64) | (arg.to_u64() << 30), g.b.q.cleared) }
+        },
+        26 => {
+            if arg >= 0 { quest_load(mut g, g.b.q.owned, arg.to_u32()) }
+        },
         20 => {
             if g.b.sandbox && arg > 0 { g.gold = arg.to_u32() }
         },
@@ -1808,6 +1865,20 @@ pub fn v3_action(mut g: Game, act: u32, arg: i32) -> bool {
         24 => {
             // sandbox: let the balance commander play arg waves
             if g.b.sandbox && arg > 0 { autoplay(mut g, arg.to_u32()) }
+        },
+        27 => {
+            // sandbox: end the battle now, won when arg > 0 with that many lives
+            if g.b.sandbox && g.phase == PHASE_PLAY {
+                if arg > 0 {
+                    g.wave = v3_last(g)
+                    g.wave_active = false
+                    g.lives = std.num.min(arg.to_u32(), g.b.max_lives)
+                    g.phase = PHASE_WIN
+                } else {
+                    g.lives = 0
+                    g.phase = PHASE_LOSE
+                }
+            }
         },
         25 => {
             if g.b.sandbox && g.b.run.on { run_debug(mut g, arg) }

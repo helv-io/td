@@ -163,6 +163,7 @@ pub fn make_wave(wave: u32, difficulty: u32) -> Vec<Spawn> {
 }
 
 pub fn new_game(map_id: u32, difficulty: u32, seed: u64) -> Game {
+    if is_quest(map_id) { return new_quest(map_id, difficulty, seed) }
     if map_id >= GEN_MAP && map_id < LEGACY_MAP {
         let depth = map_id - GEN_MAP
         return new_run_game(generate(seed, gen_opts(depth)), difficulty)
@@ -734,6 +735,12 @@ pub fn action_game(mut g: Game, act: u32, arg: i32) {
             push_sfx(mut g, SFX_CLICK)
         },
         8 => {
+            if g.b.q.on {
+                let q = g.b.q
+                g = new_quest(quest_id(q.stage, q.variant), if g.b.sandbox { 8 } else { 0 }, q.seed)
+                quest_load(mut g, q.owned, q.cleared)
+                return
+            }
             let map_id = g.map_id
             let difficulty = (if g.endless { g.difficulty | 4 } else { g.difficulty }) | (if g.b.sandbox { 8 } else { 0 })
             g = new_game(map_id, difficulty, if g.b.run.on { g.b.run.seed } else { 11 })

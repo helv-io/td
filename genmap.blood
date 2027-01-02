@@ -73,6 +73,8 @@ pub struct GenOpts {
     pub flyers: f32 = 0.7
     pub plots: u32 = 15
     pub steps: i32 = 13
+    // 0 lets the seed choose the biome, otherwise biome + 1
+    pub look: u8 = 0
 }
 
 pub fn gen_opts(depth: u32) -> GenOpts {
@@ -879,6 +881,7 @@ priv fn prop_clear(m: GenMap, roads: [f32], water: [f32], p: Prop, wet_ok: bool)
 
 priv fn tree_for(mut d: Dice, biome: u8) -> u8 {
     let r = below(mut d, 10)
+    if biome == 3 { return match r { 0 | 1 | 2 | 3 => P_PINE, 4 | 5 | 6 | 7 => P_PINE2, 8 => P_BIRCH, _ => P_OAK } }
     if biome == 1 {
         return match r { 0 | 1 | 2 => P_MAPLE, 3 | 4 => P_BIRCH, 5 | 6 => P_PINE, 7 => P_PINE2, 8 => P_OAK, _ => P_GROVE }
     }
@@ -998,7 +1001,7 @@ priv fn dress(mut m: GenMap, mut d: Dice, roads: [f32], water: [f32]) {
         }
     }
     // copses and outcrops in the larger clearings, then small scatter
-    let big: Vec<u8> = [if m.biome == 2 { P_PINES } else { P_COPSE }, P_MOSSROCKS, P_OAK, P_CRAG, P_OAK]
+    let big: Vec<u8> = [if m.biome >= 2 { P_PINES } else { P_COPSE }, P_MOSSROCKS, P_OAK, P_CRAG, P_OAK]
     for k in big {
         let kind = if k == P_OAK { tree_for(mut d, m.biome) } else { k }
         if k == P_CRAG && chance(mut d, 0.5) { continue }
@@ -1063,7 +1066,7 @@ priv fn dress(mut m: GenMap, mut d: Dice, roads: [f32], water: [f32]) {
             if outside(px, py) < 20.0 && chance(mut d, 0.3) { continue }
             if t == TER_CLIFF && py > 20.0 && chance(mut d, 0.7) { continue }
             let kind = tree_for(mut d, m.biome)
-            if (py < -60.0 || py > 800.0) && chance(mut d, 0.18) { kind = if m.biome == 2 || chance(mut d, 0.3) { P_PINES } else { P_COPSE } }
+            if (py < -60.0 || py > 800.0) && chance(mut d, 0.18) { kind = if m.biome >= 2 || chance(mut d, 0.3) { P_PINES } else { P_COPSE } }
             let p = Prop { kind, x: px, y: py, s: between(mut d, 0.9, 1.35) }
             if py > 0.0 && py < 900.0 {
                 if prop_hides(p, roads) || in_castle(m, px, py, 30.0) || near_lair(m, px, py, 30.0) { continue }
@@ -1105,6 +1108,7 @@ priv fn attempt(seed: u64, o: GenOpts, k: u32) -> GenMap {
     let d = dice(seed, 11, k.to_u64() + o.depth.to_u64() * 1000)
     let look = dice(seed, 12, 0)
     m.biome = below(mut look, 3).to_u8()
+    if o.look > 0 { m.biome = o.look - 1 }
     // features are rolled once per seed so retries keep the same character
     let two = chance(mut look, o.entrances)
     let three = two && chance(mut look, o.third)

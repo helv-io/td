@@ -1,0 +1,258 @@
+namespace td
+
+// Simulated careers through the campaign. A player fights the next stage,
+// falls back to replays and challenges after a defeat, and spends renown in
+// the armory between battles. sweep.blood reports the pacing.
+
+pub const SWEEP_BUILDS: u64 = 36
+
+// Build orders, one digit per tower: 0 archer, 1 catapult, 2 mage,
+// 3 ballista, 4 war banner, 5 barracks, 6 alchemist.
+pub fn sweep_mix(i: u64) -> Vec<u8> {
+    let code: str = match i % SWEEP_BUILDS {
+        0 => "052136042315",
+        1 => "025310624310",
+        2 => "501263021356",
+        3 => "352061342013",
+        4 => "205613034210",
+        5 => "015230263410",
+        6 => "052313613250",
+        7 => "025234123531",
+        8 => "502031226435",
+        9 => "012635634310",
+        10 => "250534162630",
+        11 => "051123621323",
+        12 => "201350622303",
+        13 => "023015602452",
+        14 => "523012463026",
+        15 => "102035631312",
+        16 => "205034123301",
+        17 => "035021611303",
+        18 => "503621362210",
+        19 => "062031503216",
+        20 => "251032056021",
+        21 => "302014560232",
+        22 => "052031650321",
+        23 => "502231135300",
+        24 => "250132334521",
+        25 => "051231645002",
+        26 => "201635003321",
+        27 => "352304162015",
+        28 => "023215665032",
+        29 => "102035622451",
+        30 => "035621260121",
+        31 => "062135002316",
+        32 => "251033626512",
+        33 => "302210104156",
+        34 => "052310642236",
+        35 => "025031634622",
+        _ => "0521360423",
+    }
+    let out: Vec<u8> = []
+    for j in 0..code.len() { out.push(code.byte(j) - 48) }
+    out
+}
+
+pub fn sweep_bias(i: u64) -> f32 {
+    let all: Vec<f32> = [1.0, 0.85, 1.2, 1.0, 0.9, 1.1, 1.25, 0.8, 1.0, 0.85, 1.2, 1.0, 0.9, 1.1, 1.25, 0.8, 1.0, 0.85, 1.2, 1.0, 0.9, 1.1, 1.25, 0.8, 1.0, 0.85, 1.2, 1.0, 0.9, 1.1, 1.25, 0.8, 1.0, 0.85, 1.2, 1.0]
+    all[i % SWEEP_BUILDS]
+}
+
+pub fn sweep_commander(g: Game, build: u64, smart: bool) -> Commander {
+    let base = sweep_mix(build)
+    let mix: Vec<u8> = []
+    // a sound plan in the campaign always raises one War Banner
+    let add = g.b.q.on && !base.contains(T_BANNER)
+    for i in 0..base.len() {
+        if add && i == 6 { mix.push(T_BANNER) }
+        mix.push(base[i])
+    }
+    let c = commander(g, move mix, 18)
+    c.bias = sweep_bias(build)
+    if !smart { c.branch = (build % 3).to_u8() }
+    c
+}
+
+// ---------- armory ----------
+
+pub fn can_buy(owned: u64, cleared: u32, stars: u32, u: u32) -> bool {
+    if u >= UPGRADES || owns_up(owned, u) { return false }
+    let d = upgrade_def(u)
+    if stars < tier_stars(d.tier) { return false }
+    d.tower >= V3_TOWERS || (towers_after(cleared) & (1u32 << d.tower.to_u32())) != 0
+}
+
+// A roster of `n` upgrades, bought tier by tier in an order set by `seed`.
+// Only upgrades whose tower is earned by `cleared` are taken.
+pub fn loadout(n: u32, cleared: u32, seed: u64) -> u64 {
+    let d = dice(seed, 50, 0)
+    let owned: u64 = 0
+    for _ in 0..n {
+        let best: i32 = -1
+        let top: f32 = 1.0e9
+        for u in 0..UPGRADES {
+            if !can_buy(owned, cleared, 999, u) { continue }
+            let s = upgrade_def(u).tier.to_f32() + unit(mut d) * 1.2
+            if s < top {
+                top = s
+                best = u.to_i32()
+            }
+        }
+        if best < 0 { break }
+        owned = owned | (1u64 << best.to_u64())
+    }
+    owned
+}
+
+pub fn count_owned(owned: u64) -> u32 {
+    std.u32.popcount((owned & 0xFFFFFFFFu64).to_u32()) + std.u32.popcount((owned >> 32).to_u32())
+}
+
+// Upgrades a typical player owns on first reaching `stage`.
+pub fn expected_kit(stage: u32, variant: u8) -> u32 {
+    let n = stage_kit(stage)
+    if variant == Q_STORY { n } else { n + 5 }
+}
+
+// ---------- career ----------
+
+pub struct Career {
+    pub seed: u64
+    pub owned: u64
+    pub renown: u32
+    pub earned: u32
+    pub cleared: u32
+    pub stars: Vec<u32>
+    pub trials: Vec<bool>
+    pub plays: u32
+    pub wins: u32
+    pub secs: f32
+    pub fails: u32
+    pub legend_wins: u32
+    pub legend_tries: u32
+    // play on which each upgrade was bought and each stage first cleared
+    pub bought: Vec<u32>
+    pub reached: Vec<u32>
+    pub kit_at: Vec<u32>
+    pub owned_at_end: u32
+}
+
+pub fn new_career(seed: u64) -> Career {
+    Career {
+        seed, owned: 0, renown: 0, earned: 0, cleared: 0, stars: Vec.filled<u32>(STAGES.to_u64(), 0),
+        trials: Vec.filled<bool>(STAGES.to_u64() * 2, false), plays: 0, wins: 0, secs: 0.0, fails: 0,
+        legend_wins: 0, legend_tries: 0, bought: Vec.filled<u32>(UPGRADES.to_u64(), 0),
+        reached: Vec.filled<u32>(STAGES.to_u64(), 0), kit_at: Vec.filled<u32>(STAGES.to_u64(), 0), owned_at_end: 0,
+    }
+}
+
+pub fn career_stars(c: Career) -> u32 {
+    let n: u32 = 0
+    for s in c.stars { n += s }
+    for t in c.trials { if t { n += 1 } }
+    n
+}
+
+// Spends renown on whatever is affordable, favouring cheaper upgrades.
+priv fn shop(mut c: Career, mut d: Dice) {
+    let stars = career_stars(c)
+    while true {
+        let best: i32 = -1
+        let top: f32 = 1.0e9
+        for u in 0..UPGRADES {
+            if !can_buy(c.owned, c.cleared, stars, u) { continue }
+            let def = upgrade_def(u)
+            if def.cost > c.renown { continue }
+            let s = def.cost.to_f32() * between(mut d, 0.7, 1.4)
+            if s < top {
+                top = s
+                best = u.to_i32()
+            }
+        }
+        if best < 0 { return }
+        let u = best.to_u32()
+        c.renown -= upgrade_def(u).cost
+        c.owned = c.owned | (1u64 << u.to_u64())
+        c.bought[u.to_u64()] = c.plays
+    }
+}
+
+// Picks the next battle as (stage, variant).
+priv fn next_battle(c: Career, mut d: Dice) -> (u32, u8) {
+    let done = c.cleared >= STAGES
+    // open challenges and missing stars on the stages behind
+    let open: Vec<u32> = []
+    let from = if done || c.cleared < 5 { 0 } else { c.cleared - 5 }
+    for s in from..c.cleared {
+        if c.stars[s.to_u64()] < 3 { open.push(s * 4) }
+        if !c.trials[s.to_u64() * 2] { open.push(s * 4 + 1) }
+        if !c.trials[s.to_u64() * 2 + 1] { open.push(s * 4 + 2) }
+    }
+    if !done {
+        let detour = c.cleared > 0 && ((c.fails > 0 && chance(mut d, 0.6)) || (c.cleared >= 3 && chance(mut d, 0.15)))
+        if !detour { return (c.cleared, Q_STORY) }
+        if open.len() > 0 && chance(mut d, 0.7) {
+            let p = open[below(mut d, open.len())]
+            return (p / 4, (p % 4).to_u8())
+        }
+        return (c.cleared - 1 - below(mut d, std.num.min(c.cleared, 3).to_u64()).to_u32(), Q_STORY)
+    }
+    let r = unit(mut d)
+    if open.len() > 0 && r < 0.55 {
+        let p = open[below(mut d, open.len())]
+        return (p / 4, (p % 4).to_u8())
+    }
+    if r < 0.8 { return (STAGES, Q_LEGEND) }
+    (STAGES - 1 - below(mut d, 4).to_u32(), Q_STORY)
+}
+
+pub fn career_step(mut c: Career) {
+    let d = dice(c.seed, 51, c.plays.to_u64())
+    let pick = next_battle(c, mut d)
+    let stage = pick.0
+    let variant = pick.1
+    let g = new_quest(quest_id(stage, variant), 1, c.seed * 1000 + c.plays.to_u64())
+    quest_load(mut g, c.owned, c.cleared)
+    let cmd = sweep_commander(g, below(mut d, SWEEP_BUILDS), true)
+    let last = v3_last(g)
+    play_out(mut g, mut cmd, last)
+    let won = g.phase == PHASE_WIN
+    c.plays += 1
+    // the commander skips most of each break; a player takes longer
+    c.secs += g.time + waves_cleared(g).to_f32() * 8.0 + 20.0
+    let gain = play_renown(stage, variant, waves_cleared(g), won)
+    let si = stage.to_u64()
+    if variant == Q_LEGEND {
+        c.legend_tries += 1
+        if won { c.legend_wins += 1 }
+    } else if won && variant == Q_STORY {
+        let st = quest_stars(g.lives, g.b.max_lives)
+        let first = c.stars[si] == 0
+        let more = if st > c.stars[si] { st - c.stars[si] } else { 0 }
+        gain += first_renown(stage, variant, first, more)
+        c.stars[si] += more
+        if first {
+            c.kit_at[si] = count_owned(c.owned)
+            c.reached[si] = c.plays
+            c.cleared = stage + 1
+            c.fails = 0
+            if c.cleared == STAGES { c.owned_at_end = count_owned(c.owned) }
+        }
+    } else if won {
+        let ti = si * 2 + variant.to_u64() - 1
+        gain += first_renown(stage, variant, !c.trials[ti], 0)
+        c.trials[ti] = true
+    } else if variant == Q_STORY && stage == c.cleared {
+        c.fails += 1
+    }
+    if won { c.wins += 1 }
+    c.renown += gain
+    c.earned += gain
+    shop(mut c, mut d)
+}
+
+pub fn run_career(seed: u64, limit: u32) -> Career {
+    let c = new_career(seed)
+    while c.plays < limit && count_owned(c.owned) < UPGRADES { career_step(mut c) }
+    c
+}

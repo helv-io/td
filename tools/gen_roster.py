@@ -9,6 +9,7 @@ import json, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kitdefs  # noqa: E402
+import campdefs  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -397,7 +398,8 @@ def render_js():
     return "\n".join(lines)
 
 
-OUTPUTS = {"roster.blood": render_blood, "web/roster.js": render_js}
+OUTPUTS = {"roster.blood": render_blood, "web/roster.js": render_js,
+           "camp_defs.blood": campdefs.render_blood, "web/campdefs.js": campdefs.render_js}
 
 if __name__ == "__main__":
     for path, fn in OUTPUTS.items():
