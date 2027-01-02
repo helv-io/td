@@ -1,5 +1,5 @@
 // Keeps the game playable offline.
-const VERSION = "td-v3.1.0";
+const VERSION = "td-v3.2.0";
 const CACHE = `td-cache-${VERSION}`;
 // Audio outlives releases: each file's address carries a hash of its content.
 const AUDIO = "td-audio";
@@ -14,35 +14,69 @@ const PRECACHE = [
   "/board.js",
   "/book3.css",
   "/book3.js",
+  "/cam3.js",
   "/camp3.js",
   "/campdefs.js",
+  "/craft3.js",
+  "/deedbook3.js",
+  "/deedkeep3.js",
+  "/deeds3.css",
+  "/deeds3.js",
+  "/deedseal3.js",
+  "/deedtrack3.js",
   "/diorama3.js",
   "/field3.js",
+  "/float3.js",
   "/foes3.js",
+  "/fold3.js",
+  "/fx3.js",
   "/game.js",
   "/gl2d.js",
+  "/hands3.css",
+  "/hands3.js",
+  "/heroes3.js",
+  "/hold3.js",
+  "/host3.js",
+  "/hud3.css",
+  "/keepshow3.js",
   "/kit3.js",
+  "/land3.js",
+  "/landwork3.js",
   "/legal.css",
   "/manifest.webmanifest",
+  "/mapview3.js",
+  "/menu3.css",
   "/menu3.js",
   "/merge3.js",
   "/meteor3.js",
   "/painted.js",
+  "/panel3.js",
+  "/place3.js",
   "/preview3.js",
   "/privacy.html",
   "/progress3.js",
+  "/props3.js",
+  "/realm3.css",
+  "/realm3.js",
+  "/reveal3.js",
   "/rig3.js",
   "/roster.js",
   "/run3.js",
+  "/scene3.js",
+  "/scout3.js",
   "/show3.js",
+  "/solids3.js",
   "/sound3.js",
   "/splash3.css",
   "/splash3.js",
+  "/stats3.js",
   "/styles.css",
   "/sync3.js",
   "/td.wasm",
   "/terms.html",
+  "/tower3.js",
   "/ui3.js",
+  "/volley3.js",
   "/wire3.js",
   "/assets/audio/fx/sfx.json",
   "/assets/audio/music/music.json",
@@ -85,12 +119,6 @@ const PRECACHE = [
   "/assets/v3/foes/troll.glb",
   "/assets/v3/foes/warg.glb",
   "/assets/v3/foes/wyvern.glb",
-  "/assets/v3/frostmere-lo.webp",
-  "/assets/v3/frostmere-water.png",
-  "/assets/v3/frostmere.webp",
-  "/assets/v3/greenvale-lo.webp",
-  "/assets/v3/greenvale-water.png",
-  "/assets/v3/greenvale.webp",
   "/assets/v3/icons/alchemist.webp",
   "/assets/v3/icons/archer.webp",
   "/assets/v3/icons/ballista.webp",
@@ -98,20 +126,24 @@ const PRECACHE = [
   "/assets/v3/icons/barracks.webp",
   "/assets/v3/icons/catapult.webp",
   "/assets/v3/icons/mage.webp",
-  "/assets/v3/ironridge-lo.webp",
-  "/assets/v3/ironridge-water.png",
-  "/assets/v3/ironridge.webp",
-  "/assets/v3/kit/auto.png",
   "/assets/v3/kit/kit.json",
-  "/assets/v3/kit/props.webp",
   "/assets/v3/kit/strips.webp",
   "/assets/v3/kit/terrain.webp",
   "/assets/v3/kit/winter.webp",
+  "/assets/v3/previews/frostmere.webp",
+  "/assets/v3/previews/greenvale.webp",
+  "/assets/v3/previews/ironridge.webp",
+  "/assets/v3/props/nature.glb",
+  "/assets/v3/props/village.glb",
+  "/assets/v3/props/works.glb",
   "/assets/v3/realm/armory.webp",
   "/assets/v3/realm/chronicle.webp",
+  "/assets/v3/realm/cliffs.webp",
+  "/assets/v3/realm/land.webp",
   "/assets/v3/realm/legend.webp",
   "/assets/v3/realm/mode-campaign.webp",
   "/assets/v3/realm/mode-run.webp",
+  "/assets/v3/realm/relief.bin",
   "/assets/v3/realm/reveal.webp",
   "/assets/v3/realm/stages/barrow.webp",
   "/assets/v3/realm/stages/emberloop.webp",
@@ -128,6 +160,13 @@ const PRECACHE = [
   "/assets/v3/realm/world.webp",
   "/assets/v3/title-tall.webp",
   "/assets/v3/title.webp",
+  "/assets/v3/towers/alchemist-0.glb",
+  "/assets/v3/towers/archer-0.glb",
+  "/assets/v3/towers/ballista-0.glb",
+  "/assets/v3/towers/banner-0.glb",
+  "/assets/v3/towers/barracks-0.glb",
+  "/assets/v3/towers/catapult-0.glb",
+  "/assets/v3/towers/mage-0.glb",
   "/fonts/grenze.woff2",
   "/icons/v3/apple-touch-icon.png",
   "/icons/v3/favicon.ico",
@@ -252,6 +291,37 @@ const PRECACHE = [
   "/ui/v3/weather-moon.webp",
   "/ui/v3/weather-rain.webp",
 ];
+// fetched one at a time once the game is running
+const LATER = [
+  "/assets/v3/towers/alchemist-1.glb",
+  "/assets/v3/towers/alchemist-2.glb",
+  "/assets/v3/towers/alchemist-3.glb",
+  "/assets/v3/towers/alchemist-4.glb",
+  "/assets/v3/towers/archer-1.glb",
+  "/assets/v3/towers/archer-2.glb",
+  "/assets/v3/towers/archer-3.glb",
+  "/assets/v3/towers/archer-4.glb",
+  "/assets/v3/towers/ballista-1.glb",
+  "/assets/v3/towers/ballista-2.glb",
+  "/assets/v3/towers/ballista-3.glb",
+  "/assets/v3/towers/ballista-4.glb",
+  "/assets/v3/towers/banner-1.glb",
+  "/assets/v3/towers/banner-2.glb",
+  "/assets/v3/towers/banner-3.glb",
+  "/assets/v3/towers/banner-4.glb",
+  "/assets/v3/towers/barracks-1.glb",
+  "/assets/v3/towers/barracks-2.glb",
+  "/assets/v3/towers/barracks-3.glb",
+  "/assets/v3/towers/barracks-4.glb",
+  "/assets/v3/towers/catapult-1.glb",
+  "/assets/v3/towers/catapult-2.glb",
+  "/assets/v3/towers/catapult-3.glb",
+  "/assets/v3/towers/catapult-4.glb",
+  "/assets/v3/towers/mage-1.glb",
+  "/assets/v3/towers/mage-2.glb",
+  "/assets/v3/towers/mage-3.glb",
+  "/assets/v3/towers/mage-4.glb",
+];
 
 // v2 hid its update button behind the title screen, so players on v2 are
 // moved over at once.
@@ -292,9 +362,21 @@ async function keep(list, spare) {
   for (const u of want) if (!spare || !u.includes("/audio/music/")) await audio(new Request(u)).catch(() => {});
 }
 
+async function keepLater() {
+  const cache = await caches.open(CACHE);
+  for (const u of LATER) {
+    if (await cache.match(u)) continue;
+    try {
+      const res = await fetch(new Request(u, { cache: "no-cache" }));
+      if (res.status === 200 && !res.redirected) await cache.put(u, res);
+    } catch { return; }
+  }
+}
+
 self.addEventListener("message", (event) => {
   if (event.data === "skipWaiting") self.skipWaiting();
-  else if (Array.isArray(event.data?.keep)) event.waitUntil(keep(event.data.keep, !!event.data.spare));
+  else if (event.data?.later && !event.data.spare) event.waitUntil(keepLater().catch(() => {}));
+  else if (Array.isArray(event.data?.keep)) event.waitUntil((event.data.spare ? Promise.resolve() : keepLater()).catch(() => {}).then(() => keep(event.data.keep, !!event.data.spare)));
 });
 
 self.addEventListener("fetch", (event) => {

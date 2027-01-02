@@ -2,9 +2,10 @@
 // sync stands. Also the small badges that open it from the menus.
 import { STAGES, UPGRADES } from "./campdefs.js";
 import { ROSTER_TOWERS } from "./roster.js";
-import { ACHIEVEMENTS } from "./merge3.js";
+import { DEED_IDS } from "./deeds3.js";
 import * as P from "./progress3.js";
 import * as S from "./sync3.js";
+import { fold, resetFolds, holdAttrs } from "./fold3.js";
 
 const ic = (n) => `/ui/v3/camp/${n}.webp`;
 const img = (src, cls = "") => `<img ${cls ? `class="${cls}" ` : ""}src="${src}" alt="" draggable="false">`;
@@ -62,7 +63,7 @@ export function accountButton() {
   if (!a.available) return "";
   const [tone, icon, short] = standing(a);
   const label = a.user ? `Account. ${short}` : "Sign in";
-  return `<button type="button" class="c-round acct-round ${tone}" data-act="account" aria-label="${label}" title="${label}"><span class="c-round-frame">${face(a)}</span>${a.user ? img(icon, "acct-pip") : ""}</button>`;
+  return `<button type="button" class="c-round acct-round ${tone}" data-act="account" aria-label="${label}" data-hint="${label}"><span class="c-round-frame">${face(a)}</span>${a.user ? img(icon, "acct-pip") : ""}</button>`;
 }
 // A line under the spoils of a battle.
 export function accountLine() {
@@ -102,7 +103,7 @@ function loadGoogle(clientId) {
 const WHY = {
   offline: "No connection. Try again when you are online.",
   bad_token: "Google could not confirm that sign-in. Try again.",
-  google_unreachable: "The server cannot reach Google right now. Try again soon.",
+  google_unreachable: "Google sign-in is not answering right now. Try again soon.",
   slow_down: "Too many attempts. Wait a minute and try again.",
   storage: "This browser blocks storage, so it cannot stay signed in.",
   held: "That is a different account. Sign out here first to switch.",
@@ -110,7 +111,7 @@ const WHY = {
 };
 
 // ---------- dialog ----------
-let erased = false, manual = false, view = null, H = null, problem = "", asking = "", leaving = false, clock = 0, drawn = "";
+let erased = false, manual = false, view = null, H = null, problem = "", asking = "", leaving = false, clock = 0, drawn = "", nudged = false;
 
 async function onCredential(credential) {
   problem = ""; asking = ""; erased = false;
@@ -123,9 +124,9 @@ async function onCredential(credential) {
 
 function ledger() {
   const d = S.readLocal(), c = P.clean(d.campaign), n = P.cleared(c);
-  const deeds = ACHIEVEMENTS.filter((f) => d.flags.includes(f)).length;
+  const deeds = Object.keys(d.deeds.got).length;
   const cell = (icon, value, of, label) => `<li>${img(icon)}<span><b>${value}${of ? `<small>/${of}</small>` : ""}</b>${label}</span></li>`;
-  return `<ul class="acct-ledger">
+  return fold("ledger", "acct-record", `Your record <span>${n}/${STAGES.length} stages</span>`, `<ul class="acct-ledger">
     ${cell(ic("map"), n, STAGES.length, "Stages cleared")}
     ${cell(ic("star"), P.totalStars(c), P.MAX_STARS, "Stars")}
     ${cell(ic("armory"), c.owned.length, UPGRADES.length, "Upgrades")}
@@ -133,8 +134,8 @@ function ledger() {
     ${cell("/ui/v3/icon-wave.webp", c.stats.wins, 0, c.stats.wins === 1 ? "Battle won" : "Battles won")}
     ${c.stats.legendTries ? cell(ic("crown"), c.stats.legendWins, 0, "Legendary wins") : cell("/assets/v3/icons/mage.webp", P.towersOwned(c).size, ROSTER_TOWERS.length, "Towers")}
     ${cell(ic("laurel"), d.run.wave, 0, "Best run wave")}
-    ${cell("/ui/v3/boons/chalice.webp", deeds, ACHIEVEMENTS.length, "Achievements")}
-  </ul>`;
+    ${cell("/ui/v3/boons/chalice.webp", deeds, DEED_IDS.length, "Achievements")}
+  </ul>`);
 }
 
 const legal = `<p class="c-legal"><a href="/privacy" target="_blank" rel="opener">Privacy</a><a href="/terms" target="_blank" rel="opener">Terms</a></p>`;
@@ -162,22 +163,25 @@ function guestFoot(a) {
 function userTop(a) {
   const [tone, icon, , long, detail] = standing(a);
   const j = a.joined;
+  // told in place, so the button stays under the finger
+  const state = nudged && !asking && !leaving ? `<div class="acct-state warn" role="status">${img(ic("key"))}<span><b>Keep holding to sign out</b>${OUT_NOTE}</span></div>` : "";
   const hello = !j || asking ? "" : j.brought && j.found ? "This device's progress joined your account." : j.brought ? "This device's progress is now in your account." : j.found ? "Welcome back. Your progress is here." : "";
   return `<div class="acct-id">${face(a, "big")}<span><h2>${esc(nameOf(a.user))}</h2>${a.user.email ? `<p class="c-sub">${esc(a.user.email)}</p>` : ""}</span></div>
-    <div class="acct-state ${tone}" role="status">${img(icon)}<span><b>${long}</b>${hello && a.status === "synced" ? hello : detail}</span></div>
+    ${state || `<div class="acct-state ${tone}" role="status">${img(icon)}<span><b>${long}</b>${hello && a.status === "synced" ? hello : detail}</span></div>`}
     ${ledger()}`;
 }
+const OUT_NOTE = "Your progress stays safe in your account. This device goes back to guest play.";
 function userFoot(a) {
   const err = problem ? `<p class="acct-problem" role="alert">${problem}</p>` : "";
   if (asking === "lost") return `<div class="acct-ask"><p><b>Some progress has not synced.</b> Signing out now loses it.</p>
     <div class="c-row">${button("acct-stay", "Stay signed in", "blue c-go")}${button("acct-force", "Sign out anyway", "red")}</div></div>`;
   if (asking === "erase") return `<div class="acct-ask">${err}<p><b>Delete your data?</b> Everything kept for this account on the server is erased for good and every device is signed out. The progress on this device stays.</p>
     <div class="c-row">${button("acct-stay", "Keep it", "blue c-go")}${button("acct-erase-now", leaving ? "Deleting..." : "Delete", "red", leaving ? "disabled" : "")}</div></div>`;
-  if (asking) return `<div class="acct-ask"><p><b>Sign out?</b> Your progress stays safe in your account and returns when you sign in. This device goes back to guest play.</p>
-    <div class="c-row">${button("acct-stay", "Stay", "blue c-go")}${button("acct-leave", leaving ? "Signing out..." : "Sign out", "red", leaving ? "disabled" : "")}</div></div>`;
-  if (a.status === "expired") return `${err}<button type="button" class="acct-link" data-act="acct-out">Sign out of this device</button>`;
-  const main = a.status === "outdated" ? button("acct-reload", "Reload", "blue c-go") : button("close", "Done", "blue c-go");
-  return `${err}<div class="c-row acct-acts">${button("acct-out", "Sign out", "wood")}${a.status === "outdated" ? "" : button("acct-sync", `${img(ic("dove"))}Sync now`, "wood")}${main}</div>
+  // signing out takes a hold; only losing progress asks first
+  const out = leaving ? "disabled" : holdAttrs(OUT_NOTE);
+  if (a.status === "expired") return `${err}<button type="button" class="acct-link" data-act="acct-out" ${out}>${leaving ? "Signing out..." : "Hold to sign out of this device"}</button>`;
+  const main = a.status === "outdated" ? button("acct-reload", "Reload", "blue c-go") : button("acct-sync", `${img(ic("dove"))}Sync now`, "blue c-go");
+  return `${err}<div class="c-row acct-acts">${button("acct-out", leaving ? "Signing out..." : "Sign out<small>Hold</small>", "wood", out)}${main}</div>
     <p class="c-legal"><a href="/privacy" target="_blank" rel="opener">Privacy</a><a href="/terms" target="_blank" rel="opener">Terms</a><button type="button" data-act="acct-erase">Delete my data</button></p>`;
 }
 
@@ -252,17 +256,24 @@ export const accountActs = {
     await Promise.all([S.syncNow(), new Promise((r) => setTimeout(r, 700))]);
     manual = false; paintAccount();
   },
-  "acct-out": () => { asking = "out"; problem = ""; paintAccount(); view.root.querySelector(".c-go")?.focus({ preventScroll: true }); },
+  "acct-out": () => { nudged = false; problem = ""; leave(false); },
   "acct-stay": () => { asking = ""; problem = ""; paintAccount(); view.root.querySelector(".c-go, .c-close")?.focus({ preventScroll: true }); },
-  "acct-leave": () => leave(false),
   "acct-force": () => leave(true),
   "acct-retry": () => paintAccount(),
   "acct-reload": () => H.reload(),
 };
 
+// What a short tap on a hold button in this dialog does.
+export const accountHold = { tap: () => {
+  nudged = true; paintAccount();
+  clearTimeout(accountHold.t);
+  accountHold.t = setTimeout(() => { nudged = false; paintAccount(); }, 4000);
+} };
+
 // Fills `host` with the dialog. Returns what to call when it closes.
 export function mountAccount(host, handlers, chrome) {
-  H = handlers; erased = false; problem = ""; asking = ""; drawn = "";
+  resetFolds();
+  H = handlers; erased = false; problem = ""; asking = ""; drawn = ""; nudged = false;
   host.innerHTML = `<div class="c-panel acct-panel">${chrome}
     <div class="acct-art">${img("/assets/v3/realm/chronicle.webp")}<i></i></div>
     <div class="acct-body"><div class="acct-top"></div>

@@ -86,6 +86,7 @@ export function openStore(path, { sessionDays = 180, now = Date.now } = {}) {
         const local = cleanDoc(doc);
         // a clock running ahead must not pin a setting
         for (const s of Object.values(local.settings)) s.at = Math.min(s.at, t);
+        for (const id of Object.keys(local.deeds.got)) local.deeds.got[id] = Math.min(local.deeds.got[id], t);
         let out, id = row?.epoch, updated = row?.updated ?? t;
         if (!row) {
           id = randomBytes(9).toString("base64url");

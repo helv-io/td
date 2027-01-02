@@ -8,3 +8,4 @@
 *.obj
 web/td.wasm
 __pycache__/
+tools/models/node_modules

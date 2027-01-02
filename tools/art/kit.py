@@ -1,28 +1,23 @@
 #!/usr/bin/env python3
-"""Build the modular map kit used by generated maps.
+"""Build the terrain textures that the ground of every map is painted from.
 
-usage: kit.py texture_dir sprite_dir out_dir
+usage: kit.py texture_dir out_dir
 
 texture_dir holds painted swatches named grass, meadow, road, dirt, stone,
-water, cliff and woods. sprite_dir holds prop cutouts from cutout.py.
+water, cliff and woods.
 
 Writes into out_dir:
   terrain.webp  seamlessly tiling terrain swatches, one 512 px cell each
-  auto.png      16 corner autotile transitions (marching squares), 4x4
   strips.webp   road and river cross sections that tile along their length
-  props.webp    prop atlas
   winter.webp   snow, frozen earth, cold stone, ice and snowy woods, when
-                texture_dir holds snow.jpg. Winter props are named w-<prop>.
+                texture_dir holds snow.jpg
   kit.json      manifest
 Dev-only tool: needs numpy, scipy, pillow.
 """
-import glob, json, math, os, sys
+import json, math, os, sys
 import numpy as np
 from PIL import Image
 from scipy import ndimage as ndi
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pack import skyline  # noqa: E402
 
 N = 512
 # target mean colour and contrast for each swatch, matched to Greenvale
@@ -112,23 +107,6 @@ def load_k(src, name, i):
     return np.rot90(a, i % 4).copy()
 
 
-def autotiles(T=128):
-    """Corner transitions. Index bits: 1 top-left, 2 top-right, 4 bottom-left,
-    8 bottom-right. Edge noise is periodic over one tile, so neighbours meet."""
-    y, x = (np.mgrid[0:T, 0:T] + 0.5) / T
-    nz = wnoise(T, 9, 3) * 0.16 + wnoise(T, 3, 4) * 0.07 + wnoise(T, 1.2, 5) * 0.03
-    out = np.zeros((T * 4, T * 4), np.float32)
-    sx, sy = sstep(0, 1, x), sstep(0, 1, y)
-    for i in range(16):
-        tl, tr, bl, br = [(i >> b) & 1 for b in range(4)]
-        v = (tl * (1 - sx) + tr * sx) * (1 - sy) + (bl * (1 - sx) + br * sx) * sy
-        # keep the noise off fully empty and fully solid ground
-        k = np.sin(np.clip(v, 0, 1) * np.pi)
-        m = sstep(0.40, 0.60, v + nz * k)
-        out[(i // 4) * T:(i // 4 + 1) * T, (i % 4) * T:(i % 4 + 1) * T] = m
-    return out
-
-
 def strip(tex, kind, L=512, Wd=128):
     """A cross section running left to right. Rows run across the piece."""
     y, x = np.mgrid[0:Wd, 0:L].astype(np.float32)
@@ -167,30 +145,12 @@ def strip(tex, kind, L=512, Wd=128):
     return np.dstack([col, alpha])
 
 
-def clean(im):
-    """Pull leftover key colour out of the fringe and warm the sprite."""
-    a = np.asarray(im.convert("RGBA"), np.float32) / 255
-    rgb, al = a[..., :3], a[..., 3]
-    solid = al > 0.5
-    inner = ndi.binary_erosion(solid, iterations=4)
-    if inner.any():
-        r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
-        spill = np.clip(np.minimum(r, b) - g, 0, 1)
-        fringe = ~inner
-        fix = fringe & (spill > 0.02)
-        idx = ndi.distance_transform_edt(~inner, return_distances=False, return_indices=True)
-        near = rgb[idx[0], idx[1]]
-        rgb = np.where(fix[..., None], near, rgb)
-        al = np.where(fix, al * 0.8, al)
-    return Image.fromarray((np.dstack([np.clip(rgb, 0, 1), al]) * 255 + 0.5).astype(np.uint8), "RGBA")
-
-
-def main(tex_dir, spr_dir, out):
+def main(tex_dir, out):
     os.makedirs(out, exist_ok=True)
     names = list(SWATCH)
     T = {n: swatch(tex_dir, n, i) for i, n in enumerate(names)}
     sheet = np.zeros((N * 2, N * 4, 3), np.float32)
-    man = {"cell": N, "terrain": {}, "strips": {}, "props": {}}
+    man = {"cell": N, "terrain": {}, "strips": {}}
     for i, n in enumerate(names):
         x, y = (i % 4) * N, (i // 4) * N
         sheet[y:y + N, x:x + N] = T[n]
@@ -208,30 +168,14 @@ def main(tex_dir, spr_dir, out):
             man["winter"][n] = [x, y]
         save(cold, os.path.join(out, "winter.webp"), quality=84, method=6)
 
-    m = autotiles()
-    save(np.dstack([np.ones(m.shape + (3,)), m]), os.path.join(out, "auto.png"), optimize=True)
-    man["auto"] = 128
-
     strips = np.vstack([strip(T["road"], "road"), strip(T["water"], "water")])
     save(strips, os.path.join(out, "strips.webp"), quality=90, method=6)
     man["strips"] = {"road": [0, 0, 512, 128], "water": [0, 128, 512, 128]}
 
-    S = {}
-    for f in sorted(glob.glob(os.path.join(spr_dir, "*"))):
-        k = os.path.basename(f).rsplit(".", 1)[0]
-        S[k] = clean(Image.open(f))
-    W = 2048
-    pos, used = skyline(S, W, 6)
-    H = (used + 3) // 4 * 4
-    atlas = Image.new("RGBA", (W, H))
-    for k, (x, y) in pos.items():
-        atlas.paste(S[k], (x, y))
-        man["props"][k] = [x, y, S[k].width, S[k].height]
-    atlas.save(os.path.join(out, "props.webp"), quality=88, method=6)
     json.dump(man, open(os.path.join(out, "kit.json"), "w"), separators=(",", ":"))
     for f in sorted(os.listdir(out)):
         print(f, os.path.getsize(os.path.join(out, f)))
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:3])

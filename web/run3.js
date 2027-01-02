@@ -9,7 +9,8 @@ const $ = (id) => document.getElementById(id);
 const boonIcon = (b) => `/ui/v3/boons/${BOONS[b].icon}.webp`;
 const ROMAN = ["", "I", "II", "III", "IV", "V", "VI"];
 
-// `?seed=123&depth=2&diff=1`. Words work as seeds too.
+// For developers: `?seed=123&depth=2&diff=1`. Words work as seeds too.
+// The game itself never shows a seed.
 export function runFromQuery(q) {
   if (!q.has("seed")) return null;
   const raw = (q.get("seed") || "").trim();
@@ -21,7 +22,8 @@ export function runFromQuery(q) {
   return { seed, map: GEN_MAP + num("depth", 0, 20), diff: num("diff", 1, 2) };
 }
 export const newSeed = () => 1 + Math.floor(Math.random() * 999999);
-export const runUrl = (seed, map, diff) => `${location.origin}/?seed=${seed}${map > GEN_MAP ? `&depth=${map - GEN_MAP}` : ""}${diff !== 1 ? `&diff=${diff}` : ""}`;
+// `?run`, the installed app's shortcut, starts a fresh run and leaves the address alone.
+export const runShortcut = (q) => (q.has("run") ? { seed: newSeed(), map: GEN_MAP, diff: 1 } : null);
 export const locked = (hud, kind) => !!hud?.run && !(hud.run.unlocked & (1 << kind));
 
 export function offerInfo(id, run) {
@@ -121,11 +123,11 @@ export function paintRunUi(hud, live) {
     if (r.weather) {
       wb.querySelector("img").src = `/ui/v3/weather-${w.key}.webp`;
       wb.querySelector("span").textContent = w.name;
-      wb.dataset.tip = wb.title = `${w.name}: ${w.text} ${w.counter}`;
+      wb.dataset.tip = `${w.name}: ${w.text} ${w.counter}`;
       wb.dataset.weather = w.key;
     }
     $("run-relics").innerHTML = r.taken.map((n, i) => (n && BOONS[i].key !== "purse"
-      ? `<button type="button" class="relic" data-tip="${BOONS[i].name}: ${BOONS[i].text}" title="${BOONS[i].name}: ${BOONS[i].text}" aria-label="${BOONS[i].name}"><img src="${boonIcon(i)}" alt="">${n > 1 ? `<b>${n}</b>` : ""}</button>` : "")).join("");
+      ? `<button type="button" class="relic" data-tip="${BOONS[i].name}: ${BOONS[i].text}" aria-label="${BOONS[i].name}" aria-description="${BOONS[i].text}"><img src="${boonIcon(i)}" alt="">${n > 1 ? `<b>${n}</b>` : ""}</button>` : "")).join("");
   }
 
   const pick = $("boons");

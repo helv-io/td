@@ -1,18 +1,22 @@
 // The host: loads the simulation, runs the frame loop, and ties the
 // battlefield, the HUD, the menus and sound together.
 import { Board } from "./board.js";
+import { bindView, viewKey, buildViewbar, onField, bindTool, teachDrag, stopLesson, teaching, aimTag } from "./hands3.js";
 import { Previews } from "./preview3.js";
 import { ROSTER_FOES, ROSTER_TOWERS } from "./roster.js";
 import { newWorld, readWorld, newHud, readHud, ACT, SFX, FOE, ABILITY, GEN_MAP, QUEST_MAP } from "./wire3.js";
 import * as camp from "./camp3.js";
-import { VERSION, MAPS, DEEDS, deedDone, quickStars, starsFor, QUALITIES } from "./menu3.js";
+import { VERSION, MAPS, quickStars, starsFor, QUALITIES } from "./menu3.js";
+import * as deeds from "./deedkeep3.js";
 import { noteSaved } from "./progress3.js";
 import { startSync, setting, setSetting } from "./sync3.js";
-import { runFromQuery, newSeed, runUrl, locked, buildRunUi, resetRunUi, hideRunUi, runCue, nextCue, paintRunUi, recordRun } from "./run3.js";
-import { ui3Ready, towers3 as TOWERS, DOCK_ORDER, towerName, stats3, buildDock, buildInspect, paintInspect3, paintPreview3, resetPreview3, foeTip, fillBook3 } from "./ui3.js";
+import { runFromQuery, runShortcut, newSeed, locked, buildRunUi, resetRunUi, hideRunUi, runCue, nextCue, paintRunUi, recordRun } from "./run3.js";
+import { ui3Ready, towers3 as TOWERS, DOCK_ORDER, buildDock, buildInspect, paintPreview3, resetPreview3, foeTip, fillBook3 } from "./ui3.js";
+import { paintPanel, closePanel, panelMin, previewRange } from "./panel3.js";
+import { bindFloats, refloat, follow, anchorAt, expire, unexpire } from "./float3.js";
 import * as audio from "./audio3.js";
-import { BattleEar, cueOf, ambienceOf, REGION_CUES } from "./sound3.js";
-import { watchSplash, splashHolds, clearSplash } from "./splash3.js";
+import { BattleEar, animSound, cueOf, ambienceOf, REGION_CUES } from "./sound3.js";
+import { watchSplash, splashHolds, clearSplash, splashPiece } from "./splash3.js";
 
 const $ = (id) => document.getElementById(id);
 const query = new URLSearchParams(location.search);
@@ -20,7 +24,6 @@ const DEBUG = query.has("debug");
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const coarse = matchMedia("(pointer: coarse)").matches;
 const DIFFS = ["Easy", "Normal", "Hard"];
-const MODES = ["First", "Last", "Strong", "Close", "Weak"];
 
 // ---------- storage ----------
 const stored = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -97,7 +100,6 @@ function parseWorld() {
   if (dirty) {
     store("td.compendium.v3", JSON.stringify(seen));
     noteSaved();
-    if (seen.towers.length >= ROSTER_TOWERS.length && seen.enemies.length >= ROSTER_FOES.length) unlockAch("book");
   }
   return w;
 }
@@ -105,7 +107,7 @@ function parseHud() {
   const bytes = copyOut(wasm.td_hud_len, wasm.td_hud_copy, "hud");
   return bytes.length < 16 ? null : readHud(bytes, hudScratch);
 }
-const act = (a, v = 0) => { if (handle) wasm.td_action(handle, a, v); };
+const act = (a, v = 0) => { if (handle) deeds.act(a, () => wasm.td_action(handle, a, v)); };
 const point = (x, y, k = 0) => { if (handle) wasm.td_pointer(handle, x, y, k); };
 const pointCell = (col, row, k = 0) => point((col + 0.5) * 64, (row + 0.5) * 64, k);
 function takeCues() {
@@ -141,13 +143,13 @@ function refreshHud() {
   text($("wave"), hud.maxWave ? `${hud.wave}/${hud.maxWave}` : `${hud.wave}`);
   if (hud.wave !== lastWave) { if (hud.wave > lastWave) bump($("wave").parentNode, "gain"); lastWave = hud.wave; }
   watchSplash(hud, sfx);
-  if (!hud.maxWave && hud.wave >= 25) unlockAch("endless");
 
   text(label($("btn-speed")), `${hud.speed || 1}x`);
   attr($("btn-speed"), "aria-label", `Speed ${hud.speed || 1}x`);
   const pauseBtn = $("btn-pause"), paused = !!hud.paused;
   text(label(pauseBtn), paused ? "Play" : "Pause");
   attr(pauseBtn, "aria-label", paused ? "Play" : "Pause");
+  attr(pauseBtn, "data-hint", paused ? "Resume (Space)" : "Pause (Space)");
   attr(pauseBtn.querySelector(".btn-icon"), "src", `/ui/v3/icon-${paused ? "play" : "pause"}.webp`);
   pauseBtn.classList.toggle("active", paused);
   $("paused").hidden = !paused || camp.inDialog() || !$("compendium").hidden;
@@ -174,13 +176,14 @@ function refreshHud() {
     $("btn-guard").classList.toggle("poor", hud.gold < 35 || world?.ward > 0);
   }
   paintInspect(hud);
-  board.setBuildGrid(hud.selectedKind >= 0 || !!ghost);
+  board.setBuildGrid(hud.selectedKind >= 0 || !!ghost || teaching());
 
   if ((hud.phase === 1 || hud.phase === 2) && !ended) {
     // let the last blow be seen before the tally covers it
     running = false;
+    cancelTool(true); stopLesson();
     finale ??= performance.now() + (board.finale() || 0) * 1000;
-    if (performance.now() >= finale) endBattle(hud);
+    if (performance.now() >= finale) { endBattle(hud); deeds.end(); }
   }
   if (running && world) {
     const quiet = camp.inDialog() || !$("compendium").hidden || !$("boons").hidden;
@@ -203,54 +206,30 @@ function paintWave(hud) {
     btn.style.setProperty("--cd", (hud.countdown / 14).toFixed(3));
   }
   attr(btn, "aria-label", !ready ? "Wave underway" : bonus ? `Call the next wave early for ${bonus} gold` : "Call the next wave");
+  attr(btn, "data-hint", !ready ? "Wave underway" : `${btn.getAttribute("aria-label")} (Enter)`);
 }
 
-let lastSelected = -1, lastInspectHud = null, shownTier = "";
+let lastSelected = -1;
+const otherCells = () => (world ? world.towers.filter((t) => t.id !== lastSelected) : []);
 function paintInspect(hud) {
   const sheet = $("inspect");
   if (!hud.hasSel || hud.phase !== 0) {
-    sheet.hidden = true;
-    lastInspectHud = null; lastSelected = -1; armed = null;
+    if (!sheet.hidden) sheet.hidden = true;
+    lastSelected = -1;
+    closePanel(); anchorAt("inspect", null);
     endRally();
     if (!ghost && !pendingPlot) board.clearMarks();
     return;
   }
-  sheet.hidden = false;
+  if (sheet.hidden) sheet.hidden = false;
   const sel = hud.sel, tower = world?.towers.find((t) => t.id === hud.selectedTower);
+  if (hud.selectedTower !== lastSelected) { lastSelected = hud.selectedTower; endRally(); stopLesson(); }
+  paintPanel(hud, rallying);
   if (tower) {
-    const rangeKey = `${tower.col},${tower.row},${sel.range}`;
-    if (!ghost && board.rangeKey !== rangeKey) { board.showRange(tower.col, tower.row, sel.range); board.rangeKey = rangeKey; }
+    anchorAt("inspect", tower.col, tower.row, otherCells);
+    const range = previewRange() || sel.range, rangeKey = `${tower.col},${tower.row},${range}`;
+    if (!ghost && board.rangeKey !== rangeKey) { board.showRange(tower.col, tower.row, range); board.rangeKey = rangeKey; }
   }
-  if (hud.selectedTower !== lastSelected) { lastSelected = hud.selectedTower; armed = null; endRally(); }
-  text($("inspect-name"), towerName(sel.kind, sel.tier));
-  if (shownTier !== `${sel.tier}`) {
-    shownTier = `${sel.tier}`;
-    $("inspect-tier").setAttribute("aria-label", `Tier ${Math.min(4, sel.tier + 1)}`);
-    $("inspect-tier").innerHTML = [0, 1, 2, 3].map((i) => `<i class="${i <= sel.tier ? "on" : ""}${i === 3 ? " spec" : ""}"></i>`).join("");
-  }
-  paintInspect3(hud, armed, rallying);
-  text($("inspect-stats"), stats3(sel, hud.run));
-  const aim = $("btn-aim"), mode = MODES[sel.mode] || "First";
-  text(label(aim), mode);
-  attr(aim, "aria-label", `Target: ${mode}`); attr(aim, "title", `Target: ${mode}`);
-
-  const up = $("btn-upgrade"), sell = $("btn-sell");
-  const maxed = !sel.upgrade;
-  if (maxed && armed === "upgrade") armed = null;
-  if (sel.tier !== 2 && armed?.startsWith("spec")) armed = null;
-  up.classList.toggle("locked", maxed);
-  up.classList.toggle("poor", sel.upgrade > hud.gold && !maxed);
-  up.classList.toggle("active", armed === "upgrade");
-  sell.classList.toggle("active", armed === "sell");
-  up.querySelector(".btn-cost").hidden = maxed;
-  text(price(up), maxed ? "" : sel.upgrade);
-  text(price(sell), sel.sell);
-  const upText = maxed ? (hud.run && sel.tier === 2 ? "Locked" : "Max") : armed === "upgrade" ? "Confirm" : hud.run && sel.tier > 2 ? "Train" : "Upgrade";
-  text(label(up), upText); attr(up, "aria-label", maxed ? upText : `${upText} for ${sel.upgrade} gold`);
-  const sellText = armed === "sell" ? "Confirm" : "Sell";
-  text(label(sell), sellText); attr(sell, "aria-label", `${sellText} for ${sel.sell} gold`);
-  lastInspectHud = hud;
-  placeInspect(hud);
 }
 
 const debuts = [];
@@ -295,18 +274,16 @@ const nextPaint = () => new Promise((r) => requestAnimationFrame(() => setTimeou
 async function buildField(w) {
   builtMap = w.map;
   const layout = w.layout, veil = $("loading");
-  // the veil shows only when building takes a moment
   canvas.style.visibility = "hidden";
-  const timer = setTimeout(() => { veil.hidden = false; }, 250);
-  if (layout.gen) { veil.hidden = false; await nextPaint(); }
-  try { await board.buildMap(w.map, layout); } catch (err) { fatal(err); throw err; } finally { clearTimeout(timer); veil.hidden = true; canvas.style.visibility = ""; }
+  veil.hidden = false; await nextPaint();
+  try { await board.buildMap(w.map, layout); } catch (err) { fatal(err); throw err; } finally { veil.hidden = true; canvas.style.visibility = ""; }
   last = performance.now();
   const hud = parseHud();
   if (camp.inQuest()) {
     camp.questBegins(hud);
     board.setHud(hud);
     board.snapDusk();
-  } else if (battle.run) camp.showIntro(`Endless run, ${DIFFS[hud.diff]}`, `Seed ${layout.seed}`, "Hold as long as you can.");
+  } else if (battle.run) camp.showIntro(DIFFS[hud.diff], "Endless run", "Hold as long as you can.");
   else camp.showIntro(`Quick Play, ${DIFFS[hud.diff]}`, MAPS[hud.map], hud.maxWave ? `${hud.maxWave} waves. ${hud.lives} lives.` : `Endless waves. ${hud.lives} lives.`);
 }
 
@@ -334,14 +311,16 @@ function landMeteor() {
   const { events, cues } = omen;
   omen = null;
   board.impactMeteor();
-  buzz(40);
+  sfx("meteor_boom");
+  sfx("meteor_debris", { delay: 0.3 });
+  buzz(calm.matches ? 30 : [70, 40, 45, 50, 30, 70, 20]);
   if (!w) return;
   world = w;
   const live = w.events;
   w.events = events.length ? events : live;
   board.sync(lerpWorld(w, 1), 0);
   const hud = refreshHud();
-  if (hud) ear.listen(w, hud, [...cues, ...takeCues()], hear);
+  if (hud) { const all = [...cues, ...takeCues()]; ear.listen(w, hud, all, hear); deeds.see(w, hud, all); }
   w.events = live;
 }
 
@@ -382,11 +361,12 @@ async function frame(ts) {
     board.sync(lerpWorld(world, Math.max(0, Math.min(1, simAccum / SIM_STEP))), dt * board.pace);
     const hud = refreshHud();
     const cues = takeCues();
-    if (hud) ear.listen(world, hud, cues, hear);
+    if (hud) { ear.listen(world, hud, cues, hear); deeds.see(world, hud, cues); }
   }
   board.render(dt);
-  if (ghost) placeConfirmAt(ghost.col, ghost.row);
-  else $("place-confirm").hidden = true;
+  followTool(dt);
+  paintView();
+  follow();
   window.__frameMs = performance.now() - cpu0;
   requestAnimationFrame(frame);
 }
@@ -394,6 +374,7 @@ async function frame(ts) {
 // ---------- starting and ending ----------
 async function startGame(map, diff, seed, setup = []) {
   audio.unlockAudio();
+  preview.release();
   if (!wasm) await wasmReady;
   omen = null; finale = null;
   if (handle) wasm.td_destroy(handle);
@@ -406,7 +387,7 @@ async function startGame(map, diff, seed, setup = []) {
   camp.hideCamp();
   camp.resetQuest(quest);
   resetPreview3($("preview"));
-  battle = { map, diff, seed, run: map >= GEN_MAP && !quest };
+  battle = { map, diff, run: map >= GEN_MAP && !quest };
   ended = false;
   const url = new URL(location.href);
   if (url.searchParams.has("seed")) {
@@ -422,14 +403,15 @@ async function startGame(map, diff, seed, setup = []) {
   running = true;
   ear.reset();
   takeCues();
+  deeds.begin({ bytes: (k) => copyOut(wasm[`td_${k}_len`], wasm[`td_${k}_copy`], k) }, !!sandbox);
   const hud = parseHud();
   audio.endSting(0.8);
   audio.music(cueOf(hud), 1);
   audio.prepareMusic("victory", "defeat", ...(hud.quest ? ["unlock"] : []), ...(cueOf(hud) === "legendary" ? [] : ["boss"]));
   $("title").hidden = true;
   $("map-max").hidden = true;
-  $("toast").hidden = true;
-  clearGhost(); endRally(); stopAiming();
+  $("toast").hidden = true; unexpire("toast");
+  dropAll();
   debuts.length = 0;
   $("hud").hidden = false;
   $("inspect").hidden = true;
@@ -440,9 +422,9 @@ async function startGame(map, diff, seed, setup = []) {
 const restart = () => startGame(battle.map, battle.diff, battle.run ? newSeed() : undefined);
 
 function dropTools() {
-  clearGhost(); endRally(); stopAiming();
+  dropAll();
   $("hint").hidden = true;
-  $("toast").hidden = true;
+  $("toast").hidden = true; unexpire("toast");
   clearSplash();
 }
 
@@ -455,8 +437,7 @@ function endBattle(hud) {
   audio.music(cueOf({ ...hud, waveActive: 0 }), 0.5);
   if (hud.quest) {
     audio.stinger(won ? "victory" : "defeat");
-    const r = camp.questEnds(hud);
-    if (r?.won) { unlockAch("hold", true); if (r.stars >= 3) unlockAch("stars", true); }
+    camp.questEnds(hud);
     return;
   }
   const b = battle;
@@ -464,7 +445,7 @@ function endBattle(hud) {
   if (b.run) {
     const r = recordRun(hud);
     audio.stinger(r.record ? "victory" : "defeat");
-    camp.runEnds(hud, { best: r.wave, top: r.score, record: r.record, seed: b.seed, home: () => { leaveBattle(); camp.openModes(); }, again });
+    camp.runEnds(hud, { best: r.wave, top: r.score, record: r.record, home: () => { leaveBattle(); camp.openModes(); }, again });
     return;
   }
   audio.stinger(won ? "victory" : "defeat");
@@ -475,14 +456,13 @@ function endBattle(hud) {
     if (stars > prev) { store(`td.stars.${hud.map}.${hud.diff}`, String(stars)); best = prev > 0; }
     store("td.wins", String(Number(stored("td.wins") || 0) + 1));
     noteSaved();
-    unlockAch("hold", true);
-    if (stars >= 3) unlockAch("stars", true);
   }
   camp.quickEnds(hud, { won, stars, best, home: () => { leaveBattle(); camp.openQuick(b.map); }, again });
 }
 
 function leaveBattle() {
   omen = null;
+  deeds.leave();
   running = false;
   hideRunUi();
   dropTools();
@@ -498,12 +478,12 @@ function openBattleMenu() {
   if (!running || builtMap < 0 || camp.inDialog()) return;
   const hud = parseHud();
   if (!hud || hud.phase !== 0) return;
-  clearGhost(); endRally(); stopAiming();
+  dropAll();
   sfx("page");
   const b = battle, live = hud.wave > 0;
   let held = false;
   camp.battleMenu(hud, {
-    title: b.run ? `Run on seed ${b.seed}` : `${MAPS[b.map]}, ${DIFFS[b.diff]}`,
+    title: b.run ? `Endless run, ${DIFFS[b.diff]}` : `${MAPS[b.map]}, ${DIFFS[b.diff]}`,
     leave: b.run ? "Abandon run" : "Leave", restart: b.run ? "New run" : "Restart",
     leaveNote: live ? (b.run ? "This run will not be recorded." : "This battle will be lost.") : "",
     restartNote: live ? (b.run ? "This run will not be recorded." : "Start this battle over from the first wave.") : "",
@@ -525,7 +505,7 @@ function openBook() {
   // hold the battle while the player reads up on counters
   bookHeld = running && hold(true);
   bookFrom = document.activeElement;
-  endRally();
+  dropAll();
   sfx("book");
   $("compendium").hidden = false;
   Promise.all([ui3Ready, loadBook()]).then(([, m]) => {
@@ -548,130 +528,37 @@ function closeBook() {
 }
 
 // ---------- camera and taps ----------
-function capturePointer(el, id) {
-  try { el.setPointerCapture(id); } catch { /* synthetic events have no active pointer */ }
-}
-
+let paintView = () => {};
 function bindCamera() {
-  const pointers = new Map();
-  let grab = null, pinch = null, moved = false, multi = false, downAt = null, lastTap = 0, rightDrag = null;
-  let fling = { x: 0, z: 0, t: 0 };
-  const on = (type, fn, opts) => canvas.addEventListener(type, fn, opts);
-  const holdGround = (clientX, clientY) => {
-    const now = board.groundWorld(clientX, clientY);
-    if (!grab || !now) return;
-    const dx = grab.x - now.x, dz = grab.z - now.z;
-    const t = performance.now(), dt = Math.max(0.008, (t - (fling.t || t)) / 1000);
-    board.panWorld(dx, dz);
-    fling = { x: dx / dt, z: dz / dt, t };
-  };
-
-  on("pointerdown", (ev) => {
-    capturePointer(ev.currentTarget, ev.pointerId);
-    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    if (pointers.size === 1) { moved = false; multi = false; downAt = { x: ev.clientX, y: ev.clientY }; }
-    else { multi = true; moved = true; }
-    board.dragging = true;
-    board.vel.tx = 0; board.vel.tz = 0;
-    board.snapCamera();
-    grab = board.groundWorld(ev.clientX, ev.clientY);
-    fling = { x: 0, z: 0, t: performance.now() };
-    if (ev.button === 2) rightDrag = { x: ev.clientX, y: ev.clientY };
+  bindView(canvas, {
+    board,
+    hover: (x, y) => {
+      if (!tool) { board.hoverAt(x == null ? null : board.groundHit(x, y)); return; }
+      if (tool.how === "drag") return;
+      if (x == null) { if (tool.how === "pick") aimTool(null); return; }
+      tool.how = "pick";
+      aimTool(x, y);
+    },
+    cancel: () => { if (!cancelTool() && (hudScratch.hasSel || pendingPlot)) { clearGhost(); act(10); sfx("back"); } },
+    busy: () => !!tool,
+    empty: (x, y) => { const hit = board.groundHit(x, y); return !!hit && !hit.plot && !hit.chest; },
+    tap: (x, y) => {
+      if (!handle || !running) return;
+      stopLesson();
+      if (tool) { if (tool.how !== "drag") dropTool(x, y); return; }
+      const hit = board.groundHit(x, y);
+      if (hit) onTap(hit);
+    },
   });
-  on("pointermove", (ev) => {
-    if (rightDrag && (ev.buttons & 2)) {
-      board.goal.pitch += (ev.clientY - rightDrag.y) * 0.006;
-      board.clampTarget();
-      board.snapCamera();
-      rightDrag = { x: ev.clientX, y: ev.clientY };
-      moved = true;
-      return;
-    }
-    if (!pointers.has(ev.pointerId)) { board.hoverAt(board.groundHit(ev.clientX, ev.clientY)); return; }
-    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    const pts = [...pointers.values()];
-    if (pts.length === 1) {
-      const start = grab;
-      holdGround(ev.clientX, ev.clientY);
-      if (start && downAt && Math.hypot(ev.clientX - downAt.x, ev.clientY - downAt.y) > 8) moved = true;
-    } else if (pts.length === 2) {
-      moved = true; multi = true; grab = null;
-      const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      const midX = (pts[0].x + pts[1].x) / 2, midY = (pts[0].y + pts[1].y) / 2;
-      if (pinch) {
-        const anchor = pinch.anchor;
-        board.userZoomed = true;
-        board.goal.dist *= pinch.d / Math.max(24, d);
-        board.goal.pitch += (midY - pinch.midY) * 0.004;
-        board.clampTarget();
-        board.snapCamera();
-        const after = board.groundWorld(midX, midY);
-        if (anchor && after) board.panWorld(anchor.x - after.x, anchor.z - after.z);
-      }
-      pinch = { d, midY, anchor: board.groundWorld(midX, midY) };
-    }
-  });
-  const end = (ev) => {
-    rightDrag = null;
-    const was = pointers.size;
-    pointers.delete(ev.pointerId);
-    if (pointers.size < 2) pinch = null;
-    if (pointers.size === 1) {
-      const left = [...pointers.values()][0];
-      board.snapCamera();
-      grab = board.groundWorld(left.x, left.y);
-    }
-    if (pointers.size === 0) {
-      board.dragging = false;
-      if (moved && performance.now() - fling.t < 90) board.fling(fling.x, fling.z);
-      grab = null;
-    }
-    if (moved || multi || was !== 1 || !handle || ev.type === "pointercancel") return;
-    const now = performance.now(), hit = board.groundHit(ev.clientX, ev.clientY);
-    if (!hit) return;
-    if (now - lastTap < 280 && !(hit.plot || hit.chest || aimingMeteor || rallying)) {
-      board.userZoomed = true;
-      board.goal.tx = hit.x * 1.02;
-      board.goal.tz = hit.z * 1.02;
-      board.goal.dist = Math.max(9, board.goal.dist * 0.72);
-      board.clampTarget();
-    } else if (running) onTap(hit);
-    lastTap = now;
-  };
-  on("pointerup", end);
-  on("pointercancel", end);
-  on("wheel", (ev) => {
-    ev.preventDefault();
-    board.userZoomed = true;
-    board.goal.dist *= ev.deltaY > 0 ? 1.08 : 0.92;
-    board.clampTarget();
-  }, { passive: false });
-  on("contextmenu", (ev) => ev.preventDefault());
+  paintView = buildViewbar(board, sfx);
   window.addEventListener("keydown", onKey);
+  window.addEventListener("pointermove", (ev) => { if (ev.pointerType === "mouse") mouseAt = [ev.clientX, ev.clientY]; }, true);
+  // a right click off the field puts down what is held too
+  window.addEventListener("pointerdown", (ev) => { if (ev.button === 2 && ev.target !== canvas && tool) { droppedAt = performance.now(); cancelTool(); } }, true);
 }
 
 function onTap(hit) {
-  if (aimingMeteor) {
-    const hud = parseHud();
-    const ready = hud.quest ? hud.quest.charges > 0 : hud.gold >= 45;
-    stopAiming();
-    endPrompt();
-    board.clearMarks();
-    if (!ready) { refuse("Meteor costs 45 gold."); return; }
-    castMeteor(hit.x, hit.z);
-    noteTutorial("meteor");
-    unlockAch("meteor");
-    buzz(12);
-  } else if (rallying) {
-    point(hit.x * 64, hit.z * 64);
-    const find = () => parseWorld().towers.find((t) => t.id === hudScratch.selectedTower);
-    const before = find(), rx = before?.rx, ry = before?.ry;
-    act(ACT.RALLY);
-    const after = find();
-    endRally();
-    if (after && (after.rx !== rx || after.ry !== ry)) buzz(12);
-    else showToast("Rally cancelled. Pick a marked stretch of road.");
-  } else if (hit.chest) {
+  if (hit.chest) {
     act(ACT.CHEST);
     buzz(16);
   } else onBoardTap(hit);
@@ -689,46 +576,42 @@ function onKey(ev) {
   if (!handle || !running || builtMap < 0 || camp.inDialog() || !$("boons").hidden) return;
   // a focused button answers Space and Enter itself
   const onButton = ev.target.closest?.("button") && ev.target.matches(":focus-visible");
-  const zoom = (k) => { board.userZoomed = true; board.goal.dist *= k; };
+  if (tool && tool.how !== "drag" && !ev.shiftKey && !(onButton && (key === "Enter" || key === " ")) && steerTool(key, ev.repeat)) { ev.preventDefault(); return; }
+  if (viewKey(board, key, ev.shiftKey)) { if (key.startsWith("Arrow")) ev.preventDefault(); return; }
   switch (key) {
-    case "w": case "ArrowUp": board.nudgePan(0, -0.45); break;
-    case "s": case "ArrowDown": board.nudgePan(0, 0.45); break;
-    case "a": case "ArrowLeft": board.nudgePan(-0.45, 0); break;
-    case "d": case "ArrowRight": board.nudgePan(0.45, 0); break;
-    case "+": case "=": zoom(0.9); break;
-    case "-": zoom(1.1); break;
     case " ": case "p":
       if (key === " " && onButton) return;
       ev.preventDefault(); $("btn-pause").click(); break;
     case "Enter":
       if (onButton) return;
       ev.preventDefault();
-      if (ghost) commitPlace(); else $("btn-wave").click();
+      $("btn-wave").click();
       break;
     case "Escape": {
-      const busy = ghost || pendingPlot || rallying || aimingMeteor || hudScratch.hasSel || hudScratch.selectedKind >= 0;
-      if (!busy) { openBattleMenu(); break; }
-      clearGhost(); endRally();
-      if (aimingMeteor) { stopAiming(); endPrompt(); }
+      if (cancelTool()) break;
+      if (teaching()) { stopLesson(); break; }
+      if (!pendingPlot && !hudScratch.hasSel && hudScratch.selectedKind < 0) { openBattleMenu(); break; }
+      clearGhost();
       act(10); sfx("back");
       break;
     }
     case "u": act(3); break;
     case "f": $("btn-speed").click(); break;
-    case "m": $("btn-meteor").click(); break;
+    case "m": if (aimingMeteor) cancelTool(); else meteorHandle.begin("keys"); break;
     case "g": $("btn-guard").click(); break;
     case "c": openBook(); break;
     default: {
       const card = /^[1-7]$/.test(key) ? $("dock").children[+key - 1] : null;
       if (!card || card.hidden) return;
-      card.click();
+      if (tool?.kind === +card.dataset.kind) cancelTool(); else card.tool.begin("keys");
     }
   }
-  board.clampTarget();
 }
 
-// ---------- building ----------
-let ghost = null, pendingPlot = null, armed = null, aimingMeteor = false, rallying = false, tipText = "";
+// ---------- tools: building, Meteor and Rally ----------
+// `tool` is what the hand holds: { def, type, kind, how, at, world }.
+let ghost = null, pendingPlot = null, aimingMeteor = false, rallying = false, tipText = "", tool = null, mouseAt = null, toldPlot = false, droppedAt = -1e9;
+const COIN = '<img src="/ui/v3/icon-coin.webp" alt="">';
 
 function refuse(msg) { sfx("invalid"); showToast(msg); }
 
@@ -737,37 +620,134 @@ function prompt(msg) {
   $("btn-hint-skip").hidden = true;
   $("hint").hidden = false;
   $("hint-text").textContent = msg;
-  placeHint();
+  refloat("hint");
 }
 function endPrompt() {
   $("btn-hint-skip").hidden = false;
   if (stored("td.hint.v1")) $("hint").hidden = true;
   else paintTutorial();
 }
-function stopAiming() { aimingMeteor = false; $("btn-meteor").classList.remove("active"); document.body.classList.remove("aiming"); }
 
-function toggleRally() {
-  if (rallying) return endRally();
-  if (aimingMeteor) stopAiming();
-  sfx("select");
-  rallying = true; board.rallying = true; armed = null;
-  prompt("Tap the marked road to move your soldiers.");
-  $("inspect").classList.add("rallying");
+// Takes a tool in hand. `how`: drag, pick or keys.
+function takeUp(def, how) {
+  stopLesson();
+  cancelTool(true);
+  tool = { def, type: def.type, kind: def.kind, how, at: null, world: null };
+  document.body.classList.toggle("dragging", how === "drag");
+  board.hoverAt(null);
+  def.start();
+  if (how === "keys") {
+    prompt(def.keys);
+    document.activeElement?.blur?.();
+    // start under the mouse if it rests on the field, else somewhere sensible
+    const s = mouseAt && def.type === "meteor" && onField(...mouseAt) ? board.groundWorld(...mouseAt) : board.suggest(def.spot || def.type);
+    if (s) aimWorld(s);
+  } else if (how === "pick") prompt(def.pick);
+  return true;
 }
-function endRally() {
-  if (!rallying) return;
-  rallying = false; board.rallying = false;
-  $("inspect").classList.remove("rallying");
-  endPrompt();
+function release() {
+  if (!tool) return;
+  const t = tool;
+  tool = null; aimTag(null);
+  document.body.classList.remove("dragging");
+  if ($("btn-hint-skip").hidden) endPrompt();
+  t.def.stop();
 }
+function cancelTool(quiet = false) {
+  if (!tool) return false;
+  const t = tool;
+  release();
+  t.def.drop?.();
+  if (!quiet) sfx(t.type === "meteor" ? "meteor_cancel" : "back");
+  return true;
+}
+const dropAll = () => { cancelTool(true); clearGhost(); };
+function aimTool(x, y) {
+  if (!tool) return;
+  tool.at = x == null ? null : [x, y];
+  tool.world = null;
+  if (x == null) { tool.def.show(null); aimTag(null); return; }
+  tool.def.show(x, y);
+}
+function aimWorld(w) {
+  tool.world = w; tool.at = null;
+  const p = board.screenAt(w.x, w.z);
+  tool.def.show(p.x, p.y, w);
+}
+function dropTool(x, y, w) {
+  if (!tool) return;
+  const t = tool;
+  if (!t.def.commit(x, y, w) && t.how === "drag" && tool === t) cancelTool();
+}
+// Arrow keys steer a tool in hand.
+function steerTool(key, again) {
+  const d = { ArrowLeft: [-1, 0], a: [-1, 0], ArrowRight: [1, 0], d: [1, 0], ArrowUp: [0, -1], w: [0, -1], ArrowDown: [0, 1], s: [0, 1] }[key];
+  if (key === "Enter" || key === " ") {
+    if (tool.how !== "keys" && !tool.at) return key === "Enter";
+    if (again) return true;
+    if (tool.world) { const p = board.screenAt(tool.world.x, tool.world.z); dropTool(p.x, p.y, tool.world); }
+    else if (tool.at) dropTool(...tool.at);
+    return true;
+  }
+  if (!d) return false;
+  const from = tool.world || (tool.at ? board.groundWorld(...tool.at) : null), spot = tool.def.spot || tool.type;
+  if (tool.how !== "keys") { tool.how = "keys"; prompt(tool.def.keys); }
+  if (!from) { const s = board.suggest(spot); if (s) aimWorld(s); return true; }
+  let s;
+  if (tool.type === "meteor") {
+    const p = board.screenAt(from.x, from.z);
+    s = board.groundWorld(p.x + d[0] * 28, p.y + d[1] * 28);
+    s = { x: Math.max(0.2, Math.min(15.8, s.x)), z: Math.max(0.2, Math.min(8.8, s.z)) };
+  } else s = board.suggest(spot, from, d);
+  if (!s) return true;
+  // keep the choice in view
+  const p = board.screenAt(s.x, s.z), c = board.cam;
+  if (p.x < innerWidth * 0.1 || p.x > innerWidth * 0.9 || p.y < innerHeight * 0.2 || p.y > innerHeight * 0.78) c.pan(s.x * 80 - c.goal.x, s.z * 80 - c.goal.z);
+  aimWorld(s);
+  return true;
+}
+// Keeps the preview true as the camera and the crowd move.
+function followTool(dt) {
+  if (!tool) return;
+  if (tool.world) aimWorld(tool.world);
+  else if (tool.at) {
+    // a drag held at the edge of the screen pulls the view along
+    if (tool.how === "drag" && board.cam) {
+      const [x, y] = tool.at, v = 320 * dt * board.cam.goal.zoom;
+      const dx = x < 28 ? -1 : x > innerWidth - 28 ? 1 : 0, dy = y < 60 ? -1 : 0;
+      if (dx || dy) board.cam.slide(dx * v, dy * v);
+    }
+    tool.def.show(...tool.at);
+  }
+}
+const handleOf = (def) => {
+  const mine = () => tool?.def === def;
+  const live = () => handle && running && builtMap >= 0;
+  return {
+    begin: (how) => !!(live() && def.ready(how) && takeUp(def, how)),
+    move: (x, y) => { if (mine()) aimTool(x, y); },
+    drop: (x, y) => { if (mine()) dropTool(x, y); },
+    cancel: () => { if (mine()) cancelTool(); },
+    active: mine,
+    teach: () => {
+      if (!live() || !def.ready("tap")) return;
+      cancelTool(true);
+      stopLesson();
+      const s = board.suggest(def.spot || def.type);
+      if (!s) return;
+      sfx("click");
+      showToast(tipText = def.lesson(), 3000);
+      teachDrag(def.btn(), board.screenAt(s.x, s.z), (x, y) => { if (tool) return; if (x == null) def.unshow(); else def.show(x, y, null, true); }, def.icon());
+      def.taught?.();
+    },
+  };
+};
+const around = (x, y, r, up = r) => ({ left: x - r, right: x + r, top: y - up, bottom: y + r });
+
 function pickSpec(branch) {
-  const cost = branch === 1 ? hudScratch.sel.specA : hudScratch.sel.specB;
-  if (!cost) { refuse("Unlock this specialization in the Armory."); return; }
-  if (cost > hudScratch.gold) { act(ACT.SPEC, branch); return; }
-  if (armed !== `spec${branch}`) { armed = `spec${branch}`; sfx("click"); return; }
-  armed = null;
   act(ACT.SPEC, branch);
-  buzz(16);
+  if (parseHud().sel.tier > 2) buzz(16);
+  refreshHud();
 }
 
 function buildable(col, row) {
@@ -775,107 +755,109 @@ function buildable(col, row) {
   return world.layout.plots.some((p) => p.col === col && p.row === row) && !world.towers.some((t) => t.col === col && t.row === row);
 }
 
-function placeConfirmAt(col, row) {
-  const box = $("place-confirm");
-  const at = board.screenOf(col, row);
-  box.hidden = false;
-  const topbar = document.querySelector(".topbar").getBoundingClientRect();
-  const rail = $("actions").getBoundingClientRect();
-  let floor = $("dock").getBoundingClientRect();
-  if (rail.top < floor.top) floor = rail;
-  const w = box.offsetWidth || 168, h = box.offsetHeight || 84;
-  const sysTop = innerHeight > 500 && innerWidth <= 820 ? $("sysbar").getBoundingClientRect().bottom + 8 : 0;
-  const minTop = Math.max(8, topbar.bottom + 8, sysTop);
-  const maxTop = Math.max(minTop, floor.top - h - 8);
-  // sit clear of the tower body, flipping sides at the screen edge
-  const gap = Math.max(34, board.screenOf(col + 0.6, row).x - at.x);
-  const left = at.x + gap + w <= innerWidth - 8 ? at.x + gap : Math.max(8, at.x - gap - w);
-  const top = Math.max(minTop, Math.min(at.y - h * 0.75, maxTop));
-  box.style.left = `${Math.round(left)}px`;
-  box.style.top = `${Math.round(top)}px`;
-}
-
-function showGhost(kind, col, row) {
-  if (!buildable(col, row)) {
-    if (ghost) return;
-    act(10);
-    if (col >= 0) { pointCell(col, row, 1); sfx("select"); }
-    return;
+function showGhost(kind, col, row, quiet = false) {
+  const cost = hudScratch.costs[kind], ok = cost <= hudScratch.gold;
+  if (!ghost || ghost.kind !== kind || ghost.col !== col || ghost.row !== row || ghost.ok !== ok) {
+    ghost = { kind, col, row, ok };
+    board.setGhost(kind, col, row, ok, TOWERS[kind].range);
   }
-  ghost = { kind, col, row };
-  sfx("click");
-  board.setBuildGrid(true);
-  board.setGhost(kind, col, row, true, TOWERS[kind].range);
-  placeConfirmAt(col, row);
+  if (!quiet) aimTag(`${COIN}${cost}`, board.boxOf(col, row), ok ? "" : "bad");
 }
+function hideGhost() { if (ghost) { ghost = null; board.clearMarks(); } aimTag(null); }
 
 function clearGhost() {
   const toast = $("toast");
   if (tipText && toast.textContent === tipText) { toast.hidden = true; tipText = ""; }
+  stopLesson();
+  if (tool?.type === "tower") cancelTool(true);
   ghost = null;
   pendingPlot = null;
+  aimTag(null);
   board.clearMarks();
-  board.setBuildGrid(false);
-  $("place-confirm").hidden = true;
 }
 
-function commitPlace() {
-  if (!ghost || !handle) return;
-  const kind = ghost.kind;
-  pointCell(ghost.col, ghost.row);
+function commitPlace(kind, col, row) {
+  if (!handle || !buildable(col, row)) return false;
+  const cost = parseHud().costs[kind];
+  if (cost > hudScratch.gold) { refuse(`${TOWERS[kind].name} costs ${cost} gold.`); return false; }
+  release();
+  if (hudScratch.selectedKind !== kind) act(1, kind);
+  pointCell(col, row);
   act(2);
   // one tower per pick: leave build mode and keep the new tower selected
-  const hud = parseHud(), built = hud.selectedTower;
+  const built = parseHud().selectedTower;
   clearGhost();
   if (built < 0) {
     act(10);
-    showToast(`${TOWERS[kind].name} costs ${hud.costs[kind]} gold.`);
-    return;
+    showToast(`${TOWERS[kind].name} costs ${cost} gold.`);
+    return true;
   }
   act(9, built);
   buzz(12);
   noteTutorial("place");
-  unlockAch("tower");
+  return true;
 }
 
 function onBoardTap(hit) {
   const { col, row } = hit;
   const hud = refreshHud();
   if (!hud) return;
-  if (hud.selectedKind >= 0) { showGhost(hud.selectedKind, col, row); return; }
-  if (col < 0) { pendingPlot = null; if (hud.hasSel) { act(10); sfx("back"); } }
+  if (col < 0) { if (pendingPlot) clearGhost(); if (hud.hasSel) { act(10); sfx("back"); } }
   else if (buildable(col, row)) {
     if (hud.hasSel) act(10);
+    ghost = null; aimTag(null);
     pendingPlot = { col, row };
     board.markPlot(col, row);
     sfx("click");
     bump($("dock"), "nudge");
-  } else { pendingPlot = null; pointCell(col, row, 1); sfx("select"); }
+    if (coarse && !toldPlot && stored("td.hint.v1")) { toldPlot = true; showToast(tipText = "Tap a tower to build it here.", 2400); }
+  } else { if (pendingPlot) clearGhost(); pointCell(col, row, 1); sfx("select"); }
 }
 
 function bindCard(btn) {
-  const kind = +btn.dataset.kind;
-  btn.onclick = () => {
-    endRally();
-    if (aimingMeteor) { stopAiming(); endPrompt(); }
-    if (hudScratch.selectedKind === kind && !ghost && !pendingPlot) { act(10); sfx("back"); clearGhost(); return; }
-    act(1, kind);
-    noteTutorial("tower");
-    if (!seen.towers.includes(kind) && stored("td.hint.v1")) showToast(tipText = `${TOWERS[kind].name}: ${TOWERS[kind].stats}`, 3000);
-    if (ghost) showGhost(kind, ghost.col, ghost.row);
-    else if (pendingPlot) { const p = pendingPlot; pendingPlot = null; showGhost(kind, p.col, p.row); }
+  const kind = +btn.dataset.kind, T = TOWERS[kind];
+  const cell = (x, y, w) => w || board.groundHit(x, y, true);
+  const def = {
+    type: "tower", spot: "plot", kind, btn: () => btn, icon: () => btn.querySelector("img").src,
+    pick: `Click a plot to build ${T.name}. Right click cancels.`, keys: `Arrows choose a plot, Enter builds ${T.name}.`,
+    lesson: () => `Drag ${T.name} onto a plot. ${T.stats}`,
+    ready(how) {
+      const cost = parseHud().costs[kind];
+      if (cost > hudScratch.gold) { refuse(`${T.name} costs ${cost} gold.`); return false; }
+      // a plot chosen first takes the tower at once
+      if (pendingPlot && how !== "drag" && buildable(pendingPlot.col, pendingPlot.row)) { commitPlace(kind, pendingPlot.col, pendingPlot.row); return false; }
+      return true;
+    },
+    start() {
+      pendingPlot = null; ghost = null; board.clearMarks();
+      act(1, kind);
+      if (!seen.towers.includes(kind) && stored("td.hint.v1")) showToast(tipText = `${T.name}: ${T.stats}`, 3000);
+    },
+    stop: hideGhost,
+    drop() { act(10); },
+    unshow: hideGhost,
+    show(x, y, w, lesson) {
+      const c = x == null ? null : cell(x, y, w);
+      if (c && buildable(c.col, c.row)) showGhost(kind, c.col, c.row, lesson); else hideGhost();
+    },
+    commit(x, y, w) {
+      const c = cell(x, y, w);
+      if (c && buildable(c.col, c.row)) return commitPlace(kind, c.col, c.row);
+      // a click on a standing tower selects it
+      const hit = !w && tool.how === "pick" ? board.groundHit(x, y) : null;
+      if (hit?.plot) { cancelTool(true); onBoardTap(hit); return true; }
+      return false;
+    },
   };
-  btn.addEventListener("pointerdown", (ev) => { capturePointer(btn, ev.pointerId); btn.dataset.drag = "1"; });
-  btn.addEventListener("pointerup", (ev) => {
-    if (btn.dataset.drag !== "1" || !handle || !world) return;
-    btn.dataset.drag = "0";
-    const r = btn.getBoundingClientRect();
-    if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) return;
-    const hit = board.groundHit(ev.clientX, ev.clientY);
-    if (!hit || !buildable(hit.col, hit.row)) return;
-    act(1, kind);
-    showGhost(kind, hit.col, hit.row);
-  });
+  btn.tool = handleOf(def);
+  bindTool(btn, btn.tool);
+  // pointing at a card previews it on a chosen plot
+  const peek = () => { if (pendingPlot && !tool) showGhost(kind, pendingPlot.col, pendingPlot.row); };
+  const unpeek = () => { if (pendingPlot && !tool && ghost?.kind === kind) { hideGhost(); board.markPlot(pendingPlot.col, pendingPlot.row); } };
+  btn.addEventListener("pointerenter", (ev) => { if (ev.pointerType === "mouse") peek(); });
+  btn.addEventListener("pointerleave", unpeek);
+  btn.addEventListener("focus", () => { if (btn.matches(":focus-visible")) peek(); });
+  btn.addEventListener("blur", unpeek);
 }
 
 function castGuard() {
@@ -893,23 +875,71 @@ function castGuard() {
     showToast(after.lives > lives ? "Guard restored lives and shields your towers" : after.lives < after.maxLives ? "Guard shields your towers. Lives mend once every five waves." : "Guard shields your towers for 10 seconds");
   }
   buzz(16);
-  unlockAch("guard");
 }
 
-function aimMeteor() {
-  endRally();
-  if (aimingMeteor) { stopAiming(); endPrompt(); sfx("back"); return; }
-  const hud = parseHud();
-  if (hud.quest && !hud.quest.charges) { refuse(`Meteor is ready in ${camp.meteorWait(hud.quest)} seconds.`); return; }
-  if (!hud.quest && hud.gold < 45) { refuse("Meteor costs 45 gold."); return; }
-  clearGhost();
-  if (hud.selectedKind >= 0) act(10);
-  aimingMeteor = true;
-  $("btn-meteor").classList.add("active");
-  document.body.classList.add("aiming");
-  sfx("aim");
-  prompt("Tap the road to drop the meteor.");
-}
+const meteorReady = (hud) => (hud.quest ? hud.quest.charges > 0 : hud.gold >= 45);
+const endRally = () => { if (tool?.type === "rally") release(); };
+const meteorHandle = handleOf({
+  type: "meteor", btn: () => $("btn-meteor"), icon: () => "/ui/v3/icon-meteor.webp",
+  pick: "Click to drop Meteor. Right click cancels.", keys: "Arrows aim, Enter drops Meteor.",
+  lesson: () => "Drag Meteor onto the road to strike.",
+  ready() {
+    const hud = parseHud();
+    if (hud.quest && !hud.quest.charges) { refuse(`Meteor is ready in ${camp.meteorWait(hud.quest)} seconds.`); return false; }
+    if (!hud.quest && hud.gold < 45) { refuse("Meteor costs 45 gold."); return false; }
+    return true;
+  },
+  start() {
+    clearGhost();
+    if (hudScratch.selectedKind >= 0) act(10);
+    aimingMeteor = true; board.slowAim = true;
+    $("btn-meteor").classList.add("active");
+    document.body.classList.add("aiming");
+    sfx("meteor_aim");
+  },
+  stop() { aimingMeteor = false; board.slowAim = false; board.aim(null); $("btn-meteor").classList.remove("active"); document.body.classList.remove("aiming"); },
+  unshow() { board.aim(null); },
+  show(x, y, w, lesson) {
+    if (x == null) { board.aim(null); return; }
+    const g = w || board.groundWorld(x, y), r = board.aim("meteor", g.x, g.z, 1.5);
+    if (!lesson && r) aimTag(!r.ok ? "Off the field" : r.hits ? `${r.hits} ${r.hits === 1 ? "foe" : "foes"}` : "", around(x, y, 30, 64), r.ok ? "hot" : "bad");
+  },
+  commit(x, y, w) {
+    const g = w || board.groundWorld(x, y);
+    if (!board.aim("meteor", g.x, g.z, 1.5)?.ok) return false;
+    release();
+    board.clearMarks();
+    if (!meteorReady(parseHud())) { refuse("Meteor costs 45 gold."); return true; }
+    castMeteor(g.x, g.z);
+    noteTutorial("meteor");
+    buzz(12);
+    return true;
+  },
+});
+const rallyHandle = handleOf({
+  type: "rally", btn: () => $("btn-rally"), icon: () => "/ui/v3/icon-rally.webp",
+  pick: "Click the marked road to move your soldiers.", keys: "Arrows choose, Enter moves your soldiers.",
+  lesson: () => "Drag Rally onto the road to move your soldiers.",
+  ready: () => hudScratch.hasSel && hudScratch.sel.kind === 5,
+  start() { sfx("select"); rallying = true; board.rallying = true; $("inspect").classList.add("rallying"); document.body.classList.add("aiming"); },
+  stop() { rallying = false; board.rallying = false; board.aim(null); $("inspect").classList.remove("rallying"); document.body.classList.remove("aiming"); },
+  taught() { board.rallying = true; },
+  unshow() { board.aim(null); if (!teaching()) board.rallying = false; },
+  show(x, y, w, lesson) {
+    if (x == null) { board.aim(null); return; }
+    const g = w || board.groundWorld(x, y), r = board.aim("rally", g.x, g.z);
+    if (!lesson && r) aimTag(r.ok ? "" : "Too far", around(x, y, 20, 44), "bad");
+  },
+  commit(x, y, w) {
+    const g = w || board.groundWorld(x, y), r = board.aim("rally", g.x, g.z);
+    if (!r?.ok) return false;
+    point(r.x * 64, r.z * 64);
+    act(ACT.RALLY);
+    release();
+    buzz(12);
+    return true;
+  },
+});
 
 // ---------- quick play previews ----------
 const preview = new Previews();
@@ -945,20 +975,11 @@ function drawScout(dt) {
   preview.tick(dt);
   drawPreview(v, $("map-max-canvas"));
 }
-function paintSimToggles() {
-  document.querySelectorAll("#sim-toggles [data-sim]").forEach((btn) => {
-    const on = +btn.dataset.sim === preview.simKind;
-    btn.classList.toggle("active", on);
-    btn.setAttribute("aria-pressed", on);
-  });
-  $("btn-sim-clear").hidden = preview.simKind < 0;
-}
 async function openScout(map) {
   const view = await loadPreview(map);
   if (!view) return;
   scoutMap = map;
   preview.clearSims(view);
-  paintSimToggles();
   $("map-max").hidden = false;
   $("range-hint").hidden = stored("td.rangehint.v1") === "1";
   audio.music(REGION_CUES[map], 0.5);
@@ -968,56 +989,17 @@ function closeScout() {
   sfx("back");
   $("map-max").hidden = true;
   preview.clearSims(preview.maps[scoutMap]);
-  paintSimToggles();
   audio.music("menu", 1);
 }
-function armSim(kind) {
-  const view = preview.maps[scoutMap];
-  if (!view) return;
-  if (view.draft) preview.commitDraft(view);
-  const hit = preview.centerTile(view, $("map-max-canvas"));
-  preview.setDraft(view, kind, hit.col, hit.row, TOWERS[kind].range);
-  paintSimToggles();
-  $("range-hint").hidden = true;
-  if (stored("td.rangehint.v1") !== "1") { store("td.rangehint.v1", "1"); noteSaved(); }
-}
+function armSim(kind) { preview.arm(kind); }
 function bindScout() {
-  const c = $("map-max-canvas");
-  let from = null, pinch = 0, dragged = false;
-  const view = () => preview.maps[scoutMap];
-  const zoom = (k) => { const v = view(); if (v) v.dist = Math.max(10, Math.min(28, v.dist * k)); };
-  c.addEventListener("pointerdown", (ev) => { capturePointer(c, ev.pointerId); from = { x: ev.clientX, y: ev.clientY }; dragged = false; });
-  c.addEventListener("pointermove", (ev) => {
-    const v = view();
-    if (!v || !from) return;
-    if (Math.hypot(ev.clientX - from.x, ev.clientY - from.y) > 6) dragged = true;
-    if (preview.simKind >= 0 && v.draft) {
-      const hit = preview.hitTile(v, c, ev.clientX, ev.clientY);
-      if (hit) preview.moveDraft(v, hit.col, hit.row, TOWERS[preview.simKind].range);
-      return;
-    }
-    v.yaw -= (ev.clientX - from.x) * 0.008;
-    v.pitch = Math.max(0.45, Math.min(1.2, v.pitch + (ev.clientY - from.y) * 0.006));
-    from = { x: ev.clientX, y: ev.clientY };
+  preview.bind($("map-max"), {
+    sfx, range: (kind) => TOWERS[kind].range,
+    placed: () => {
+      $("range-hint").hidden = true;
+      if (stored("td.rangehint.v1") !== "1") { store("td.rangehint.v1", "1"); noteSaved(); }
+    },
   });
-  c.addEventListener("pointerup", (ev) => {
-    const v = view();
-    if (preview.simKind >= 0 && v && from && !dragged) {
-      const hit = preview.hitTile(v, c, ev.clientX, ev.clientY);
-      if (hit) { preview.setDraft(v, preview.simKind, hit.col, hit.row, TOWERS[preview.simKind].range); sfx("click"); }
-    }
-    from = null; dragged = false;
-  });
-  c.addEventListener("pointercancel", () => { from = null; });
-  c.addEventListener("wheel", (ev) => { ev.preventDefault(); zoom(ev.deltaY > 0 ? 1.08 : 0.92); }, { passive: false });
-  c.addEventListener("touchmove", (ev) => {
-    if (ev.touches.length !== 2) return;
-    const d = Math.hypot(ev.touches[0].clientX - ev.touches[1].clientX, ev.touches[0].clientY - ev.touches[1].clientY);
-    if (pinch) zoom(pinch / Math.max(24, d));
-    pinch = d;
-  }, { passive: true });
-  c.addEventListener("touchend", () => { pinch = 0; });
-  $("btn-sim-clear").onclick = () => { sfx("back"); preview.clearSims(view()); paintSimToggles(); };
   $("btn-max-close").onclick = closeScout;
 }
 
@@ -1032,7 +1014,7 @@ function paintSettings() {
     const b = $(id);
     b.classList.toggle("muted", !on);
     attr(b, "aria-label", on ? "Mute sound" : "Turn sound on");
-    attr(b, "title", on ? "Mute sound" : "Turn sound on");
+    attr(b, "data-hint", on ? "Mute sound" : "Turn sound on");
   }
   text(label($("btn-mute")), on ? "Sound" : "Muted");
   board.shakeEnabled = shakeAllowed();
@@ -1066,15 +1048,22 @@ function bindUi() {
   calm.addEventListener?.("change", paintSettings);
 
   buildDock((card, kind) => (kind === "kind" ? bindCard(card) : (card.onclick = () => armSim(+card.dataset.sim))));
-  buildInspect({ spec: pickSpec, rally: toggleRally });
+  buildInspect({
+    spec: pickSpec, refuse, sfx,
+    upgrade: () => { act(3); refreshHud(); },
+    sell: () => { act(4); buzz(12); refreshHud(); },
+    cancel: () => { if (performance.now() - droppedAt < 400) return; act(10); sfx("back"); },
+    changed: () => refloat("inspect"),
+  });
   bindScout();
   board.onBoss = () => showToast("Interrupted!");
   board.onCue = runCue;
+  board.onSound = (cue, kind, level, x, y) => { const n = animSound(cue, kind, level); if (n && running) hear(n, x, y); };
   buildRunUi({
     choose: (i) => { act(ACT.CHOOSE, i); buzz(16); refreshHud(); },
     picked: () => sfx("boon_pick"),
     toast: showToast, sfx,
-    opened: () => { sfx("boon_open"); clearGhost(); endRally(); if (aimingMeteor) { stopAiming(); endPrompt(); } $("toast").hidden = true; },
+    opened: () => { sfx("boon_open"); dropAll(); $("toast").hidden = true; unexpire("toast"); },
   });
 
   press("btn-pause", () => act(7), "toggle");
@@ -1083,27 +1072,12 @@ function bindUi() {
   press("btn-close-book", closeBook, "");
   press("btn-menu", openBattleMenu, "");
   press("btn-wave", () => { act(5); noteTutorial("wave"); }, "");
-  press("btn-meteor", aimMeteor, "");
+  bindTool($("btn-meteor"), meteorHandle);
+  bindTool($("btn-rally"), rallyHandle);
   press("btn-guard", castGuard, "");
   press("btn-aim", () => act(11), "toggle");
-  press("btn-place-ok", commitPlace, "");
-  press("btn-place-no", () => { clearGhost(); act(10); }, "back");
   $("preview").onclick = (ev) => { const chip = ev.target.closest("[data-tip]"); if (chip) { sfx("click"); showToast(chip.dataset.tip, 3600); } };
 
-  press("btn-upgrade", () => {
-    const now = label($("btn-upgrade")).textContent;
-    if (now === "Locked") { refuse(hudScratch.quest ? "Unlock this tower's specializations in the Armory." : "Find a Royal Charter among your boons to specialize."); return; }
-    if (now === "Max") return;
-    if (hudScratch.sel.upgrade > hudScratch.gold) { act(3); return; }
-    if (armed !== "upgrade") { armed = "upgrade"; sfx("click"); refreshHud(); return; }
-    armed = null;
-    act(3);
-  }, "");
-  press("btn-sell", () => {
-    if (armed !== "sell") { armed = "sell"; sfx("click"); refreshHud(); return; }
-    armed = null;
-    act(4);
-  }, "");
   press("btn-hint", () => { if (hintSteps[hintStep]?.wait === "next") advanceTutorial(); });
   press("btn-hint-skip", finishTutorial, "back");
 
@@ -1132,151 +1106,16 @@ function bindUi() {
       const book = loadJSON("td.compendium.v3", { towers: [], enemies: [] });
       seen.towers = book.towers || []; seen.enemies = book.enemies || [];
       paintSettings();
-      if (stored("td.hint.v1") && !aimingMeteor && !rallying) $("hint").hidden = true;
+      if (stored("td.hint.v1") && !tool) $("hint").hidden = true;
+      deeds.reload();
       camp.reloadProgress();
     },
   });
   camp.accountChanged();
+  bindFloats({ board, splash: splashPiece((el) => refloat(el, true)), inspectMin: panelMin });
+  deeds.startDeeds({ sfx });
   if (query.has("test")) { window.__camp = camp.campDebug; window.__audio = audio; }
-  window.addEventListener("resize", () => { board.resize(); placeToast(); placeHint(); });
-}
-
-// ---------- placing the tower panel ----------
-function rectsOverlap(a, b, gap = 8) {
-  return !(a.right + gap <= b.left || a.left >= b.right + gap || a.bottom + gap <= b.top || a.top >= b.bottom + gap);
-}
-
-function towerScreenBox(tower) {
-  const at = board.screenOf(tower.col, tower.row);
-  const edge = board.screenOf(tower.col + 0.42, tower.row);
-  const radius = Math.max(26, Math.hypot(edge.x - at.x, edge.y - at.y) * 1.55);
-  return {
-    left: at.x - radius,
-    right: at.x + radius,
-    top: at.y - radius * 1.35,
-    bottom: at.y + radius * 0.75,
-  };
-}
-
-function placeInspect(hud) {
-  const sheet = document.getElementById("inspect");
-  if (!sheet || sheet.hidden || !world || !hud?.hasSel) return;
-  const tower = world.towers.find((t) => t.id === hud.selectedTower);
-  if (!tower) return;
-  const safe = {
-    top: 8 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--safe-top")) || 0),
-    right: 8,
-    bottom: 8,
-    left: 8,
-  };
-  const topbar = document.querySelector(".topbar")?.getBoundingClientRect();
-  const dock = document.getElementById("dock");
-  const dockBox = dock && getComputedStyle(dock).display !== "none" ? dock.getBoundingClientRect() : null;
-  const rail = document.getElementById("actions")?.getBoundingClientRect();
-  const buildBox = rail;
-  const confirm = document.getElementById("place-confirm");
-  const confirmBox = confirm && !confirm.hidden ? confirm.getBoundingClientRect() : null;
-  const toast = document.getElementById("toast");
-  const toastBox = toast && !toast.hidden ? toast.getBoundingClientRect() : null;
-  sheet.style.visibility = "hidden";
-  sheet.hidden = false;
-  const viewW = window.innerWidth;
-  const portraitSheet = viewW <= 820 && window.innerHeight >= viewW;
-  sheet.style.maxWidth = portraitSheet ? `${Math.max(200, viewW - 20)}px` : "";
-  sheet.style.minWidth = portraitSheet ? "0" : "";
-  const box = sheet.getBoundingClientRect();
-  const w = box.width;
-  const h = box.height;
-  const viewH = window.innerHeight;
-  const sysTop = viewH > 500 && viewW <= 820 ? document.getElementById("sysbar").getBoundingClientRect().bottom + 8 : 0;
-  const minTop = Math.max(safe.top, topbar ? topbar.bottom + 8 : safe.top, sysTop);
-  const floor = Math.min(
-    dockBox ? dockBox.top - 10 : viewH - safe.bottom,
-    buildBox ? buildBox.top - 10 : viewH - safe.bottom,
-    confirmBox ? confirmBox.top - 10 : viewH - safe.bottom,
-    viewH - safe.bottom
-  );
-  const portrait = viewW <= 820 && viewH >= viewW;
-  const towerBoxes = world.towers.map((t) => towerScreenBox(t));
-  const selectedBox = towerScreenBox(tower);
-  const sys = document.getElementById("sysbar");
-  const sysBox = sys && !sys.hidden ? sys.getBoundingClientRect() : null;
-  const blockers = [topbar, dockBox, buildBox, sysBox, confirmBox, toastBox, ...towerBoxes].filter(Boolean);
-  const at = board.screenOf(tower.col, tower.row);
-  const rightRoom = viewW - safe.right - selectedBox.right;
-  const leftRoom = selectedBox.left - safe.left;
-  const sideFirst = rightRoom >= leftRoom
-    ? [
-        { left: selectedBox.right + 12, top: at.y - h / 2 },
-        { left: selectedBox.left - w - 12, top: at.y - h / 2 },
-      ]
-    : [
-        { left: selectedBox.left - w - 12, top: at.y - h / 2 },
-        { left: selectedBox.right + 12, top: at.y - h / 2 },
-      ];
-  const candidates = portrait
-    ? [
-        { left: Math.max(safe.left, (viewW - w) / 2), top: selectedBox.top - h - 10 },
-        { left: Math.max(safe.left, (viewW - w) / 2), top: selectedBox.bottom + 10 },
-        ...sideFirst,
-        { left: Math.max(safe.left, (viewW - w) / 2), top: (dockBox ? dockBox.top - 10 : floor) - h },
-      ]
-    : [
-        ...sideFirst,
-        { left: selectedBox.right + 12, top: selectedBox.top - h - 8 },
-        { left: selectedBox.left - w - 12, top: selectedBox.top - h - 8 },
-        { left: selectedBox.right + 12, top: selectedBox.bottom + 8 },
-        { left: selectedBox.left - w - 12, top: selectedBox.bottom + 8 },
-      ];
-  const fits = (cand) => {
-    const r = { left: cand.left, top: cand.top, right: cand.left + w, bottom: cand.top + h };
-    if (r.left < safe.left || r.top < minTop || r.right > viewW - safe.right || r.bottom > floor) return false;
-    return blockers.every((b) => !rectsOverlap(r, b, 6));
-  };
-  if (toastBox) {
-    candidates.unshift({ left: selectedBox.right + 12, top: toastBox.bottom + 8 });
-    candidates.unshift({ left: selectedBox.left - w - 12, top: toastBox.bottom + 8 });
-  }
-  const pick = candidates.find(fits) || sideFirst.find((cand) => {
-    const r = { left: cand.left, top: cand.top, right: cand.left + w, bottom: cand.top + h };
-    return !rectsOverlap(r, selectedBox, 4);
-  }) || { left: Math.max(safe.left, (viewW - w) / 2), top: Math.max(minTop, floor - h) };
-  let left = Math.max(safe.left, Math.min(viewW - safe.right - w, pick.left));
-  let top = Math.max(minTop, Math.min(floor - h, pick.top));
-  if (toastBox && rectsOverlap({ left, top, right: left + w, bottom: top + h }, toastBox, 4)) {
-    top = Math.min(floor - h, toastBox.bottom + 8);
-  }
-  const placed = { left, top, right: left + w, bottom: top + h };
-  if (rectsOverlap(placed, selectedBox, 4)) {
-    left = rightRoom >= leftRoom
-      ? Math.min(viewW - safe.right - w, selectedBox.right + 12)
-      : Math.max(safe.left, selectedBox.left - w - 12);
-    top = Math.max(minTop, Math.min(floor - h, at.y - h / 2));
-  }
-  const placedFinal = { left, top, right: left + w, bottom: top + h };
-  const rangeBox = {
-    left: selectedBox.left - 36,
-    right: selectedBox.right + 36,
-    top: selectedBox.top - 24,
-    bottom: selectedBox.bottom + 24,
-  };
-  if (rectsOverlap(placedFinal, rangeBox, 4) || (dockBox && rectsOverlap(placedFinal, dockBox, 4))) {
-    const rightSlot = rangeBox.right + 12;
-    const railLeft = viewW - safe.right;
-    if (rightSlot + w <= railLeft) {
-      left = rightSlot;
-      top = Math.max(minTop, Math.min(floor - h, at.y - h / 2));
-    } else if (selectedBox.left - w - 12 >= safe.left) {
-      left = selectedBox.left - w - 12;
-      top = Math.max(minTop, Math.min(floor - h, at.y - h / 2));
-    } else {
-      top = Math.max(minTop, floor - h);
-      left = portrait ? Math.max(safe.left, (viewW - w) / 2) : Math.max(safe.left, Math.min(railLeft - w, safe.left));
-    }
-  }
-  sheet.style.left = `${Math.round(left)}px`;
-  sheet.style.top = `${Math.round(top)}px`;
-  sheet.style.visibility = "visible";
+  window.addEventListener("resize", () => { board.resize(); refloat(); });
 }
 
 // ---------- updates ----------
@@ -1309,10 +1148,10 @@ async function registerSW() {
       sw?.addEventListener("statechange", () => { if (sw.state === "installed") offer(); });
     });
     $("btn-update").onclick = reloadGame;
-    // keep the music for offline play, in the one format this browser uses
+    // keep upgraded towers and the music for offline play, in the one format this browser uses
     const ready = await navigator.serviceWorker.ready, net = navigator.connection;
     const spare = !!net?.saveData || net?.type === "cellular";
-    setTimeout(() => audio.audioFiles().then((keep) => ready.active?.postMessage({ keep, spare })).catch(() => {}), 6000);
+    setTimeout(() => audio.audioFiles().catch(() => null).then((keep) => ready.active?.postMessage(keep ? { keep, spare } : { later: true, spare })), 6000);
   } catch { /* the game runs without it */ }
 }
 
@@ -1322,8 +1161,7 @@ function buzz(ms) { if (navigator.vibrate && navigator.userActivation?.hasBeenAc
 async function shareGame() {
   const hud = hudScratch, data = { title: "TD", text: "Hold the realm in TD, a medieval tower defense.", url: location.origin + "/" };
   if (battle?.run) {
-    data.text = `I reached wave ${hud.wave} on seed ${battle.seed}. Can you hold longer?`;
-    data.url = runUrl(battle.seed, battle.map, battle.diff);
+    data.text = `I reached wave ${hud.wave} in an endless run on ${DIFFS[battle.diff]}. Can you hold longer?`;
   } else if (battle) {
     data.text = hud.phase === 1 ? `I held ${MAPS[battle.map]} on ${DIFFS[battle.diff]} with ${hud.lives} lives to spare.` : `I held ${MAPS[battle.map]} through ${Math.max(0, hud.wave - 1)} waves. Can you do better?`;
   }
@@ -1334,71 +1172,25 @@ async function shareGame() {
   } catch (err) { if (err?.name !== "AbortError") showToast("Could not share from this browser"); }
 }
 
-function unlockAch(id, quiet = false) {
-  if (deedDone(id)) return;
-  store(`td.ach.${id}`, "1");
-  noteSaved();
-  const d = DEEDS.find((x) => x.id === id);
-  if (d && !quiet) { deeds.push(d); if (deeds.length === 1) showDeed(); }
-}
-const deeds = [];
-function showDeed() {
-  const d = deeds[0], el = $("deed");
-  if (!d) return;
-  el.querySelector("img").src = d.icon;
-  el.querySelector("b").textContent = d.label;
-  el.hidden = false;
-  bump(el, "in");
-  sfx("achieve", { delay: 0.3 });
-  setTimeout(() => { el.hidden = true; deeds.shift(); showDeed(); }, 3200);
-}
-
-// The lowest edge of the controls along the top of the screen.
-function hudTop() {
-  const topbar = document.querySelector(".topbar").getBoundingClientRect();
-  const sys = innerHeight <= 500 || innerWidth <= 820 ? $("sysbar").getBoundingClientRect().bottom : 0;
-  const bar = $("runbar");
-  const run = bar && !bar.hidden && innerWidth <= 820 && innerHeight > 500 ? bar.getBoundingClientRect().bottom : 0;
-  return Math.max(topbar.bottom, sys, run);
-}
-function placeToast() {
-  const toast = $("toast");
-  if (toast.hidden) return;
-  const over = $("hud").hidden || camp.inDialog();
-  const hint = $("hint"), hb = !over && !hint.hidden ? hint.getBoundingClientRect() : null;
-  const below = hb && (innerWidth <= 820 || innerHeight <= 500 || hb.right + 8 > innerWidth - 12 - toast.offsetWidth) ? hb.bottom : 0;
-  toast.style.top = over ? "" : `${Math.round(Math.max(hudTop(), below) + 8)}px`;
-  toast.classList.toggle("over", over);
-  if (lastInspectHud && !over) placeInspect(lastInspectHud);
-}
-function placeHint() {
-  const hint = $("hint");
-  if (hint.hidden) return;
-  hint.style.top = innerWidth <= 820 && innerHeight > 500 ? `${Math.round(hudTop() + 10)}px` : "";
-}
 function showToast(msg, ms = 2200, tone = "") {
   const toast = $("toast");
   if (!msg) return;
   toast.hidden = false;
   toast.textContent = msg;
   toast.className = `toast ${tone}`;
-  bump(toast, "in");
-  placeToast();
-  clearTimeout(showToast.timer);
-  showToast.timer = setTimeout(() => { toast.hidden = true; }, ms);
+  expire(toast, ms, () => { toast.hidden = true; }, () => bump(toast, "in"));
 }
 
 // ---------- tutorial ----------
 let hintStep = 0;
 const hintSteps = [
-  { text: coarse ? "Drag the ground to look around. Pinch to zoom." : "Drag the ground to look around. Scroll to zoom.", wait: "next" },
-  { text: `Pick ${TOWERS[DOCK_ORDER[0]].name} from the build bar.`, wait: "tower" },
-  { text: "Tap a build plot beside the road, then confirm.", wait: "place" },
+  { text: coarse ? "Drag to look around. Pinch to zoom, twist two fingers to turn." : "Drag to look around. Right drag turns, scroll zooms.", wait: "next" },
+  { text: coarse ? `Drag ${TOWERS[DOCK_ORDER[0]].name} from the build bar onto a plot.` : `Click ${TOWERS[DOCK_ORDER[0]].name}, then click a plot beside the road.`, wait: "place" },
   { text: "Sound the horn when you are ready for the first wave.", wait: "wave" },
   { text: "", wait: "meteor" },
 ];
 function startTutorial(quest) {
-  hintSteps[4].text = quest ? "Meteor is free and recharges. Tap Meteor, then tap the road." : "Meteor costs 45 gold. Tap Meteor, then tap the road.";
+  hintSteps[3].text = `${quest ? "Meteor is free and recharges." : "Meteor costs 45 gold."} ${coarse ? "Drag it onto the road." : "Click it, then click the road."}`;
   if (stored("td.hint.v1")) return;
   hintStep = 0;
   $("hint").hidden = false;
@@ -1409,11 +1201,14 @@ function paintTutorial() {
   if (!step) return finishTutorial();
   $("hint-text").textContent = step.text;
   $("btn-hint").hidden = step.wait !== "next";
-  placeHint();
-  requestAnimationFrame(placeHint);
+  refloat("hint");
+  requestAnimationFrame(() => refloat("hint"));
 }
 function noteTutorial(event) {
-  if (!stored("td.hint.v1") && hintSteps[hintStep]?.wait === event) advanceTutorial();
+  if (stored("td.hint.v1")) return;
+  // doing the thing ahead of its turn skips the steps before it
+  const i = hintSteps.findIndex((s) => s.wait === event);
+  if (i === hintStep || (i === 1 && hintStep === 0)) { hintStep = i; advanceTutorial(); }
 }
 function advanceTutorial() {
   hintStep += 1;
@@ -1460,13 +1255,13 @@ function startTitle() {
 // ---------- boot ----------
 function fatal(err) {
   console.error(err);
-  if (/WebGL2/.test(String(err?.message))) $("fatal-text").textContent = "This browser cannot draw the battlefield. TD needs WebGL 2.";
+  if (/WebGL2/.test(String(err?.message))) $("fatal-text").textContent = "This browser cannot draw the battlefield. Try a newer browser or turn on hardware acceleration.";
   $("loading").hidden = true;
   $("fatal").hidden = false;
 }
 
 async function boot() {
-  const run = runFromQuery(query), mapParam = query.get("map");
+  const run = runFromQuery(query) || runShortcut(query), mapParam = query.get("map");
   const direct = run || (["0", "1", "2"].includes(mapParam) ? { map: +mapParam, diff: 1 } : null);
   if (direct) { $("title").hidden = true; $("loading").hidden = false; }
   bindUi();

@@ -5,16 +5,19 @@ usage: pack.py sprite_dir out.webp out.json [icon_dir]
        pack.py --unpack atlas.webp atlas.json sprite_dir
        pack.py --append sprite_dir atlas.webp atlas.json
        pack.py --repack sprite_dir atlas.webp atlas.json [drop ...]
+       pack.py --icons sprite_dir icon_dir
 Writes an RGBA atlas and a manifest {name: [x, y, w, h, ax, ay, bw]} where
 (ax, ay) is the ground anchor in 0..1 and bw the footprint width in px.
 
-Names: `<tower>-<n>` towers (0-2 tiers, 3-4 specializations), `<unit>` stills
-of the creatures (tools/models/stills.mjs), `r-*` moving tower parts, `p-*`
-props, `fx-*` effects. `<unit>_<n>` poses of older sheets are registered to
-their base pose. Painted `fx-*` files in sprite_dir
-override the procedural ones. Dev-only tool: needs numpy, scipy, pillow.
+Names: `<tower>-<n>` towers (0-2 tiers, 3-4 specializations) and `<unit>`
+creatures, both stills rendered by tools/models/stills.mjs, `p-*` props,
+`fx-*` effects. An anchors.json in sprite_dir gives {name: [ax, ay, bw]} for
+cutouts whose footing is known. `drop` takes names or patterns such as 'r-*'.
+`<unit>_<n>` poses of older sheets are registered to their base pose. Painted
+`fx-*` files in sprite_dir override the procedural ones.
+Dev-only tool: needs numpy, scipy, pillow.
 """
-import glob, json, math, os, sys
+import fnmatch, glob, json, math, os, sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage as ndi
@@ -139,10 +142,17 @@ def effects():
 
 GROUNDED = {"p-bones", "p-ice", "p-wreck", "p-flag", "p-chest", "p-chestopen"}
 FLYERS = {"bat", "wyvern"}
-RIGGED = {"catapult", "ballista"}
 # creatures whose poses are registered on the body core only
 CORE = {"warg": (0.45, 0.1, 1.0, 0.7), "ram": (0.0, 0.0, 0.6, 1.0), "dragon": (0.2, 0.45, 0.8, 1.0),
         "bat": (0.35, 0.2, 0.65, 1.0), "wyvern": (0.55, 0.2, 1.0, 0.8)}
+
+
+def cutouts(src):
+    """The pictures in src by name, and the anchors noted beside them."""
+    files = [f for f in sorted(glob.glob(os.path.join(src, "*"))) if f.lower().endswith((".png", ".webp"))]
+    notes = os.path.join(src, "anchors.json")
+    known = json.load(open(notes)) if os.path.isfile(notes) else {}
+    return {os.path.basename(f).rsplit(".", 1)[0]: Image.open(f).convert("RGBA") for f in files}, known
 
 
 def is_unit(name):
@@ -242,8 +252,7 @@ def skyline(S, W, pad):
 def icons(S, out):
     os.makedirs(out, exist_ok=True)
     for k, im in S.items():
-        # rigged towers are assembled in the browser, so their icons are kept
-        if not k.endswith("-1") or k[:-2] in RIGGED: continue
+        if not k.endswith("-1"): continue
         im = im.copy(); im.thumbnail((176, 176), Image.LANCZOS)
         c = Image.new("RGBA", (192, 192)); c.paste(im, ((192 - im.width) // 2, (192 - im.height) // 2))
         c.save(os.path.join(out, k[:-2] + ".webp"), quality=90, method=6)
@@ -261,7 +270,7 @@ def unpack(atlas, manifest, out):
 
 
 def main(src, out, manifest, icon_dir=None):
-    S = {os.path.basename(f).rsplit(".", 1)[0]: Image.open(f).convert("RGBA") for f in sorted(glob.glob(os.path.join(src, "*")))}
+    S, known = cutouts(src)
     for k in ("plot", "foundation"):
         if k in S: S[k] = soften_plot(S[k])
     if "sails" in S:
@@ -279,7 +288,7 @@ def main(src, out, manifest, icon_dir=None):
     man = {"size": [W, H], "sprites": {}}
     for k, (px, py) in pos.items():
         im = S[k]; atlas.paste(im, (px, py))
-        ax, ay, bw = units.get(k) or anchor(k, im)
+        ax, ay, bw = known.get(k) or units.get(k) or anchor(k, im)
         man["sprites"][k] = [px, py, im.width, im.height, round(float(ax), 3), round(float(ay), 3), int(bw)]
     atlas.save(out, quality=90, method=6)
     json.dump(man, open(manifest, "w"), separators=(",", ":"))
@@ -292,7 +301,7 @@ def append(src, out, manifest, pad=8):
     man = json.load(open(manifest))
     atlas = Image.open(out).convert("RGBA")
     W, H = man["size"]
-    S = {os.path.basename(f).rsplit(".", 1)[0]: Image.open(f).convert("RGBA") for f in sorted(glob.glob(os.path.join(src, "*")))}
+    S, known = cutouts(src)
     units = unit_anchors(S)
     q = 8
     used = np.zeros((4096 // q, W // q), bool)
@@ -313,7 +322,7 @@ def append(src, out, manifest, pad=8):
         if not len(ys): sys.exit("atlas is full")
         x, y = int(xs[0]) * q, int(ys[0]) * q
         take(x, y, w, h)
-        ax, ay, bw = units.get(k) or anchor(k, S[k])
+        ax, ay, bw = known.get(k) or units.get(k) or anchor(k, S[k])
         man["sprites"][k] = [x, y, w, h, round(float(ax), 3), round(float(ay), 3), int(bw)]
         placed.append((k, x, y))
         H = max(H, -(-(y + h + pad) // 64) * 64)
@@ -333,12 +342,12 @@ def repack(src, out, manifest, *drop, pad=8):
     atlas = Image.open(out).convert("RGBA")
     S, A = {}, {}
     for k, (x, y, w, h, *rest) in man["sprites"].items():
-        if k in drop: continue
+        if any(fnmatch.fnmatchcase(k, d) for d in drop): continue
         S[k] = atlas.crop((x, y, x + w, y + h)); A[k] = rest
-    new = {os.path.basename(f).rsplit(".", 1)[0]: Image.open(f).convert("RGBA") for f in sorted(glob.glob(os.path.join(src, "*")))}
+    new, known = cutouts(src)
     units = unit_anchors(new)
     for k, im in new.items():
-        ax, ay, bw = units.get(k) or anchor(k, im)
+        ax, ay, bw = known.get(k) or units.get(k) or anchor(k, im)
         S[k] = im; A[k] = [round(float(ax), 3), round(float(ay), 3), int(bw)]
     area = sum((im.width + pad) * (im.height + pad) for im in S.values())
     W = 2048 if area < 3.6e6 else 4096
@@ -358,5 +367,6 @@ def repack(src, out, manifest, *drop, pad=8):
 if __name__ == "__main__":
     if sys.argv[1] == "--unpack": unpack(*sys.argv[2:])
     elif sys.argv[1] == "--append": append(*sys.argv[2:])
+    elif sys.argv[1] == "--icons": icons(cutouts(sys.argv[2])[0], sys.argv[3])
     elif sys.argv[1] == "--repack": repack(*sys.argv[2:])
     else: main(*sys.argv[1:])

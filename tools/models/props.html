@@ -1,0 +1,67 @@
+<!doctype html>
+<!-- Contact sheet of built scenery, for checking props while authoring.
+     Serve the repository root and open
+     /tools/models/props.html?f=/web/assets/v3/props/nature.glb&k=oak,pine&n=4&s=256&y=30&p=30&z=1&snow=0 -->
+<meta charset="utf-8">
+<body style="margin:0;background:#6b7454">
+<canvas id="c"></canvas>
+<script type="module">
+import { loadPack, PROP_GLSL } from "/web/props3.js";
+const q = new URLSearchParams(location.search), num = (k, d) => +(q.get(k) ?? d);
+const pack = await loadPack("p", q.get("f") || "/web/assets/v3/props/nature.glb");
+const list = q.get("k") ? q.get("k").split(",").map((k) => pack.props[k]) : Object.values(pack.props);
+const S = num("s", 256), N = num("n", q.get("k") ? 4 : 1), pitch = num("p", 30) * Math.PI / 180, yaw0 = num("y", 30) * Math.PI / 180;
+const cols = N > 1 ? N : Math.min(list.length, num("cols", 6)), rows = Math.ceil(list.length * N / cols);
+const c = document.getElementById("c"); c.width = cols * S; c.height = rows * S;
+const gl = c.getContext("webgl2", { antialias: true, preserveDrawingBuffer: true });
+const prog = gl.createProgram();
+for (const [t, src] of [[gl.VERTEX_SHADER, `#version 300 es
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec2 aUv; layout(location=3) in vec4 aCol; layout(location=4) in vec4 aFx;
+uniform mat4 uM; uniform mat3 uR;
+out vec2 vUv; out vec3 vN; out vec3 vC; out vec4 vFx;
+void main(){ vUv=aUv; vN=uR*aNrm; vC=aCol.rgb; vFx=aFx; gl_Position=uM*vec4(aPos,1.0); }`], [gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float;
+uniform sampler2D uTex; uniform vec3 uL, uV; uniform float uSnow;
+in vec2 vUv; in vec3 vN; in vec3 vC; in vec4 vFx; out vec4 o;
+${PROP_GLSL}
+void main(){
+  vec4 t=texture(uTex,vUv); if(t.a<0.5) discard;
+  vec3 n=normalize(vN); if(!gl_FrontFacing && vFx.z<0.5) n=-n;
+  o=vec4(propLight(t.rgb*vC,n,vFx,uL,uV,vec3(1.12,1.0,0.84),1.0,uSnow),1.0);
+}`]]) {
+  const o = gl.createShader(t, src); gl.shaderSource(o, src); gl.compileShader(o);
+  if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o));
+  gl.attachShader(prog, o);
+}
+gl.linkProgram(prog); gl.useProgram(prog);
+const U = (n) => gl.getUniformLocation(prog, n);
+gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pack.bitmap);
+gl.generateMipmap(gl.TEXTURE_2D);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+const snow = num("snow", 0);
+if (snow) gl.clearColor(0.62, 0.68, 0.78, 1); else gl.clearColor(0.42, 0.455, 0.33, 1);
+gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
+const nz = (v) => { const l = Math.hypot(...v); return v.map((x) => x / l); };
+gl.uniform3fv(U("uL"), nz([-0.55, 0.75, 0.4])); gl.uniform3fv(U("uV"), [0, Math.sin(pitch), Math.cos(pitch)]); gl.uniform1f(U("uSnow"), snow);
+let i = 0;
+for (const m of list) {
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const att = (loc, arr, n, type, norm, stride = 0) => { gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, type, norm, stride, 0); };
+  att(0, m.pos, 3, gl.FLOAT, false); att(1, m.nrm, 3, gl.BYTE, true, 4); att(2, m.uv, 2, gl.UNSIGNED_SHORT, true); att(3, m.col, 4, gl.UNSIGNED_BYTE, true); att(4, m.fx, 4, gl.UNSIGNED_BYTE, true);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, m.index, gl.STATIC_DRAW);
+  const [lo, hi] = m.box, ext = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+  const fix = num("fix", 0), s = fix ? 2 / fix : 1.5 / ext * num("z", 1), cy = (lo[1] + hi[1]) / 2;
+  for (let k = 0; k < N; k++, i++) {
+    const a = yaw0 + k * 2 * Math.PI / N, ca = Math.cos(a), sa = Math.sin(a), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    // rows of the view: yaw about y, then pitch about x
+    const r0 = [ca, 0, sa], r1 = [sa * sp, cp, -ca * sp], r2 = [-sa * cp, sp, ca * cp];
+    const d = ext * 3 + 2, ty = -cy * cp * s;
+    gl.uniformMatrix4fv(U("uM"), false, [r0[0] * s, r1[0] * s, -r2[0] / d, 0, r0[1] * s, r1[1] * s, -r2[1] / d, 0, r0[2] * s, r1[2] * s, -r2[2] / d, 0, 0, ty, 0, 1]);
+    gl.uniformMatrix3fv(U("uR"), false, [ca, 0, -sa, 0, 1, 0, sa, 0, ca]);
+    gl.viewport((i % cols) * S, (rows - 1 - ((i / cols) | 0)) * S, S, S);
+    gl.drawElements(gl.TRIANGLES, m.index.length, m.index instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0);
+  }
+}
+window.done = list.map((m) => ({ key: m.name, tris: m.index.length / 3, box: m.box }));
+</script>

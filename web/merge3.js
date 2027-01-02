@@ -5,13 +5,18 @@
 // Merging lays what changed on the device since then over the server's copy:
 // stars and bests keep the higher value, unlocks are unioned, tallies such as
 // renown and battles played add up, and settings take the newer change.
+// Achievements are unioned under their earliest date.
 import { STAGES, UPGRADES, ECON } from "./campdefs.js";
 import { ROSTER_TOWERS, ROSTER_FOES } from "./roster.js";
 import { clean } from "./progress3.js";
+import { DEED_IDS, TALLIES as DEED_TALLIES, BESTS, MARKS } from "./deeds3.js";
 
-// Raise when the shape changes in a way older clients cannot read.
+// Raise when the shape changes in a way older clients cannot read. `deeds`
+// was added beside the rest, so older clients and servers carry on without it.
 export const SCHEMA = 1;
 export const MAP_KEYS = ["greenvale", "ironridge", "frostmere"];
+// The first seven achievements, kept in `flags` for older clients. Every
+// achievement, these included, lives in `deeds`.
 export const ACHIEVEMENTS = ["tower", "hold", "stars", "meteor", "guard", "endless", "book"];
 export const HINTS = ["hint", "rangehint"];
 // Synced settings and their defaults. A number is a level from 0 to 100.
@@ -45,6 +50,21 @@ function cleanCampaign(raw) {
   };
 }
 
+const counts = (v, known) => { const o = {}; for (const k of known) { const n = count(obj(v)[k]); if (n) o[k] = n; } return o; };
+const when = (v) => count(v, 8.64e15);
+
+// got: achievement id to the time it was unlocked, 0 when that is unknown.
+export function cleanDeeds(raw, flags = []) {
+  const d = obj(raw), had = obj(d.got), got = {};
+  for (const id of DEED_IDS) {
+    const at = Object.hasOwn(had, id) ? had[id] : undefined;
+    if (Number.isFinite(at) && at >= 0) got[id] = when(at);
+    else if (flags.includes(id)) got[id] = 0;
+  }
+  return { got, tally: counts(d.tally, DEED_TALLIES), best: counts(d.best, BESTS), marks: names(d.marks, MARKS) };
+}
+const withDeeds = (flags, deeds) => names([...flags, ...ACHIEVEMENTS.filter((id) => deeds.got[id] !== undefined)], FLAGS);
+
 // Accepts anything and returns a sound record in canonical form.
 export function cleanDoc(raw) {
   const d = obj(raw), run = obj(d.run), quick = obj(d.quick), seen = obj(d.seen), set = obj(d.settings);
@@ -53,14 +73,16 @@ export function cleanDoc(raw) {
     const s = obj(set[k]);
     if (isLevel(k) ? Number.isFinite(s.on) : typeof s.on === "boolean") settings[k] = { on: isLevel(k) ? count(Math.round(s.on), 100) : s.on, at: count(s.at, 8.64e15) };
   }
+  const flags = names(d.flags, FLAGS), deeds = cleanDeeds(d.deeds, flags.filter((f) => ACHIEVEMENTS.includes(f)));
   return {
     v: SCHEMA,
     campaign: cleanCampaign(d.campaign),
     run: { wave: count(run.wave), score: count(run.score), runs: count(run.runs) },
     quick: { stars: stars(quick.stars, QUICK), wins: count(quick.wins) },
-    flags: names(d.flags, FLAGS),
+    flags: withDeeds(flags, deeds),
     seen: { towers: names(seen.towers, TOWER_KEYS), foes: names(seen.foes, FOE_KEYS) },
     settings,
+    deeds,
   };
 }
 
@@ -110,6 +132,17 @@ function mergeCampaign(R, B, L) {
   return out;
 }
 
+// The earliest known date of an unlock.
+export const earlier = (a, b) => (a === undefined ? b : b === undefined ? a : !a || !b ? a || b : Math.min(a, b));
+
+function mergeDeeds(R, B, L) {
+  const got = {}, tally = {}, best = {};
+  for (const id of DEED_IDS) { const at = earlier(R.got[id], L.got[id]); if (at !== undefined) got[id] = at; }
+  for (const k of DEED_TALLIES) { const n = sum(R.tally[k] || 0, B.tally[k] || 0, L.tally[k] || 0); if (n) tally[k] = n; }
+  for (const k of BESTS) { const n = Math.max(R.best[k] || 0, L.best[k] || 0); if (n) best[k] = n; }
+  return { got, tally, best, marks: both(R.marks, L.marks, MARKS) };
+}
+
 const sameSetting = (a, b) => a === b || (!!a && !!b && a.on === b.on && a.at === b.at);
 
 function mergeSettings(R, B, L, joining) {
@@ -131,13 +164,15 @@ export function merge(remote, base, local) {
   const R = cleanDoc(remote), L = cleanDoc(local), joining = !base;
   const B = cleanDoc(base);
   if (joining) B.campaign.gen = L.campaign.gen = R.campaign.gen;
+  const deeds = mergeDeeds(R.deeds, B.deeds, L.deeds);
   return {
     v: SCHEMA,
     campaign: mergeCampaign(R.campaign, B.campaign, L.campaign),
     run: { wave: Math.max(R.run.wave, L.run.wave), score: Math.max(R.run.score, L.run.score), runs: sum(R.run.runs, B.run.runs, L.run.runs) },
     quick: { stars: best(R.quick.stars, L.quick.stars, QUICK), wins: sum(R.quick.wins, B.quick.wins, L.quick.wins) },
-    flags: both(R.flags, L.flags, FLAGS),
+    flags: withDeeds(both(R.flags, L.flags, FLAGS), deeds),
     seen: { towers: both(R.seen.towers, L.seen.towers, TOWER_KEYS), foes: both(R.seen.foes, L.seen.foes, FOE_KEYS) },
     settings: mergeSettings(R.settings, B.settings, L.settings, joining),
+    deeds,
   };
 }

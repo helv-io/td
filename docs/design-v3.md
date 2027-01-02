@@ -1,6 +1,6 @@
 # TD v3 design
 
-TD v3 turns the game into a hand-painted medieval fantasy tower defense. This doc records what the best-loved games in the genre do well and how v3 applies it.
+TD v3 turns the game into a medieval fantasy tower defense in a painterly style. Since v3.2 its world is fully 3D. This doc records what the best-loved games in the genre do well and how v3 applies it.
 
 ## Rollout
 
@@ -13,6 +13,7 @@ TD v3 turns the game into a hand-painted medieval fantasy tower defense. This do
 | 5 | Sign in with Google, the progress store in the container, and sync across devices |
 | 6 | Audio, UI polish, removal of the v2 rules and renderer, v3.0.0 release |
 | v3.1 | Rigged 3D creatures, wave banners, the Meteor sequence, and a 3D compendium viewer |
+| v3.2 | Rigged 3D towers with crews, a rotatable 3D battlefield and overworld, drag to build and aim, a compact tower panel, popup placement, a heavier Meteor, 105 achievements, and [UX guidelines](UX-GUIDELINES.md) |
 
 All six milestones are done. Milestone 6 also added `/privacy` and `/terms` and the option to delete an account's data.
 
@@ -34,7 +35,7 @@ All six milestones are done. Milestone 6 also added `/privacy` and `/terms` and 
 - Towers and monsters carry the strongest contrast and saturation. Meadows stay soft and low in detail.
 - Every monster has a unique silhouette, size class, and dominant color. Armor looks like plate, magic resistance glows, healers carry a visible aura.
 - Defenders wear royal blue and gold. The horde wears moss green, rust, bone, and crimson.
-- Nothing hides an enemy. Scenery stays off the road, towers in front of enemies turn translucent, and the enemy shows through.
+- Nothing hides an enemy. Scenery stays off the road and thins out when it stands before the field, and an enemy behind a tower shows through it.
 - The HUD hugs the corners. Only gold pickups and heavy hits print numbers, one per cluster.
 
 ### Tower identity and upgrade paths
@@ -99,7 +100,7 @@ The compendium is open from the start so players can look up a counter before th
 - Each map has one central idea.
 - Flyers take their own shorter route, and at least a few plots cover it.
 - Forests, cliffs, palisades, and stone walls frame the playfield. Land outside it is shaded and desaturated.
-- Roads are traced from the painting, and tests assert that every plot is off the road and in reach of it.
+- Roads were traced from the original paintings, and tests assert that every plot is off the road and in reach of it.
 
 | Map | Setting | Idea | Horde |
 | --- | --- | --- | --- |
@@ -111,13 +112,9 @@ Each entrance is its own full route to the castle. Targeting compares how far ea
 
 ### Generated maps
 
-Run mode plays on maps generated from a seed and composed from a painted kit in the same style as the hero maps.
+Run mode plays on maps generated from a seed and built in 3D in the same style as the hero maps.
 
-**Kit.** `tools/art/kit.py` builds `web/assets/v3/kit/`.
-
-- Terrain: seamlessly tiling grass, meadow, dirt, stone, water, cliff, and forest floor, plus 16 corner autotile transitions. Dirt, stone, and cliffs blend through those tiles. Forest edges and ponds take a rounder edge from the same corners.
-- Roads and rivers: cross-section strips that tile along their length, a painted stone bridge, and cobbled junctions.
-- Props: 37 pieces listed in `tools/kitdefs.py`, among them the castle, two lairs, trees, rocks, houses, a windmill, a farm, walls, a gate, palisades, fences, banners, and torches. Each casts its own shadow, and lit props carry torches, windows, and chimney smoke into the dusk lighting.
+**Kit.** `tools/art/kit.py` builds the terrain textures in `web/assets/v3/kit/`: seamlessly tiling grass, meadow, dirt, stone, water, cliff, forest floor, and road, a winter set, and a road strip. `tools/kitdefs.py` lists the 37 kinds of prop the generator places, and each stands for a 3D model.
 
 **Generator.** `genmap.blood` builds the same map from the same seed and depth.
 
@@ -134,9 +131,9 @@ Run mode plays on maps generated from a seed and composed from a painted kit in 
 
 **Validation.** `validate` checks that every route is connected and reaches the castle, that lengths are in range, that road and water share a cell only at a bridge, that the plot count is exact and every plot is well placed, that most of each road is covered, that the flight path is guarded, and that no prop hides a road. The generator retries until a map passes. `run_tests.blood` generates many seeds across depths, and `balance_tests.blood` plays generated maps with the simulation.
 
-**Composition.** `web/kit3.js` paints the result into one image that runs through the same ground shader as the hero maps. Three color grades vary the shared kit, and the campaign adds a high autumn and a winter look.
+**Composition.** `web/land3.js` raises the result into the same kind of 3D land as the hero maps. Three looks vary the shared scenery, and the campaign adds a high autumn and a winter look. See [The 3D world](#the-3d-world).
 
-**Access.** Run on the mode select screen, or `?seed=123`, opens an endless run on that map. `&depth=0..20` and `&diff=0..2` are optional. Words work as seeds, and an empty `?seed=` picks one.
+**Access.** Run on the mode select screen opens an endless run on a new map. The game never shows the seed. For development `?seed=123` opens the map of that seed. `&depth=0..20` and `&diff=0..2` are optional. Words work as seeds, and an empty `?seed=` picks one.
 
 ### Endless director
 
@@ -178,16 +175,16 @@ From wave 6 some monsters are elites. They have 30 percent more health, pay doub
 
 ### Juice and feedback
 
-- Towers drop in with dust and overshoot, recoil when firing, and burst with gold sparks on upgrade.
-- Catapult and trebuchet arms swing and reload. Ballistas and bombards turn toward their target and recoil. Banners wave, crystals orbit, and vats bubble.
+- Towers rise piece by piece when built, transform in a burst of gold sparks when upgraded, and collapse when sold.
+- Every tower level has its own attack, with anticipation, release, and follow-through. Archers draw and loose, crews crank, load, and light fuses, crystals charge with arcing energy, and alchemists hurl flasks. See [3D towers](#3d-towers).
 - Every monster and soldier is a rigged 3D model with its own gait: a goblin's scamper, an orc's stomp, a warg's gallop, a necromancer's glide, and wingbeats for flyers. See [3D creatures](#3d-creatures).
-- Projectiles arc and trail. Impacts throw sparks, embers, ice shards, smoke, and debris, and leave brief scorch or frost marks.
+- Projectiles are solid, arc, and trail, and each tier has its own. Impacts throw sparks, embers, ice shards, smoke, and debris, and leave brief scorch or frost marks.
 - Hits flash and make the target flinch. Health bars show a trailing chip of recent damage, with small marks for burning, poison, and chill on sturdier foes and for cracked armor. The dead collapse and then burn away: knights crash onto their backs, flyers drop, skeletons scatter into bones, and rams cave in.
 - Each wave opens with a gilded crest carrying its number and a short sting. Dragon waves get a black iron crest with dragon heads, fire, and a red vignette. The last wave of a battle, and the champion who leads it in the campaign, get a crowned crimson crest. The crest never blocks input, and under reduced motion it only fades.
-- Meteor darkens the sky and drops a burning rock that slows just before it lands, then bursts with a flash, a shockwave, debris, and a smouldering crater. See [Meteor](#meteor).
+- Meteor darkens the sky and drops a burning rock that slows just before it lands, then bursts in layers of fire that fling bodies and burning debris and leave a smouldering crater. See [Meteor](#meteor).
 - The world stays alive between waves: flowing water, waterfall mist, chimney smoke, turning sails, torches, drifting leaves, birds, and cloud shadows.
 - Daylight sinks toward dusk as the campaign advances, and torches, windows, forges, and towers light the ground. Ironridge sheds autumn leaves and Frostmere snows. Endless runs pass through dusk and back to dawn every thirty waves.
-- Screen shake is short and can be turned off. Reduced motion stills ambient animation and removes shake and overshoot.
+- Screen shake is short and can be turned off. Reduced motion calms ambient animation and removes shake.
 
 ### Boss waves
 
@@ -200,12 +197,20 @@ The Red Dragon arrives every fifth wave with an escort, its own banner and music
 
 ### Meteor
 
-The sequence lasts about two and a half seconds. The sky darkens and a sigil marks the target. The rock rushes in over 0.6 seconds, crawls for half a second just above the ground, and lands 1.3 seconds after the cast. The blast plays out slowly and the battle is back at full speed a second later.
+Meteor is dragged from its button onto the field, or clicked and then aimed. A ring on the ground shows the blast, the foes inside it light up, and a tag counts them. While it is aimed the battle eases over 0.15 seconds to a fifth of normal speed, whatever speed is set, and returns to that speed afterward.
+
+The sequence lasts about two and a half seconds. The sky darkens and a sigil marks the target. The rock rushes in over 0.6 seconds, crawls for half a second just above the ground, and lands 1.3 seconds after the cast. Everything freezes for 0.09 seconds, the blast plays out slowly, and the battle is back at full speed a second later.
+
+- The blast layers a white core, a rolling fireball, a rising column, and secondary bursts around it, with a shockwave, a wall of dust, sparks, and embers.
+- Burning chunks fly out on arcs, bounce, and smoulder. Fires and columns of smoke linger over a scorched crater.
+- Those killed are thrown clear of the blast as they die.
+- The camera is shoved and shaken, colors split for a moment, a deep boom rumbles on under clattering debris, and phones vibrate.
+- Lower graphics settings, distant views, and crowds thin the debris and smoke.
 
 - The simulation resolves the strike on the frame it is cast, exactly as before. A windup broken by Meteor is broken at once, and the rules and balance tests are untouched.
 - While the rock falls, the renderer, the HUD, and the sound hold back the outcome. Survivors keep walking with the simulation and the doomed keep walking at the pace they had.
 - Slow motion only spaces out the fixed simulation steps. Under half a second of battle passes during the fall at any game speed. Opening a menu lands the rock at once.
-- Reduced motion shortens the fall and drops the slow motion, shake, and push of the camera, and softens the flash.
+- Reduced motion shortens the fall and drops the slow motion, shake, and push of the camera, halves the debris, and softens the flash.
 
 ### Difficulty
 
@@ -235,7 +240,7 @@ v3 has two modes, chosen on a mode select screen that shows progress in each. Ru
 
 ### Run mode
 
-The Run entry offers three difficulties, three depths (0, 3, and 6), and an optional seed. `?seed=` still opens a run directly.
+The Run entry offers three difficulties and three depths (0, 3, and 6). `?seed=` still opens a run directly for development.
 
 - Every run starts on a fresh generated map with Archer, Barracks, and Mage, which together cover air, blocking, and armor.
 - After waves 2, 5, 8, and every third wave after, the player picks one of three boons. The next wave waits for the choice.
@@ -265,13 +270,13 @@ The Run entry offers three difficulties, three depths (0, 3, and 6), and an opti
 
 ### Campaign and Legendary mode
 
-The campaign is a march across one painted realm. Every battle pays renown, and renown buys permanent upgrades in the Armory. The goal at the end is Legendary. `tools/campdefs.py` defines the stages, upgrades, and economy, `campaign.blood` runs the battles, and `web/camp3.js` draws the menus.
+The campaign is a march across one realm. Every battle pays renown, and renown buys permanent upgrades in the Armory. The goal at the end is Legendary. `tools/campdefs.py` defines the stages, upgrades, and economy, `campaign.blood` runs the battles, and `web/camp3.js` draws the menus.
 
 #### Overworld and stages
 
-The overworld is a single hand-painted map with twelve stages along one road. Each of its three regions holds three stages and ends at a hero map, where the Red Dragon waits. The nine stages in between use fixed generator seeds, so every player walks the same road and meets the same waves. The kit gained a high autumn look for the Iron Ridge and a winter set of snow, ice, and fifteen snowbound props for the Frost Mere.
+The overworld is a 3D diorama raised from a hand-painted map, with twelve stages along one road. Each of its three regions holds three stages and ends at a hero map, where the Red Dragon waits. The nine stages in between use fixed generator seeds, so every player walks the same road and meets the same waves. A high autumn look dresses the Iron Ridge, and snow, ice, and snowbound scenery dress the Frost Mere.
 
-Stages open in order. The next one glows, sparks run along the road toward it, and lands not yet reached lie under a veil. Stages that unlock a tower show it. On a phone the map is dragged along the road.
+Stages open in order. The next one glows, a hero walks the road toward it, and lands not yet reached lie under a veil. Stages that unlock a tower show it. Drag pans the map, a two-finger twist or right drag turns it a little, and pinch or wheel zooms. On a phone it opens on the next stage.
 
 | # | Stage | Layout | Waves | New here | Finale | Iron towers | Unlocks |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -331,7 +336,7 @@ Each perk changes what happens on the field and has its own visible effect.
 | Twin Comets | Legend | Command | Meteor holds a second charge and recharges 25% faster. |
 | Dragonbane | Legend | Command | Deal 20% more damage to bosses and elites. |
 
-- **Reveals.** Every new tower, purchase, Armory tier, and the opening of Legendary gets a full screen reveal. The prize drops onto a painted dais under turning rays of light, with its stats beneath.
+- **Reveals.** Every new tower, purchase, Armory tier, and the opening of Legendary gets a full screen reveal. A new tower rises on a painted dais as its live 3D model, and other prizes drop onto it, under turning rays of light with their stats beneath.
 - **Compendium.** Inside the campaign, locked towers and specializations are greyed and say how to earn them. Newly earned towers, specializations, and newly met monsters carry a New mark until viewed. Owned perks are listed on their tower's page and on the tower's panel in battle.
 
 #### Renown
@@ -435,16 +440,32 @@ Sign in with Google is optional. It opens from a portrait plaque on mode select,
 
 ## Interface
 
-Every screen shares one kit of walnut plaques, parchment panels, and brass-rimmed buttons. The title sets the crest in the open sky of a painted valley, with a separate painting for upright screens. Settings gathers sound, music and effects volume, screen shake, graphics, and achievements. Quick Play lays the three hero maps side by side. Each battle opens with a title card and has a menu to resume, change settings, restart, or leave, and every mode ends on the same kind of spoils panel.
+Every screen shares one kit of walnut plaques, parchment panels, and brass-rimmed buttons. The title sets the crest in the open sky of a painted valley, with a separate painting for upright screens. Settings gathers sound, music and effects volume, screen shake, and graphics. Quick Play lays the three hero maps side by side. Each battle opens with a title card and has a menu to resume, change settings, restart, or leave, and every mode ends on the same kind of spoils panel.
+
+[UX guidelines](UX-GUIDELINES.md) govern every screen.
+
+- **Direct control.** Towers, Meteor, and Rally are dragged out of their buttons with a live preview of range, cost, and targets. A tap on a touch screen teaches the drag. With a mouse, a click picks up, hovering previews, a second click commits, and a right click or Esc cancels. Tapping a plot first and then a tower also builds. `web/hands3.js` reads these gestures.
+- **Tower panel.** `web/panel3.js` is a slim sheet above the controls on upright phones and a small card beside the tower elsewhere. It shows three stats and the actions, and unfolds for details. One tap upgrades, trains, or specializes, and hovering or pressing previews the change. Selling takes a half second hold (`web/hold3.js`), as do leaving a battle and signing out.
+- **Placement.** `web/place3.js` finds room for a popup clear of reserved regions, and `web/float3.js` applies it to every panel, tooltip, toast, hint, and banner. Notices wait when there is no room.
+- **Menus.** Dialogs are tighter on phones and fold secondary details away (`web/fold3.js`).
+
+### Achievements
+
+Achievements have their own screen, opened from mode select. It holds 105 achievements in ten categories: Campaign, Run/Endless, Legendary, Towers, Monsters, Abilities, Economy, Skill/Challenge, Collection, and Secret. The overview shows overall completion, completion by category and rarity, recent unlocks, and the nearest goals. Each page filters by all, unlocked, or locked. Counters with several tiers share one card with a tiered bar, and each tier counts as its own achievement. Secret achievements stay hidden until earned.
+
+- Each achievement has an authored rarity (Common, Rare, Epic, Legendary), shown by a medal drawn in code (`web/deedseal3.js`).
+- `web/deeds3.js` defines them and `web/deedtrack3.js` follows a battle through the snapshots, events, and player actions the client already has. A kill is credited to a tower only when the order of events proves the source. Speed and restriction challenges were checked against the simulation. A challenge that names a stage means its Story battle.
+- Unlocks carry their date. The seven earlier achievements keep their ids and show no date. Progress already in a save is credited on load with one summary toast. Sandbox battles award nothing.
+- The synced record gains a `deeds` block without a schema change. Unlocks are unioned under the earliest date, tallies add up, and bests keep the higher value. The first seven ids stay in `flags` for older clients.
 
 ### Compendium
 
 The compendium gives the whole screen to one entry. Entries sit in a rail on the left and details in a panel that folds away on the right. On upright phones both sit below the stage. Fullscreen hides everything but the stage and its controls.
 
-- Each monster is shown as the same 3D model the battle uses, standing on a diorama of the region where it belongs: a tile of that region's ground with a road, a gate, an archer tower, and a defender.
+- Each monster and each tower level is shown as the same 3D model the battle uses. Monsters stand on a diorama of the region where it belongs: a tile of that region's ground with a road, a gate, an archer tower, and a defender.
 - The camera turns freely around the vertical and tilts between 10 degrees below and 60 above the horizon. It never rolls, and zoom is clamped. Scenery between the camera and the monster fades.
-- Buttons play each animation. Showcase loops a short fight: the monster walks on, attacks, takes fire from the tower, falls, and returns. Fighters duel the defender, the troll crushes it, the ram batters the gate, flyers swoop, casters hurl spells, and the dragon burns the gate and its guard. The camera stays free throughout.
-- Towers are shown large in their painted form, at one scale across tiers so that upgrades are seen to grow.
+- There are two modes. Still holds the model in a fixed heroic pose. Showcase loops a short fight: the monster walks on, attacks, takes fire from the tower, falls, and returns. Fighters duel the defender, the troll crushes it, the ram batters the gate, flyers swoop, casters hurl spells, and the dragon burns the gate and its guard. The camera stays free throughout.
+- A tower's showcase raises it, sends a wave chosen for that level, and fights it off with the tower's own shots, effects, and sounds. Barracks muster soldiers and banners hearten an ally. Stepping up a tier plays the upgrade. `web/keepshow3.js` directs it and `web/host3.js` runs the battlefield's effects on the diorama.
 - Phones render the viewer at a lower resolution with a smaller shadow map and fewer particles, and the resolution drops further if frames run slow. Closing the compendium frees its graphics memory.
 
 ## Audio
@@ -476,7 +497,7 @@ Every prompt began with "instrumental, no vocals", and those for loops ended by 
 
 ### Sound effects
 
-101 effects in 175 takes are layered from CC0 recordings: real bows, swords, anvils, fire, and creatures, with horns, harp, and war drums from orchestral sample libraries. Synthesis only adds low thumps, air, and shimmer. Tonal cues share one key family. `tools/audio/build_sfx.py` masters each take to one loudness and packs them into a single sprite per format, under 2 MB. Every tower family and specialization has its own firing and impact sound, arrows clank off plate, and each monster falls in its own way. Horns and war drums call waves, layered with a trumpet flourish or a gong as the banner lands. A dragon's inhale warns of its attack, and Meteor roars down before it bursts. Quiet ambience for each land, rain, and gale sits under the music.
+130 effects in 230 takes are layered from CC0 recordings: real bows, swords, anvils, fire, and creatures, with horns, harp, and war drums from orchestral sample libraries. Synthesis only adds low thumps, air, and shimmer. Tonal cues share one key family. `tools/audio/build_sfx.py` masters each take to one loudness and packs them into a single sprite per format, under 2 MB. Every tower family and specialization has its own firing and impact sound, arrows clank off plate, and each monster falls in its own way. Horns and war drums call waves, layered with a trumpet flourish or a gong as the banner lands. A dragon's inhale warns of its attack, and Meteor roars down before it bursts. Tower animations cue their own quiet sounds, such as a bowstring creaking, a windlass cranking, or a fuse hissing (`animSound` in `web/sound3.js`), and higher tiers fire with a heavier voice. Quiet ambience for each land, rain, and gale sits under the music.
 
 Combat sounds come from the same events the renderer draws, panned across the view. The engine limits how often and how many times one sound plays, thins crowds, and keeps room for important sounds.
 
@@ -484,9 +505,9 @@ Combat sounds come from the same events the renderer draws, panned across the vi
 
 Storybook gouache with chunky, slightly exaggerated proportions, seen from a steep three-quarter camera.
 
-- **Light.** One warm key from the upper left. Shadows fall to the lower right and lean blue-violet. Sprites cast sheared silhouette shadows plus a soft contact shadow.
+- **Light.** One warm key from the upper left. Shadows fall to the lower right and lean blue-violet. Land, scenery, and figures cast real shadows.
 - **Shape.** Towers are squat and wide so they cover little of the road behind them. Monsters have oversized heads, hands, and weapons.
-- **Edges.** Units get a dark warm outline. Terrain edges are painted without outlines.
+- **Edges.** Icons keep a dark warm rim. Terrain edges are painted without outlines.
 - **Palette.**
 
 | Use | Colors |
@@ -500,7 +521,7 @@ Storybook gouache with chunky, slightly exaggerated proportions, seen from a ste
 | UI | walnut `#2a170c`, brass `#c99a45`, cream text `#fbe9c0` |
 
 - **UI.** Painted walnut plaques, brass and iron rims, parchment panels. Grenze, a sturdy roman with blackletter roots, sets all text.
-- **Camera.** The default view shows the painting exactly. Drag pans, pinch or wheel zooms, and two-finger or right drag tilts within a narrow range. Portrait phones open zoomed on the entrance half of the map, and painted forest above and below fills the screen.
+- **Camera.** The default view looks down at 50 degrees over the whole field. Drag pans, pinch or wheel zooms, a two-finger twist or right drag turns, and two fingers sliding together tilt. Portrait phones open on the stretch where the fighting starts.
 
 ## 3D creatures
 
@@ -509,27 +530,50 @@ The thirteen monsters, the treasure caravan, and four kinds of soldier are skinn
 **Why real time.** Pre-rendering every clip from eight headings would take thousands of frames per creature set, far more texture memory than a phone should spend, and would still snap between headings. Drawing the models live costs about 7 MB of downloads for all eighteen, turns smoothly to any heading, blends between clips, stays sharp at any zoom, and lets the compendium show the very same models.
 
 - `web/foes3.js` reads the glTF files and bakes every clip into a texture of bone matrices. The GPU skins the meshes, with one instanced draw per kind.
-- Each frame the creatures in view are drawn into cells of one offscreen sheet. The battlefield lays those cells among its sprites, so creatures sort with towers and take the same shadows, tints, fades, and dark outline.
-- Past a budget of triangles, which shrinks with the graphics setting, creatures of one kind heading the same way march in three files, and each file is drawn once and shared. If that is still too much, each cell is redrawn every second or third frame while its creature keeps moving every frame. A horde of 120 mixed monsters costs about 180,000 triangles a frame on high and about 60,000 on low.
+- Creatures and towers are drawn straight into the 3D world and share its depth, light, and shadows.
+- `tools/models/lod.mjs` gives each model two lighter meshes. Size on screen picks one, and past a budget of triangles (260,000 on high, 130,000 on medium, 70,000 on low) everything steps down a level.
 - `web/anim3.js` picks the clip. Steps follow the ground covered, attacks are timed so the blow meets the simulation's hit, and spells split at their release to fill the simulation's windup. A monster that reaches the gate strikes it once.
 - Shading imitates gouache: a warm key with a soft edge, coloured shadows, a cool rim, and painted metal.
 
 The models are generated by Blender scripts in `tools/models/`. Bodies are sculpted from blended signed distance shapes, decimated, and bound to bones by the shapes that formed them. Armor and weapons are built as rigid pieces. Textures with ambient occlusion and edge wear are baked per model.
 
+## 3D towers
+
+All 35 looks, five for each of seven families, are rigged models of up to about 5,500 triangles and 55 bones, built by `tools/models/towers/` on the shared rig in `tools/models/kit/tower.py`. Each has clips for idling, firing, building, upgrading, and selling. For the last three the body is cut into chunks that rise, settle, or fall on their own.
+
+- Most levels carry a crew with its own idle and its own part in the shot. Higher tiers add crew, shots, and spectacle.
+- Bones under `aim` turn toward the target, one per archer where there are several, and `tilt` raises a weapon at flyers. The turn is applied on the GPU over the playing clip.
+- `web/tower3.js` reads each tower's cooldown from the simulation and starts the windup so that the release meets the shot. Recovery is hurried to fit before the next windup. The simulation is unchanged.
+- Clips carry timed cues that play a sound and a small effect.
+- `web/volley3.js` gives every level its own projectile, wake, and impact. Extra arrows in a volley are for show. Banners flourish now and then, and barracks when soldiers muster or are rallied.
+- `web/fx3.js` moves effects and `web/solids3.js` draws arrows, bolts, stones, flasks, debris, and shells of fire and light in a few instanced calls.
+- Distant towers use lighter meshes, move idle crews less often, and shed fewer effects. Only the first tier of each family loads up front. The next level is fetched while the one below stands.
+
+## The 3D world
+
+- `web/land3.js` shapes every battlefield the same way. Roads and plots lie level, hills and cliffs rise around the rim, rivers cut through and drop at falls, and bridges span them. `web/heroes3.js` lays out the country of the three hero maps. Generated maps take theirs from the generator's terrain and props.
+- `web/kit3.js` paints the ground from the terrain textures, and `web/scene3.js` draws sky, land, water, and scenery under one sun, with drifting cloud shade, lamps, dusk, and weather. Shadows of the land are drawn once.
+- About eighty pieces of scenery are built by `tools/models/props.py` into three packs in `web/assets/v3/props/`. Foliage is made of cut-out leaf cards and sways in the wind. Snow settles on upward faces in winter. Distant woods use coarse trees.
+- `web/cam3.js` orbits freely about the vertical, tilts between 28 and 72 degrees, and never rolls. A reset button appears once the view has moved. Picking casts a ray against the ground and the bodies of towers, so it holds from any angle.
+- Scenery between the camera and the field, a selected tower, or an aim point thins out.
+- The graphics setting scales resolution, scenery, shadows, lamps, and particles, and steps down by itself when frames run long.
+
+**Menu views.** `web/scout3.js` draws the Quick Play cards and the scout view with the same renderer in one shared context, and builds their land in a worker (`web/landwork3.js`). Cards show a still rendered ahead of time by `tools/models/mapstills.mjs`, then come alive at a low rate. In the scout view drag turns the land, and test towers are dragged onto plots to show their reach. `web/realm3.js` draws the overworld as a lit diorama over relief raised by `tools/art/realm.py`, with the stage buttons carried over their places. `web/mapview3.js` holds the cameras and picking of both.
+
 ## Pipeline
 
-1. Sketch the layout and generate a 1280x720 master painting over it.
-2. Repaint four overlapping quadrants at higher detail and outpaint 400 px above and below. `tools/art/stitch.py` registers, color-matches, and blends them into a 2560x3040 painting.
-3. `tools/art/trace_road.py` snaps rough waypoints to the painted road. The result, the flight path, and the plots live in `tools/art/layouts/`, and `tools/art/gen_layout.py` compiles them to `layouts.blood`.
-4. Sprites are generated on a flat chroma background and glowing effects on black. `tools/art/cutout.py` cuts them, `tools/models/stills.mjs` renders creature icons from the 3D models, and `tools/art/pack.py` packs everything with procedural effects into one atlas.
+1. Roads, flight paths, and plots live in `tools/art/layouts/`, and `tools/art/gen_layout.py` compiles them to `layouts.blood`. They were first traced from paintings with `tools/art/trace_road.py`.
+2. `web/heroes3.js` describes the country around each hero layout.
+3. `tools/models/build.py` builds towers and creatures, and `tools/models/props.py` builds scenery.
+4. `tools/models/stills.mjs` renders tower and creature icons from the 3D models, and `tools/art/pack.py` packs them with procedural effects into one atlas.
 5. `tools/gen_roster.py` holds every stat, description, and wave. It writes `roster.blood` for the simulation and `web/roster.js` for the interface.
 6. `battle.blood` simulates combat and reports hits, casts, and deaths as events. `wire3.blood` and `web/wire3.js` carry them to the browser.
-7. `web/painted.js` draws everything in a few WebGL2 batches. `web/battle3.js` stages combat, `web/field3.js` draws route markers, weather, and treasure, `web/foes3.js` and `web/anim3.js` draw and animate creatures, `web/meteor3.js` stages Meteor, `web/rig3.js` assembles siege engines, and `web/art3.js` holds sizes, anchors, and light positions. `web/ui3.js` builds the dock, specialization choices, wave preview, and compendium. `web/run3.js` builds the boon picks and the run interface.
+7. `web/painted.js` draws the frame in WebGL2. `web/scene3.js` draws the land, `web/battle3.js` stages combat, `web/tower3.js` and `web/volley3.js` animate towers and their fire, `web/field3.js` draws route markers, weather, and treasure, `web/foes3.js` and `web/anim3.js` draw and animate creatures, `web/meteor3.js` stages Meteor, and `web/art3.js` holds sizes and colors. `web/ui3.js` builds the dock, specialization choices, wave preview, and compendium. `web/run3.js` builds the boon picks and the run interface.
 8. `balance.blood` holds the commander that plays maps headlessly. `sweep.blood` measures win rates with `blood run --release main`.
 9. `tools/campdefs.py` and the measured tuning in `tools/camptune.json` compile to `camp_defs.blood` and `web/campdefs.js`. `campaign.blood` runs campaign battles, `career.blood` simulates careers, `web/camp3.js` draws the menus, and `web/progress3.js` stores progress. `tools/art/menu.py` prepares the menu art.
 10. `server/` verifies Google sign-ins and stores progress. `web/merge3.js` holds the merge rules for both sides, `web/sync3.js` syncs in the background, and `web/account3.js` draws the account dialog.
 11. `web/game.js` runs the frame loop and input, `web/menu3.js` builds the remaining menus, `web/sound3.js` chooses sounds, and `web/audio3.js` plays them. `tools/audio/build_sfx.py` builds the sound effects and `tools/audio/import_music.py` installs music. `tools/art/brand.py` prepares the title art, logo, icons, and share image.
-12. `tools/models/build.py` builds the 3D models. `web/splash3.js` shows the wave banner from art prepared by `tools/art/splash.py`. `web/book3.js` runs the compendium viewer, `web/show3.js` directs its showcase, and `web/diorama3.js` draws it on ground painted by `tools/art/diorama.py`.
+12. `tools/models/build.py` builds the 3D models. `web/splash3.js` shows the wave banner from art prepared by `tools/art/splash.py`. `web/book3.js` runs the compendium viewer, `web/show3.js` and `web/keepshow3.js` direct its showcases, and `web/diorama3.js` draws it on ground painted by `tools/art/diorama.py`.
 
 ## Sources
 

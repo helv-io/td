@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
-import { CUES, EFFECTS, LOOPS, resolveCue, battleCue, cueOf, ambienceOf, eventSound, cueSound, BattleEar } from "../web/sound3.js";
+import { CUES, EFFECTS, LOOPS, resolveCue, battleCue, cueOf, ambienceOf, eventSound, cueSound, animSound, BattleEar } from "../web/sound3.js";
 import { ROSTER_FOES, ROSTER_TOWERS } from "../web/roster.js";
 import { STAGES } from "../web/campdefs.js";
 import { newWorld, readWorld, newHud, readHud, EV, SFX, ACT, GEN_MAP, questId } from "../web/wire3.js";
@@ -54,6 +54,46 @@ test("events map to known effects", () => {
     });
   });
   for (const cue of Object.values(SFX)) assert.ok(EFFECTS.includes(cueSound(cue, { wave: 1, maxWave: 20 }, world)), cue);
+});
+
+test("upper tiers have their own voice", () => {
+  const world = { enemies: [], towers: [] };
+  const heard = (kind, family, level, v = 50) => eventSound({ kind, arg: ROSTER_TOWERS.findIndex((t) => t.key === family) * 5 + level, x: 0, y: 0, v }, world)?.[0];
+  const row = (kind, family) => [0, 1, 2, 3, 4].map((l) => heard(kind, family, l));
+  assert.deepEqual(row(EV.FIRE, "archer"), ["bow", "bow", "bow_heavy", "volley", "crossbow"]);
+  assert.deepEqual(row(EV.FIRE, "catapult"), ["catapult", "catapult", "catapult_heavy", "trebuchet", "cannon"]);
+  assert.deepEqual(row(EV.FIRE, "mage"), ["magic", "magic", "beam", "frost", "thunder"]);
+  assert.deepEqual(row(EV.FIRE, "ballista"), ["ballista", "ballista", "ballista_heavy", "slayer", "repeater"]);
+  assert.deepEqual(row(EV.FIRE, "alchemist"), ["flask", "lob", "lob", "flask", "spit"]);
+  assert.equal(heard(EV.HIT, "mage", 1), "magic_hit");
+  assert.equal(heard(EV.HIT, "mage", 2), "beam_hit");
+  assert.equal(heard(EV.HIT, "archer", 3), "arrow_hit");
+  assert.equal(heard(EV.HIT, "archer", 4), "venom_hit");
+  assert.equal(heard(EV.BLAST, "catapult", 2), "boulder");
+  assert.equal(heard(EV.BLAST, "catapult", 2, 20), "pebble");
+  // venom goes through armor that turns a plain arrow
+  const armored = { towers: [], enemies: [{ x: 0, y: 0, kind: ROSTER_FOES.findIndex((f) => f.armor >= 0.5) }] };
+  assert.equal(eventSound({ kind: EV.HIT, arg: 2, x: 0, y: 0 }, armored)[0], "clank");
+  assert.equal(eventSound({ kind: EV.HIT, arg: 4, x: 0, y: 0 }, armored)[0], "venom_hit");
+});
+
+test("animation cues map to effects", () => {
+  const cues = ["draw", "crank", "load", "fuse", "charge", "vent", "slam", "cheer", "drum", "bell", "coins", "bubble", "whoosh", "horn"];
+  const mage = ROSTER_TOWERS.findIndex((t) => t.key === "mage");
+  const used = new Set();
+  ROSTER_TOWERS.forEach((t, k) => t.tiers.forEach((_, l) => {
+    for (const cue of cues) {
+      const s = animSound(cue, k, l);
+      assert.ok(EFFECTS.includes(s), `${cue} ${t.key} ${l}`);
+      if (cue !== "charge") assert.equal(s, `cue_${cue}`);
+      used.add(s);
+    }
+  }));
+  assert.deepEqual([0, 1, 2, 3, 4].map((l) => animSound("charge", mage, l)), ["cue_charge", "cue_charge", "cue_charge", "cue_charge_frost", "cue_charge_storm"]);
+  assert.equal(animSound("charge", 0, 3), "cue_charge");
+  assert.deepEqual([...used].sort(), EFFECTS.filter((n) => n.startsWith("cue_")).sort());
+  assert.equal(animSound("meteor_burst", -1, 0), "meteor_burst");
+  for (const cue of ["nope", "", "toString", "constructor", "bow", undefined]) assert.equal(animSound(cue, 0, 0), null);
 });
 
 const wasmPath = new URL("../web/td.wasm", import.meta.url);
@@ -138,4 +178,11 @@ test("the sound bank holds every effect", () => {
   clips.forEach(([at, len], i) => assert.ok(len > 0 && at > (i ? clips[i - 1][0] + clips[i - 1][1] : bank.sync + 0.15)));
   // three victory stars ring 0.26 s apart
   assert.ok(bank.cues.star.max >= 3 && bank.cues.star.gap < 0.26);
+  // animation cues stay short and give way to the shots
+  for (const n of EFFECTS.filter((n) => n.startsWith("cue_"))) {
+    const c = bank.cues[n];
+    assert.ok(c.prio === 0 && c.max <= 2 && c.gap >= 0.25 && c.gain < bank.cues.bow.gain, n);
+    for (const [, len] of c.clips) assert.ok(len >= 0.15 && len <= 0.6, `${n} ${len}`);
+  }
+  assert.ok(bank.cues.meteor_burst.clips.length >= 2);
 });

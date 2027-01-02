@@ -1,0 +1,220 @@
+/* Compact menus: sections that fold away on small screens, hold buttons in
+   the battle menu, and tighter panels on phones. */
+
+/* ---------- folds ---------- */
+.c-fold { min-width: 0; }
+.camp .c-fold-btn { display: none; }
+.camp .c-fold-btn > span { flex: 1; min-width: 0; }
+.c-fold-btn > span > span { margin-left: 8px; font-weight: 600; letter-spacing: .02em; text-transform: none; opacity: .8; }
+.c-fold-mark { width: 14px; height: 14px; flex: none; transform: rotate(90deg); transition: transform 180ms; filter: brightness(.55) sepia(1) saturate(2); }
+.c-fold.open .c-fold-mark { transform: rotate(-90deg); }
+.detail-facts .c-fold-head, .reveal-facts .c-fold-head, .acct-record .c-fold-head { display: none; }
+.stage-horde { display: contents; }
+
+/* ---------- battle menu ---------- */
+.camp .c-btn[data-hold] small { margin-left: 2px; padding: 2px 7px; border-radius: 8px; background: rgba(0,0,0,.35); font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #ffd970; }
+.camp .c-btn.holding { filter: brightness(1.15); }
+.camp .acct-link[data-hold] > .hold-fill { inset: 4px 0; background: rgba(200,90,30,.3); }
+.camp .menu-note { margin-top: 8px; max-width: 34ch; text-wrap: balance; }
+.camp .menu-note.nudge { color: #9a1c12; font-weight: 700; }
+.legend-sealed { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px 0 12px; border-radius: 22px; background: rgba(0,0,0,.45); box-shadow: inset 0 0 0 1.5px rgba(200,160,100,.6); font-size: 20px; font-weight: 700; color: #d8c4a0; }
+.legend-sealed img { width: 26px; height: 26px; }
+.set-foot { justify-content: center; }
+.camp .set-foot .c-legal { gap: 0 14px; }
+
+/* ---------- small screens: folds apply ---------- */
+@media (max-aspect-ratio: 11/10), (max-height: 520px) {
+  .camp .c-fold-head { display: none; }
+  .camp .c-fold-btn { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 0 12px; border-radius: 10px; background: rgba(110,70,30,.12); box-shadow: inset 0 0 0 1.5px rgba(110,70,30,.25); font-size: 14px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: #9a5a14; text-align: left; }
+  .camp .c-fold-btn:focus-visible { filter: none; outline: 2px solid #2c4f9e; outline-offset: 1px; }
+  .c-fold:not(.open) > .c-fold-body { display: none; }
+  .c-fold.open > .c-fold-body { display: block; margin-top: 6px; animation: c-fade 160ms; }
+
+  /* slimmer frames and buttons */
+  .c-panel { border-width: 13px; border-image-width: 32px; }
+  :is(.camp, .camp-bits) .c-btn { min-height: 46px; font-size: 20px; border-width: 10px; border-image-width: 16px; }
+  .c-lede { font-size: 17px; }
+  .c-sub { font-size: 14px; }
+
+  /* stage intro: the line about a foe opens when one is tapped */
+  .camp .stage-sky { display: none; }
+  .camp .c-foe-line:not(.told) { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); }
+  .camp .c-foe-line.told { min-height: 0; animation: c-fade 160ms; }
+  .stage-horde > h3::after { content: "  tap for details"; font-weight: 600; letter-spacing: .02em; text-transform: none; color: #8a6440; white-space: pre; }
+  .stage-horde:has(.told) > h3::after { content: none; }
+  .c-facts li[data-act]::after { content: ""; width: 10px; height: 10px; margin-left: 1px; background: url("/ui/v3/view/next.webp") center / contain no-repeat; transform: rotate(90deg); }
+
+  /* armory and reveal */
+  .camp .detail-facts .c-fold-btn, .camp .reveal-facts .c-fold-btn { width: auto; min-height: 36px; padding: 0 12px; font-size: 13px; }
+  .camp .reveal-facts { display: grid; justify-items: center; }
+  .camp .reveal-facts .c-fold-btn { background: rgba(30,16,8,.85); box-shadow: inset 0 0 0 1.5px #a87a36; color: #ffd970; min-height: 40px; }
+  .reveal-facts .c-fold-mark { filter: none; }
+
+  /* account */
+  .camp .acct-perks li { padding: 4px 8px; gap: 6px; }
+  .acct-perks img { width: 28px; height: 28px; }
+  .acct-perks b { font-size: 16px; margin: 0; }
+  .acct-perks span { font-size: 0; }
+  .acct-state { min-height: 0; padding: 6px 10px; gap: 8px; font-size: 14px; }
+  .acct-state > img { width: 28px; height: 28px; }
+  .acct-state b { font-size: 18px; margin: 0; }
+  .acct-face.big { width: 52px; height: 52px; }
+  .acct-id { gap: 10px; }
+  .acct-id h2 { font-size: 22px; }
+  .acct-id .c-sub { font-size: 14px; }
+  .acct-ledger li { padding: 3px 6px; font-size: 13px; }
+  .acct-ledger img { width: 26px; height: 26px; }
+  .acct-ledger b { font-size: 18px; }
+  .camp .acct-acts { width: 100%; flex-wrap: nowrap; }
+  .camp .acct-acts .c-btn, .camp .acct-acts .c-go { flex: 1 1 auto; min-width: 0; min-height: 44px; font-size: 17px; padding: 0 2px; }
+  .camp .acct-acts .c-btn > span { gap: 4px; }
+  .acct-acts .c-btn img { width: 22px; height: 22px; }
+  .camp .acct-acts .c-btn[data-hold] small { margin: 0; padding: 2px 5px; font-size: 11px; letter-spacing: .04em; }
+  .camp .acct-link { min-height: 36px; font-size: 16px; }
+  .c-legal a, .camp .c-legal button { padding: 6px 2px; }
+
+  /* settings */
+  .camp .c-switch, .c-slider, .set-quality { min-height: 44px; padding-block: 3px; font-size: 17px; }
+  .c-switch > img, .c-slider > img, .set-quality > img { width: 28px; height: 28px; }
+  .camp .set-more .c-btn { min-height: 44px; font-size: 17px; }
+  .set-main { gap: 8px; }
+
+  /* end screens */
+  .spoils-crest img { width: 64px; height: 64px; }
+  .c-stars.huge img { width: 48px; height: 48px; }
+  .c-stars.huge { margin: 4px 0 0; }
+  .spoils-panel .run-stats b { font-size: 22px; }
+  .spoils-list { font-size: 16px; gap: 0; }
+  .spoils-list li.sum { font-size: 19px; padding: 3px 10px; margin-top: 4px; }
+  .spoils-list .sum b { font-size: 23px; }
+  .spoils-list img { width: 26px; height: 26px; }
+  .camp .spoils-panel .c-btn { flex: 1 1 auto; min-width: 0; min-height: 46px; font-size: 18px; padding: 0 6px; }
+  .camp .spoils-panel .c-btn > span { gap: 5px; }
+  .spoils-panel .c-btn img { width: 22px; height: 22px; }
+  .camp .menu-note { margin-top: 6px; }
+}
+
+/* ---------- upright phones ---------- */
+@media (max-aspect-ratio: 11/10) {
+  .crest { width: min(260px, 54vw, 28vh); }
+  #title #btn-play { min-width: 220px; min-height: 60px; font-size: 30px; border-image-width: 22px; }
+  .title-acts { gap: 10px; }
+
+  #modes .c-ribbon { width: min(290px, 74vw); }
+  .mode-copy strong { font-size: 34px; }
+  .mode-text { font-size: 16px; }
+  .mode-foot { font-size: 15px; padding: 2px 10px; margin-top: 2px; }
+
+  .run-body { gap: 8px; }
+  .run-body .c-go { min-width: 200px; }
+  .run-stats { padding: 4px 6px; font-size: 14px; }
+  .run-stats b { font-size: 20px; }
+
+  .stage-panel { gap: 7px; padding: 16px 6px 6px; }
+  .stage-art { height: min(120px, 15vh); }
+  .stage-lead img { width: 64px; height: 64px; }
+  .stage-lead.dragon img { width: 92px; height: 92px; }
+  .stage-horde > h3 { order: 5; }
+  .c-modal:not(#reveal) { grid-template-columns: minmax(0, 1fr); }
+  .stage-panel { min-width: 0; }
+  .c-foes { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; touch-action: pan-x; min-width: 0; max-width: calc(100% + 6px); padding: 8px 8px 3px 3px; margin: -6px -3px 0; scrollbar-width: none; }
+  .c-foes::-webkit-scrollbar { display: none; }
+  .camp .c-foe { flex: none; width: 44px; height: 44px; }
+  .c-stars.big img { width: 26px; height: 26px; }
+  .stage-score small { font-size: 14px; }
+  .c-prize { padding: 2px 10px 2px 6px; }
+  .c-prize img { width: 38px; height: 38px; }
+  .c-prize b { font-size: 18px; }
+  .c-prize i { display: none; }
+  .camp .trial { min-height: 42px; font-size: 16px; }
+  .trial img { width: 24px; height: 24px; }
+  .stage-go { padding-top: 2px; }
+  .c-pay img { width: 32px; height: 32px; }
+  .c-pay b { font-size: 22px; }
+  .camp .stage-go .c-go { min-width: 160px; min-height: 50px; font-size: 23px; }
+
+  .set-panel { gap: 8px; padding: 20px 6px 4px; }
+  .set-main section { gap: 5px; }
+
+  .acct-panel { gap: 8px; padding: 20px 6px 6px; }
+  .acct-art, .acct-panel.in .acct-art, .acct-panel.lapsed .acct-art { height: min(110px, 13vh); }
+  .acct-body, .acct-top { gap: 8px; }
+  .acct-foot { gap: 4px; }
+  .camp .acct-perks { gap: 5px; margin: 2px 0; }
+
+  .menu-panel { padding: 22px 8px 8px; }
+  .menu-acts { gap: 6px; margin-top: 8px; }
+  .spoils-panel { gap: 8px; padding: 24px 6px 6px; }
+  .spoils-panel .c-row { margin-top: 2px; gap: 6px; width: 100%; }
+  .camp .spoils-panel .c-go { flex-basis: 100%; }
+
+  .quick-bar { gap: 6px; padding: 2px 4px; }
+  .quick-diff { gap: 4px; }
+  .camp .quick-bar .c-go { min-height: 48px; font-size: 23px; }
+  .quick-copy strong { font-size: 25px; }
+  .quick-line { font-size: 14px; }
+
+  .armory-detail { grid-template-columns: 64px minmax(0, 1fr); gap: 4px 10px; padding: 4px 6px 4px; min-height: 0; }
+  .detail-art { width: 64px; height: 64px; }
+  .detail-art::after { inset: -14%; }
+  .detail-copy { gap: 1px; }
+  .detail-copy em { font-size: 11px; }
+  .detail-copy h2 { font-size: 22px; }
+  .detail-copy p { font-size: 16px; }
+  .detail-facts { margin-top: 3px; align-self: stretch; }
+  .detail-act { gap: 4px; }
+  .camp .detail-act .c-btn { min-height: 46px; }
+  .c-owned { min-height: 36px; font-size: 20px; }
+  .c-owned img { width: 24px; height: 24px; }
+
+  .reveal-copy { gap: 10px; }
+  .reveal-copy h3 { font-size: 38px; }
+  .reveal-copy p { font-size: 19px; }
+  .reveal-more { gap: 10px; }
+}
+
+/* ---------- phones on their side ---------- */
+@media (max-height: 520px) and (min-aspect-ratio: 11/10) {
+  .c-panel { border-width: 12px; border-image-width: 30px; }
+  :is(.camp, .camp-bits) .c-btn { min-height: 42px; font-size: 18px; }
+  .set-panel { width: min(640px, 100%); grid-template-columns: minmax(0, 1fr); gap: 6px; padding-top: 16px; }
+  .set-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 12px; align-items: start; }
+  .set-more { grid-column: 1 / -1; }
+  .camp .set-more .c-btn { min-height: 40px; font-size: 16px; }
+  .camp .c-switch, .c-slider, .set-quality { min-height: 40px; padding-block: 2px; }
+  .camp .set-quality { flex-wrap: wrap; row-gap: 2px; }
+  .set-quality .c-seg { flex: 1 1 100%; }
+  .camp .set-quality .c-seg button { min-height: 36px; }
+  .camp .c-fold-btn { min-height: 38px; }
+  .c-legal a, .camp .c-legal button { padding: 3px 2px; }
+
+  .acct-panel { grid-template-columns: 150px minmax(0, 440px); width: min(660px, 100%); }
+  .acct-record { grid-column: 1 / -1; }
+  .camp .acct-acts { max-width: 380px; }
+  .camp .menu-note { margin-top: 4px; }
+  .spoils-crest img { width: 48px; height: 48px; }
+  .c-stars.huge img { width: 40px; height: 40px; }
+  .reveal-more { align-items: center; }
+  .detail-art { width: 60px; height: 60px; }
+  .run-opt .c-seg small { font-size: 12px; }
+}
+
+/* ---------- boons on phones ---------- */
+@media (max-width: 640px) and (min-height: 501px) {
+  .boons-inner { gap: 8px; }
+  #boons-title { width: min(290px, 80vw); }
+  #boons-title span { font-size: 23px; }
+  .boon-row { gap: 8px; }
+  .boon { min-height: 0; gap: 10px; padding: 0 6px 0 0; border-width: 14px; border-image-width: 22px; }
+  .boon-art { width: 68px; }
+  .boon-copy em { font-size: 11px; }
+  .boon-copy strong { font-size: 21px; }
+  .boon-copy > span { font-size: 16px; }
+  .boon-copy small { font-size: 13px; }
+}
+@media (max-height: 500px) {
+  #boons-title { width: 230px; }
+  #boons-title span { font-size: 19px; }
+  .boon { height: auto; min-height: min(230px, calc(100vh - 80px)); }
+  .boon-art { width: min(76px, 19vh); }
+}

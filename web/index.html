@@ -24,40 +24,57 @@
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/book3.css">
   <link rel="stylesheet" href="/splash3.css">
+  <link rel="stylesheet" href="/hud3.css">
+  <link rel="stylesheet" href="/menu3.css">
+  <link rel="stylesheet" href="/deeds3.css">
+  <link rel="stylesheet" href="/hands3.css">
+  <link rel="stylesheet" href="/realm3.css">
 </head>
 <body class="v3">
   <canvas id="view" hidden></canvas>
 
   <div id="hud" hidden>
     <div class="topbar">
-      <div class="chip" title="Gold"><img src="/ui/v3/icon-coin.webp" alt="Gold"><strong id="gold">0</strong></div>
-      <div class="chip" title="Lives"><img src="/ui/v3/icon-heart.webp" alt="Lives"><strong id="lives">0</strong></div>
-      <div class="chip" title="Wave"><img src="/ui/v3/icon-wave.webp" alt="Wave"><strong id="wave">0/20</strong></div>
+      <div class="chip" data-hint="Gold"><img src="/ui/v3/icon-coin.webp" alt="Gold"><strong id="gold">0</strong></div>
+      <div class="chip" data-hint="Lives"><img src="/ui/v3/icon-heart.webp" alt="Lives"><strong id="lives">0</strong></div>
+      <div class="chip" data-hint="Wave"><img src="/ui/v3/icon-wave.webp" alt="Wave"><strong id="wave">0/20</strong></div>
       <div class="chip fps" id="fps" hidden>60 fps</div>
     </div>
     <div class="sysbar" id="sysbar">
-      <button class="btn btn-round iconbtn" id="btn-pause" type="button" aria-label="Pause" title="Pause"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-pause.webp" alt=""></span><span class="btn-label">Pause</span></button>
-      <button class="btn btn-round iconbtn" id="btn-speed" type="button" aria-label="Speed" title="Speed"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-fast.webp" alt=""></span><span class="btn-label">1x</span></button>
-      <button class="btn btn-round iconbtn" id="btn-mute" type="button" aria-label="Sound" title="Sound"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-speaker.webp" alt=""></span><span class="btn-label">Sound</span></button>
-      <button class="btn btn-round iconbtn" id="btn-book" type="button" aria-label="Compendium" title="Compendium"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-book.webp" alt=""></span><span class="btn-label">Book</span></button>
-      <button class="btn btn-round iconbtn" id="btn-menu" type="button" aria-label="Menu" title="Menu"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/camp/gear.webp" alt=""></span><span class="btn-label">Menu</span></button>
+      <button class="btn btn-round iconbtn" id="btn-pause" type="button" aria-label="Pause" data-hint="Pause (Space)"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-pause.webp" alt=""></span><span class="btn-label">Pause</span></button>
+      <button class="btn btn-round iconbtn" id="btn-speed" type="button" aria-label="Speed" data-hint="Game speed (F)"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-fast.webp" alt=""></span><span class="btn-label">1x</span></button>
+      <button class="btn btn-round iconbtn" id="btn-mute" type="button" aria-label="Sound" data-hint="Sound"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-speaker.webp" alt=""></span><span class="btn-label">Sound</span></button>
+      <button class="btn btn-round iconbtn" id="btn-book" type="button" aria-label="Compendium" data-hint="Compendium (C)"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-book.webp" alt=""></span><span class="btn-label">Book</span></button>
+      <button class="btn btn-round iconbtn" id="btn-menu" type="button" aria-label="Menu" data-hint="Menu (Esc)"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/camp/gear.webp" alt=""></span><span class="btn-label">Menu</span></button>
     </div>
+    <div id="viewbar" hidden></div>
     <div id="paused" hidden>Paused</div>
     <div id="preview" class="preview" hidden></div>
     <div class="dock" id="dock"></div>
     <div class="actions" id="actions">
-      <button class="btn btn-round iconbtn" id="btn-wave" type="button" aria-label="Call the next wave" title="Call the next wave"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-wave.webp" alt=""></span><span class="btn-label">Wave</span><span class="btn-cost"><img src="/ui/v3/icon-coin.webp" alt=""><b>0</b></span></button>
-      <button class="btn btn-round iconbtn" id="btn-meteor" type="button" aria-label="Meteor" title="Meteor"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-meteor.webp" alt=""></span><span class="btn-label">Meteor</span><span class="btn-cost"><img src="/ui/v3/icon-coin.webp" alt=""><b>45</b></span></button>
-      <button class="btn btn-round iconbtn" id="btn-guard" type="button" aria-label="Guard" title="Guard"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-guard.webp" alt=""></span><span class="btn-label">Guard</span><span class="btn-cost"><img src="/ui/v3/icon-coin.webp" alt=""><b>35</b></span></button>
+      <button class="btn btn-round iconbtn" id="btn-wave" type="button" aria-label="Call the next wave" data-hint="Call the next wave"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-wave.webp" alt=""></span><span class="btn-label">Wave</span><span class="btn-cost"><img src="/ui/v3/icon-coin.webp" alt=""><b>0</b></span></button>
+      <button class="btn btn-round iconbtn" id="btn-meteor" type="button" aria-label="Meteor" data-hint="Meteor (M)"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-meteor.webp" alt=""></span><span class="btn-label">Meteor</span><span class="btn-cost"><img src="/ui/v3/icon-coin.webp" alt=""><b>45</b></span></button>
+      <button class="btn btn-round iconbtn" id="btn-guard" type="button" aria-label="Guard" data-hint="Guard: shield towers and mend lives (G)"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-guard.webp" alt=""></span><span class="btn-label">Guard</span><span class="btn-cost"><img src="/ui/v3/icon-coin.webp" alt=""><b>35</b></span></button>
     </div>
-    <div id="inspect" class="sheet" hidden>
-      <div class="inspect-copy">
-        <div id="inspect-title"><span id="inspect-name">Tower</span><span id="inspect-tier" class="tier-pips" aria-label="Tier 1"></span></div>
-        <div id="inspect-stats"></div>
+    <div id="inspect" class="sheet" role="region" aria-labelledby="inspect-name" data-tip-host hidden>
+      <div class="inspect-head">
+        <span class="inspect-art"><img id="inspect-art" alt=""></span>
+        <div class="inspect-copy">
+          <div id="inspect-title"><span id="inspect-name">Tower</span><span id="inspect-tier" class="tier-pips" role="img" aria-label="Tier 1"></span><span id="inspect-state" hidden></span></div>
+          <ul id="inspect-stats" aria-label="Stats"></ul>
+        </div>
+        <button id="btn-more" type="button" aria-expanded="false" aria-controls="inspect-more" aria-label="Show details" data-hint="Show details"><img src="/ui/v3/view/next.webp" alt=""></button>
       </div>
-      <button class="btn btn-round iconbtn" id="btn-aim" type="button" aria-label="Target: First" title="Target: First"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-target.webp" alt=""></span><span class="btn-label">First</span></button>
-      <button class="btn btn-round iconbtn" id="btn-upgrade" type="button" aria-label="Upgrade" title="Upgrade"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-upgrade.webp" alt=""><img class="btn-lock" src="/ui/v3/camp/lock.webp" alt=""></span><span class="btn-label">Upgrade</span><span class="btn-cost"><img src="/ui/v3/icon-coin.webp" alt=""><b>0</b></span></button>
-      <button class="btn btn-round iconbtn" id="btn-sell" type="button" aria-label="Sell" title="Sell"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-sell.webp" alt=""></span><span class="btn-label">Sell</span><span class="btn-cost"><img src="/ui/v3/icon-coin.webp" alt=""><b>0</b></span></button>
+      <div id="inspect-more" hidden></div>
+      <div class="inspect-acts">
+        <button class="act act-wood" id="btn-aim" type="button" aria-label="Target: First" data-hint="Target: First"><img class="btn-icon" src="/ui/v3/icon-target.webp" alt=""><span class="btn-label">First</span></button>
+        <button class="act act-wood" id="btn-rally" type="button" aria-label="Move rally point" data-hint="Move rally point" hidden><img class="btn-icon" src="/ui/v3/icon-rally.webp" alt=""><span class="btn-label">Rally</span></button>
+        <button class="act act-blue" id="btn-upgrade" type="button" aria-label="Upgrade" aria-describedby="inspect-next"><img class="btn-icon" src="/ui/v3/icon-upgrade.webp" alt=""><img class="btn-lock" src="/ui/v3/camp/lock.webp" alt=""><span class="btn-label">Upgrade</span><span class="btn-cost"><img src="/ui/v3/icon-coin.webp" alt=""><b>0</b></span></button>
+        <div id="fork" role="group" aria-label="Specializations" hidden></div>
+        <button class="act act-wood" id="btn-sell" type="button" aria-label="Sell" data-hold="500"><i class="hold-fill"></i><img class="btn-icon" src="/ui/v3/icon-sell.webp" alt=""><span class="btn-label">Sell</span><span class="btn-cost"><img src="/ui/v3/icon-coin.webp" alt=""><b>0</b></span></button>
+      </div>
+      <span id="inspect-next" class="unseen"></span>
+      <span id="inspect-say" class="unseen" role="status"></span>
     </div>
   </div>
 
@@ -72,10 +89,7 @@
   <div id="toast" class="toast" role="status" hidden></div>
   <div id="deed" role="status" hidden><img alt=""><span><small>Achievement</small><b></b></span></div>
 
-  <div id="place-confirm" hidden>
-    <button class="btn btn-round confirm-btn ok" id="btn-place-ok" type="button" aria-label="Confirm placement" title="Confirm placement"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-check.webp" alt=""></span><span class="btn-label">Place</span></button>
-    <button class="btn btn-round confirm-btn no" id="btn-place-no" type="button" aria-label="Cancel placement" title="Cancel placement"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-cancel.webp" alt=""></span><span class="btn-label">Cancel</span></button>
-  </div>
+  <div id="aim-tag" aria-hidden="true" hidden></div>
 
   <div id="loading" class="camp" role="status" hidden>
     <img src="/ui/v3/logo.webp" alt="">
@@ -91,10 +105,10 @@
       <div class="title-acts">
         <button class="c-btn c-blue" id="btn-play" type="button"><span>Play</span></button>
         <nav class="title-nav">
-          <button type="button" class="c-round" id="btn-title-book" aria-label="Compendium" title="Compendium"><span class="c-round-frame"><img src="/ui/v3/icon-book.webp" alt=""></span></button>
-          <button type="button" class="c-round" id="btn-title-settings" aria-label="Settings" title="Settings"><span class="c-round-frame"><img src="/ui/v3/camp/gear.webp" alt=""></span></button>
-          <button type="button" class="c-round" id="btn-title-sound" aria-label="Sound" title="Sound"><span class="c-round-frame"><img src="/ui/v3/icon-speaker.webp" alt=""></span></button>
-          <button type="button" class="c-round" id="btn-share-title" aria-label="Share" title="Share"><span class="c-round-frame"><img src="/ui/v3/camp/letter.webp" alt=""></span></button>
+          <button type="button" class="c-round" id="btn-title-book" aria-label="Compendium" data-hint="Compendium"><span class="c-round-frame"><img src="/ui/v3/icon-book.webp" alt=""></span></button>
+          <button type="button" class="c-round" id="btn-title-settings" aria-label="Settings" data-hint="Settings"><span class="c-round-frame"><img src="/ui/v3/camp/gear.webp" alt=""></span></button>
+          <button type="button" class="c-round" id="btn-title-sound" aria-label="Sound" data-hint="Sound"><span class="c-round-frame"><img src="/ui/v3/icon-speaker.webp" alt=""></span></button>
+          <button type="button" class="c-round" id="btn-share-title" aria-label="Share" data-hint="Share"><span class="c-round-frame"><img src="/ui/v3/camp/letter.webp" alt=""></span></button>
         </nav>
       </div>
     </div>
@@ -106,28 +120,33 @@
       <div id="stage-view" role="img" tabindex="-1"><canvas id="portrait" hidden></canvas></div>
       <div id="stage-wait" aria-hidden="true"><i></i></div>
       <div id="stage-head">
-        <button type="button" class="c-round" id="stage-prev" aria-label="Previous entry" title="Previous entry"><span class="c-round-frame"><img src="/ui/v3/view/next.webp" alt=""></span></button>
+        <button type="button" class="c-round" id="stage-prev" aria-label="Previous entry" data-hint="Previous entry"><span class="c-round-frame"><img src="/ui/v3/view/next.webp" alt=""></span></button>
         <div class="stage-title"><strong id="stage-name"></strong><small><span id="stage-sub"></span><em id="stage-beat" aria-live="off"></em></small></div>
-        <button type="button" class="c-round" id="stage-next" aria-label="Next entry" title="Next entry"><span class="c-round-frame"><img src="/ui/v3/view/next.webp" alt=""></span></button>
+        <button type="button" class="c-round" id="stage-next" aria-label="Next entry" data-hint="Next entry"><span class="c-round-frame"><img src="/ui/v3/view/next.webp" alt=""></span></button>
       </div>
       <div id="stage-corner">
         <div id="stage-tools" hidden>
-          <button type="button" class="c-round" id="stage-in" aria-label="Zoom in" title="Zoom in"><span class="c-round-frame"><img src="/ui/v3/view/plus.webp" alt=""></span></button>
-          <button type="button" class="c-round" id="stage-out" aria-label="Zoom out" title="Zoom out"><span class="c-round-frame"><img src="/ui/v3/view/minus.webp" alt=""></span></button>
-          <button type="button" class="c-round" id="stage-reset" aria-label="Reset view" title="Reset view"><span class="c-round-frame"><img src="/ui/v3/view/reset.webp" alt=""></span></button>
+          <button type="button" class="c-round" id="stage-in" aria-label="Zoom in" data-hint="Zoom in"><span class="c-round-frame"><img src="/ui/v3/view/plus.webp" alt=""></span></button>
+          <button type="button" class="c-round" id="stage-out" aria-label="Zoom out" data-hint="Zoom out"><span class="c-round-frame"><img src="/ui/v3/view/minus.webp" alt=""></span></button>
+          <button type="button" class="c-round" id="stage-reset" aria-label="Reset view" data-hint="Reset view"><span class="c-round-frame"><img src="/ui/v3/view/reset.webp" alt=""></span></button>
         </div>
-        <button type="button" class="c-round" id="stage-full" aria-label="Fullscreen" title="Fullscreen" aria-pressed="false"><span class="c-round-frame"><img src="/ui/v3/view/expand.webp" alt=""></span></button>
-        <button type="button" class="c-round" id="btn-close-book" aria-label="Close" title="Close"><span class="c-round-frame"><img src="/ui/v3/icon-cancel.webp" alt=""></span></button>
+        <button type="button" class="c-round" id="stage-full" aria-label="Fullscreen" data-hint="Fullscreen" aria-pressed="false"><span class="c-round-frame"><img src="/ui/v3/view/expand.webp" alt=""></span></button>
+        <button type="button" class="c-round" id="btn-close-book" aria-label="Close" data-hint="Close"><span class="c-round-frame"><img src="/ui/v3/icon-cancel.webp" alt=""></span></button>
       </div>
       <div id="stage-bar">
         <p id="stage-hint"></p>
-        <div id="stage-clips" role="group" aria-label="Animations" hidden></div>
-        <div id="stage-levels" class="book-levels" role="group" aria-label="Tiers" hidden></div>
+        <div id="stage-dock">
+          <div id="stage-levels" class="book-levels" role="group" aria-label="Tiers" hidden></div>
+          <div id="stage-modes" role="group" aria-label="View" hidden>
+            <button type="button" data-mode="still" aria-pressed="true" class="on"><img src="/ui/v3/camp/lens.webp" alt=""><span>Still</span></button>
+            <button type="button" data-mode="show" aria-pressed="false"><img src="/ui/v3/icon-wave.webp" alt=""><span>Showcase</span></button>
+          </div>
+        </div>
       </div>
     </div>
     <nav id="compendium-body" aria-label="Entries"></nav>
     <aside id="book-side" aria-label="Details">
-      <button type="button" id="book-fold" aria-expanded="true" aria-controls="book-info" aria-label="Hide details" title="Hide details"><img src="/ui/v3/view/next.webp" alt=""><span>Details</span></button>
+      <button type="button" id="book-fold" aria-expanded="true" aria-controls="book-info" aria-label="Hide details"><img src="/ui/v3/view/next.webp" alt=""><span>Details</span></button>
       <div id="book-info"></div>
     </aside>
   </div>
@@ -135,8 +154,8 @@
   <div id="map-max" hidden>
     <canvas id="map-max-canvas"></canvas>
     <div class="max-top">
-      <p id="range-hint" class="range-hint" hidden>Pick a tower to see its reach</p>
-      <button class="btn btn-round iconbtn max-close" id="btn-max-close" type="button" aria-label="Close preview" title="Close preview"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-cancel.webp" alt=""></span><span class="btn-label">Close</span></button>
+      <p id="range-hint" class="range-hint" hidden>Drag a tower onto the field to see its reach</p>
+      <button class="btn btn-round iconbtn max-close" id="btn-max-close" type="button" aria-label="Close preview" data-hint="Close preview"><span class="btn-frame"><img class="btn-icon" src="/ui/v3/icon-cancel.webp" alt=""></span></button>
     </div>
     <div class="max-bar camp-bits" id="sim-toggles">
       <button class="c-btn c-wood sim-clear" id="btn-sim-clear" type="button"><span>Clear</span></button>

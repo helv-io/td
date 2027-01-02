@@ -194,21 +194,38 @@ function compose(s, art) {
   }
 }
 
-// Keeps the crest clear of the controls along the top.
-function place() {
-  ui.root.style.setProperty("--sp-top", "0px");
-  const s = ui.stage.getBoundingClientRect(), low = innerHeight <= 500, upright = !low && innerWidth <= 820;
-  let top = 0;
-  for (const sel of [".topbar", "#sysbar", "#runbar"]) {
-    const e = document.querySelector(sel);
-    if (!e || e.hidden) continue;
-    const b = e.getBoundingClientRect();
-    if (!b.height || b.top > innerHeight / 3) continue;
-    // beside the crest, only its frame needs the room
-    const always = upright || (low && sel !== "#runbar"), inset = s.width * 0.22;
-    if (always || (b.right > s.left + inset && b.left < s.right - inset)) top = Math.max(top, b.bottom);
+// The footprint of the crest at rest. On upright phones its wing tips may
+// run off the screen, so only what shows counts.
+let foot = null, moved = null;
+function measureFoot() {
+  const s = ui.stage.style;
+  s.left = s.top = s.scale = "";
+  const sw = ui.stage.offsetWidth || 600, sh = ui.stage.offsetHeight || sw / 2;
+  let bottom = sh, wide = sw;
+  if (!ui.ribbon.hidden) {
+    bottom = Math.max(sh, ui.ribbon.offsetTop + ui.ribbon.offsetHeight);
+    wide = Math.max(sw, ui.ribbon.offsetWidth);
   }
-  ui.root.style.setProperty("--sp-top", `${Math.round(top)}px`);
+  // a little air for the crest settling in
+  const air = Math.round(sh * 0.03), edge = innerWidth - 16;
+  const width = Math.min(edge, Math.ceil(wide)), height = Math.ceil(bottom + air * 2);
+  foot = { sw, sh, width, height, air, home: ui.stage.offsetTop };
+  return { width, height };
+}
+function applyFoot(res, x, y, w, h) {
+  const k = Math.min(1, w / foot.width, h / foot.height), s = ui.stage.style;
+  const left = Math.round(x + w / 2 - (foot.sw * k) / 2), top = Math.round(y + foot.air * k);
+  s.left = `${left}px`; s.top = `${top}px`;
+  s.scale = k < 1 ? String(k) : "";
+  ui.root.style.setProperty("--sp-x", `${Math.round(x + w / 2)}px`);
+  ui.root.style.setProperty("--sp-mid", `${Math.round(y + h / 2)}px`);
+}
+// Hands the crest to whoever lays out the screen. `again` places it at once.
+export function splashPiece(again) {
+  const u = build();
+  moved = again;
+  u.root.setAttribute("data-laid", "");
+  return { root: u.root, measure: measureFoot, apply: applyFoot, home: () => foot?.home || 0, leave: stop };
 }
 
 // ---------- motion ----------
@@ -250,8 +267,10 @@ export function showSplash(s) {
   u.ribbon.style.borderImageSource = `url("${art.ribbon}")`;
   u.glow.style.backgroundImage = art.glow ? `url("${art.glow}")` : "";
   u.root.hidden = false;
-  place();
+  u.stage.style.scale = "";
   compose(s, art);
+  moved?.(u.root);
+  if (u.root.hidden) return; // no room for it
   holding = true;
   const leave = ms - (boss ? 520 : 420);
   later(() => { holding = false; }, leave + 200);

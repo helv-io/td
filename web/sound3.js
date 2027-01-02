@@ -63,23 +63,23 @@ export function ambienceOf(hud, layout) {
 
 // ---------- sound effects ----------
 const ARCHER = 0, CATAPULT = 1, MAGE = 2, BALLISTA = 3, BANNER = 4, BARRACKS = 5, ALCHEMIST = 6;
-// by tower family: shared tiers, first specialization, second specialization
+// by tower family and level: three tiers, then the two specializations
 const FIRE = {
-  [ARCHER]: ["bow", "volley", "crossbow"],
-  [CATAPULT]: ["catapult", "trebuchet", "cannon"],
-  [MAGE]: ["magic", "frost", "thunder"],
-  [BALLISTA]: ["ballista", "slayer", "repeater"],
-  [ALCHEMIST]: ["flask", "flask", "flask"],
+  [ARCHER]: ["bow", "bow", "bow_heavy", "volley", "crossbow"],
+  [CATAPULT]: ["catapult", "catapult", "catapult_heavy", "trebuchet", "cannon"],
+  [MAGE]: ["magic", "magic", "beam", "frost", "thunder"],
+  [BALLISTA]: ["ballista", "ballista", "ballista_heavy", "slayer", "repeater"],
+  [ALCHEMIST]: ["flask", "lob", "lob", "flask", "spit"],
 };
 const HIT = {
-  [ARCHER]: ["arrow_hit", "arrow_hit", "arrow_hit"],
-  [MAGE]: ["magic_hit", "frost_hit", "magic_hit"],
-  [BALLISTA]: ["bolt_hit", "bolt_hit", "arrow_hit"],
+  [ARCHER]: ["arrow_hit", "arrow_hit", "arrow_hit", "arrow_hit", "venom_hit"],
+  [MAGE]: ["magic_hit", "magic_hit", "beam_hit", "frost_hit", "magic_hit"],
+  [BALLISTA]: ["bolt_hit", "bolt_hit", "bolt_hit", "bolt_hit", "arrow_hit"],
 };
 const BLAST = {
-  [CATAPULT]: ["boulder", "quake", "explode"],
-  [MAGE]: ["magic_hit", "frost_hit", "magic_hit"],
-  [ALCHEMIST]: ["shatter", "plague", "inferno"],
+  [CATAPULT]: ["boulder", "boulder", "boulder", "quake", "explode"],
+  [MAGE]: ["magic_hit", "magic_hit", "beam_hit", "frost_hit", "magic_hit"],
+  [ALCHEMIST]: ["shatter", "shatter", "shatter", "plague", "inferno"],
 };
 const DEATH = {
   goblin: "die_goblin", orc: "die_orc", bat: "die_bat", knight: "die_knight", shaman: "die_caster", dragon: "die_dragon",
@@ -88,7 +88,22 @@ const DEATH = {
 export const deathSound = (key) => DEATH[key];
 const PERK = [null, "execute", "bolt_hit", "wildfire", null, "drums"];
 const IRONCLAD = 1;
-const pick = (table, code) => table[(code / 5) | 0]?.[Math.max(0, (code % 5) - 2)];
+const pick = (table, code) => table[(code / 5) | 0]?.[code % 5];
+
+// The moments of a tower's animation that have a sound.
+const ANIM = new Set(["draw", "crank", "load", "fuse", "charge", "vent", "slam", "cheer", "drum", "bell", "coins", "bubble", "whoosh", "horn"]);
+const CHARGE = ["cue_charge", "cue_charge", "cue_charge", "cue_charge_frost", "cue_charge_storm"];
+// Layers of the meteor, which may come through the same channel under their
+// own names. meteor_debris is meant to start 0.3 s after the impact.
+const METEOR_ANIM = new Set(["meteor_boom", "meteor_debris", "meteor_burst", "meteor_aim", "meteor_cancel"]);
+
+// The effect for a cue in the animation of a tower of family `kind` at
+// `level` 0 to 4, or null when the cue is silent.
+export function animSound(cue, kind, level) {
+  if (cue === "charge") return (kind === MAGE && CHARGE[level]) || "cue_charge";
+  if (ANIM.has(cue)) return `cue_${cue}`;
+  return METEOR_ANIM.has(cue) ? cue : null;
+}
 
 // Every effect the game may ask for. tools/check_assets.py holds the sound
 // bank to this list.
@@ -97,9 +112,12 @@ export const EFFECTS = [
   "build", "upgrade", "specialize", "sell", "banner", "muster", "rally", "coin", "coins", "chest_appear", "chest_open", "caravan", "loot",
   "wave", "drums", "boss", "splash", "splash_boss", "cleared", "leak", "boon_open", "boon_pick", "unlock", "march",
   "bow", "volley", "crossbow", "catapult", "trebuchet", "cannon", "magic", "frost", "thunder", "ballista", "slayer", "repeater", "flask",
+  "bow_heavy", "catapult_heavy", "beam", "beam_hit", "ballista_heavy", "lob", "venom_hit", "spit",
+  "cue_draw", "cue_crank", "cue_load", "cue_fuse", "cue_charge", "cue_charge_frost", "cue_charge_storm", "cue_vent",
+  "cue_slam", "cue_cheer", "cue_drum", "cue_bell", "cue_coins", "cue_bubble", "cue_whoosh", "cue_horn",
   "arrow_hit", "clank", "block", "bolt_hit", "magic_hit", "frost_hit", "freeze", "boulder", "quake", "explode", "pebble", "shatter", "plague", "inferno", "crit", "execute", "wildfire",
   "sword", "cleave", "smite", "claw", "smash", "fallen", "mend",
-  "meteor", "meteor_call", "meteor_fall", "ward", "interrupt",
+  "meteor", "meteor_call", "meteor_fall", "meteor_boom", "meteor_debris", "meteor_burst", "meteor_aim", "meteor_cancel", "ward", "interrupt",
   "die_goblin", "die_orc", "die_knight", "die_warg", "die_bat", "die_wyvern", "die_troll", "die_bones", "die_caster", "die_ram", "die_dragon",
   "heal", "raise", "rise", "ram", "inhale", "roar", "rage", "breath",
 ];

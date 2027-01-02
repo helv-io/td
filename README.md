@@ -1,6 +1,6 @@
 # td
 
-A hand-painted medieval tower defense written in Blood, compiled to WebAssembly, and shipped as a PWA in one container image. Sign in with Google is optional and syncs progress between devices.
+A medieval tower defense with a painterly 3D world, written in Blood, compiled to WebAssembly, and shipped as a PWA in one container image. Sign in with Google is optional and syncs progress between devices.
 
 ## Run
 
@@ -21,27 +21,33 @@ docker run --rm -p 8080:80 td
 
 Choose Campaign or Run on the mode select screen. Quick Play, below them, offers free play on any hero map you have reached.
 
-Place towers on the build plots beside the road. Call a wave early for bonus gold. Upgrade or sell a selected tower. A tower at tier three chooses one of two specializations. Barracks send soldiers to hold the road, and Rally moves them. A selected tower cycles First, Last, Strong, Close, and Weak targeting. Meteor asks for a tap on the road, strikes that spot, and breaks a monster's windup. The strike counts at once; the falling rock and its slow motion are only shown. Guard shields towers for ten seconds and, once every five waves, mends up to three lives, never past the starting count. In Quick Play the Endless switch keeps the waves coming after wave 20. The compendium lists every tower and monster with its counter. Tap a monster in the wave preview to read its counter.
+Build towers on the plots beside the road. On a touch screen, drag a tower from the build bar onto a plot, or tap a plot and then a tower. With a mouse, click a tower and then a plot, or drag it there. A preview shows the range and the cost. Call a wave early for bonus gold. One tap upgrades a selected tower, and holding Sell sells it. A tower at tier three chooses one of two specializations. Barracks send soldiers to hold the road, and Rally moves them. A selected tower cycles First, Last, Strong, Close, and Weak targeting.
 
-Keyboard: `1` to `7` pick a tower, `W A S D` or arrows pan, `+ -` zoom, `U` upgrade, `Enter` place or call wave, `Space` or `P` pause, `F` speed, `M` Meteor, `G` Guard, `C` compendium, `Esc` cancel or open the menu.
+Meteor and Rally are aimed the same way: drag from the button onto the field and let go, or click the button and then the target. Dragging back to the button, right clicking, or pressing `Esc` cancels. Tapping the button on a touch screen shows how. The battle slows while Meteor is aimed. Meteor strikes that spot and breaks a monster's windup. The strike counts at once; the falling rock and its slow motion are only shown. Guard shields towers for ten seconds and, once every five waves, mends up to three lives, never past the starting count. In Quick Play the Endless switch keeps the waves coming after wave 20. The compendium lists every tower and monster with its counter. Tap a monster in the wave preview to read its counter.
 
-In the compendium each monster stands as its 3D model on a small diorama of its homeland. Drag or swipe to turn around it, pinch or scroll to zoom, and double tap to reset the view. The buttons below play its animations, and Showcase loops a short fight. Keyboard: arrows or `W A S D` turn, `+ -` zoom, `R` reset, `1` to `9` play an animation, `V` showcase, `[ ]` previous or next entry, `I` hide details, `F` fullscreen.
+Drag to look around the battlefield. Pinch or scroll to zoom. Twist two fingers or drag with the right mouse button to turn, and slide two fingers up or down to tilt. The buttons at the side turn the view and bring it back.
 
-Progress and settings live in `localStorage` and work offline. Campaign progress is stored under `td.campaign.v1`, Run records under `td.run.v1`, and Quick Play stars under `td.stars.*`. Signing in syncs them across devices. **Reset campaign** in Settings erases campaign progress, on every device when signed in.
+Keyboard: `1` to `7` pick a tower, `W A S D` or arrows pan, or steer what is being placed or aimed, `Q E` turn, `Shift` with arrows tilts and turns, `+ -` zoom, `R` resets the view, `U` upgrade, `Enter` commit or call wave, `Space` or `P` pause, `F` speed, `M` Meteor, `G` Guard, `C` compendium, `Esc` cancel or open the menu.
+
+In the compendium each tower and monster stands as its 3D model on a small diorama. Drag or swipe to turn around it, pinch or scroll to zoom, and double tap to reset the view. Still holds the model for a close look, and Showcase loops a short fight. Keyboard: arrows or `W A S D` turn, `+ -` zoom, `R` reset, `V` switch between Still and Showcase, `[ ]` previous or next entry, `I` hide details, `F` fullscreen.
+
+Achievements open from the mode select screen. There are 105 in ten categories.
+
+Progress and settings live in `localStorage` and work offline. Campaign progress is stored under `td.campaign.v1`, Run records under `td.run.v1`, Quick Play stars under `td.stars.*`, and achievements under `td.deeds.v1`. Signing in syncs them across devices. **Reset campaign** in Settings erases campaign progress, on every device when signed in.
 
 ### Campaign and Legendary
 
-Twelve stages cross a painted overworld. You start with three towers and unlock the rest by clearing stages. Each stage awards up to three stars and then opens a Heroic and an Iron challenge. Every battle, won or lost, pays renown, which buys specializations and perks in the Armory. In the campaign Meteor is free and recharges. Clearing the last stage opens Legendary, a fifteen wave gauntlet with a new seed on every attempt.
+Twelve stages cross a 3D overworld. You start with three towers and unlock the rest by clearing stages. Each stage awards up to three stars and then opens a Heroic and an Iron challenge. Every battle, won or lost, pays renown, which buys specializations and perks in the Armory. In the campaign Meteor is free and recharges. Clearing the last stage opens Legendary, a fifteen wave gauntlet with a new seed on every attempt.
 
 ### Run mode
 
-Choose Run and pick a difficulty, a depth, and optionally a seed, or open `/?seed=123` to play an endless run on a generated map. The same seed always gives the same map, waves, and offers. Words work as seeds too, and an empty `?seed=` picks a random one. `&depth=3` raises map complexity (0 to 20) and `&diff=2` sets difficulty (0 to 2, default 1). Pick a boon with a tap or the keys `1` to `3`.
+Choose Run and pick a difficulty and a depth to play an endless run on a new generated map. The game never shows a seed. For development, `/?seed=123` opens a given run, and the same seed always gives the same map, waves, and offers. Words work as seeds too, and an empty `?seed=` picks a random one. `&depth=3` raises map complexity (0 to 20) and `&diff=2` sets difficulty (0 to 2, default 1). Pick a boon with a tap or the keys `1` to `3`.
 
 ## Build
 
 Blood `0.0.30` compiles the simulation, pathing, targeting, waves, and economy to `web/td.wasm`. The browser host draws the battlefield, plays audio, and registers the service worker.
 
-The WebGL2 renderer in `web/painted.js` draws the battlefield. Design notes are in `docs/design-v3.md`.
+The WebGL2 renderer in `web/painted.js` draws the 3D battlefield. Design notes are in `docs/design-v3.md`, and the rules every screen follows are in `docs/UX-GUIDELINES.md`.
 
 ```sh
 curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.30
@@ -66,13 +72,22 @@ Tower and monster stats and each map's waves live in `tools/gen_roster.py`. Prop
 | `camp_tests.blood` | Campaign rules, perks, and balance guards |
 | `sweep.blood` | Win rate sweep: `blood run --release main`, or `blood run --release main -- runs 12` for endless runs |
 | `web/game.js` | Frame loop, input, and the battle HUD |
+| `web/hands3.js`, `web/cam3.js` | Gestures, drag to build and aim, the camera, and picking |
+| `web/land3.js`, `web/heroes3.js`, `web/kit3.js`, `web/scene3.js` | Shaping, painting, and drawing the 3D land and its scenery |
+| `web/tower3.js`, `web/volley3.js` | How towers move, and the attack of each of their 35 looks |
+| `web/fx3.js`, `web/solids3.js` | Effects, projectiles, and debris |
+| `web/preview3.js`, `web/scout3.js`, `web/realm3.js`, `web/mapview3.js` | The 3D map previews, scout view, and overworld |
 | `web/foes3.js`, `web/anim3.js` | Loading, skinning, and animating the 3D creatures |
 | `web/meteor3.js`, `web/splash3.js` | The Meteor sequence and the wave banner |
-| `web/book3.js`, `web/show3.js`, `web/diorama3.js` | The compendium viewer, its showcase, and its 3D diorama |
+| `web/book3.js`, `web/show3.js`, `web/keepshow3.js`, `web/diorama3.js` | The compendium viewer, its showcases, and its 3D diorama |
+| `web/panel3.js`, `web/stats3.js`, `web/hold3.js` | The tower panel, its stats, and press and hold buttons |
+| `web/place3.js`, `web/float3.js` | Placing popups clear of important text |
 | `web/menu3.js` | Settings, Quick Play, the battle menu, and end screens |
 | `web/sound3.js`, `web/audio3.js` | Which music and sounds play where, and the Web Audio engine |
 | `web/camp3.js` | Mode select, overworld, stage intros, Armory, and unlock reveals |
 | `web/progress3.js` | Campaign progress storage |
+| `web/deeds3.js`, `web/deedtrack3.js`, `web/deedkeep3.js` | Achievements, the battle tracker that feeds them, and their storage and toast |
+| `web/deedbook3.js`, `web/deedseal3.js` | The achievements screen and its medals |
 | `web/merge3.js` | Rules for merging two copies of a player's progress, shared with the server |
 | `web/sync3.js`, `web/account3.js` | Sync client and the account dialog |
 | `server/` | Sign-in and progress service, with its tests |
@@ -88,28 +103,38 @@ blood run --release main -- perks 500 91             # worth of each upgrade at 
 blood run --release main -- career 16 250            # pacing over 16 careers of up to 250 plays
 ```
 
-Painted map layouts live in `tools/art/layouts/`. After editing one, run `python3 tools/art/gen_layout.py`. `tools/art/kit.py` builds the kit for generated maps, `tools/art/menu.py` prepares the campaign menu art, `tools/art/brand.py` prepares the title art, logo, and app icons, and `tools/art/splash.py` prepares the wave banners. The other scripts in `tools/art/` prepare art offline and need numpy, scipy, pillow, and opencv.
+Map layouts live in `tools/art/layouts/`, and the country around them in `web/heroes3.js`. After editing a layout, run `python3 tools/art/gen_layout.py`. `tools/art/kit.py` builds the terrain textures, `tools/art/menu.py` prepares the campaign menu art, `tools/art/realm.py` raises the 3D overworld from it, `tools/art/brand.py` prepares the title art, logo, and app icons, and `tools/art/splash.py` prepares the wave banners. The other scripts in `tools/art/` prepare art offline and need numpy, scipy, pillow, and opencv.
 
-After adding or removing files under `web/`, run `python3 tools/precache.py` to refresh the offline list in `web/sw.js`. For a release, raise the version in `package.blood`, `web/menu3.js`, and `web/sw.js`.
+After adding or removing files under `web/`, run `python3 tools/precache.py` to refresh the offline list in `web/sw.js`. Upgraded tower models are fetched in the background after the install. For a release, raise the version in `package.blood`, `web/menu3.js`, and `web/sw.js`.
 
 ## 3D models
 
-Every monster and soldier is a rigged glTF model in `web/assets/v3/foes/`, along with the scenery of the compendium diorama. The game ships them built. Each is generated by a script in `tools/models/creatures/`, on top of the sculpting, rigging, and baking kit in `tools/models/kit/`. To rebuild them with Blender 5.2 or newer:
+Every monster and soldier is a rigged glTF model in `web/assets/v3/foes/`, along with the scenery of the compendium diorama. The 35 towers are in `web/assets/v3/towers/`, and the scenery of the battlefield is in three packs in `web/assets/v3/props/`. The game ships them built. Each creature is generated by a script in `tools/models/creatures/`, each tower family by one in `tools/models/towers/`, and each scenery pack by one in `tools/models/scenery/`, on top of the sculpting, rigging, and baking kit in `tools/models/kit/`. To rebuild them with Blender 5.2 or newer:
 
 ```sh
 blender -b --factory-startup --python tools/models/build.py -- orc goblin   # some
-blender -b --factory-startup --python tools/models/build.py -- --jobs 4      # all
+blender -b --factory-startup --python tools/models/build.py -- --jobs 4      # all creatures
+blender -b --factory-startup --python tools/models/build.py -- archer mage-3 # a tower family, one level
+blender -b --factory-startup --python tools/models/build.py -- towers        # all towers
 blender -b --factory-startup --python tools/models/build.py -- orc --blend out   # keep the .blend
+blender -b --factory-startup --python tools/models/props.py -- nature        # a scenery pack
 ```
 
-The header of `tools/models/build.py` lists the clips and notes the game expects. To look at a model, serve the repository root and open `/tools/models/preview.html?k=orc&m=clips`. After changing a monster, refresh its icon in the atlas (needs Playwright):
+A rebuilt creature or tower needs its lighter meshes for distance and crowds again. Install the `meshoptimizer` package once with `npm install --no-save --prefix tools/models meshoptimizer`, then run:
 
 ```sh
-node tools/models/stills.mjs out orc
-python3 tools/art/pack.py --repack out web/assets/v3/atlas.webp web/assets/v3/atlas.json
+node tools/models/lod.mjs web/assets/v3/towers/archer-*.glb
 ```
 
-`tools/art/diorama.py` paints the ground of the diorama. `node --test tools/foes.test.mjs` checks the models, the showcase, and the timing of Meteor.
+The headers of `tools/models/build.py` and `tools/models/props.py` list the clips and notes the game expects. To look at a model, serve the repository root and open `/tools/models/preview.html?k=orc&m=clips`, or `/tools/models/props.html` for scenery. After changing a monster or tower, refresh its icon in the atlas (needs Playwright):
+
+```sh
+node tools/models/stills.mjs out orc archer-2
+python3 tools/art/pack.py --repack out web/assets/v3/atlas.webp web/assets/v3/atlas.json
+python3 tools/art/pack.py --icons out web/assets/v3/icons   # build bar icons, from the second tiers
+```
+
+After changing the scenery or the land, rerun `node tools/models/mapstills.mjs` for the stills of maps and stages. `tools/art/diorama.py` paints the ground of the diorama. `node --test tools/foes.test.mjs tools/world.test.mjs tools/keepshow.test.mjs` checks the models, the showcases, the land, the camera, and the timing of attacks and Meteor.
 
 ## Audio
 
