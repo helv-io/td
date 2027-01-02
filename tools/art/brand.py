@@ -35,7 +35,8 @@ def main(src, web):
     fit(tall, 1080).save(f"{web}/assets/v3/title-tall.webp", quality=82, method=6)
     fit(logo, 720).save(f"{web}/ui/v3/logo.webp", quality=90, method=6)
 
-    icons = f"{web}/icons"
+    # v2 served its icons as immutable, so these take new addresses
+    icons = f"{web}/icons/v3"
     os.makedirs(icons, exist_ok=True)
     sq = lambda im, n: im.resize((n, n), Image.LANCZOS)
     for n in (192, 512):
@@ -45,7 +46,8 @@ def main(src, web):
     # small sizes crop in on the tower
     m = icon.width // 10
     near = icon.crop((m, 0, icon.width - m, icon.height - 2 * m))
-    rounded(sq(near, 64), 12).save(f"{web}/favicon.ico", sizes=[(16, 16), (32, 32), (48, 48)])
+    for path in (f"{icons}/favicon.ico", f"{web}/favicon.ico"):
+        rounded(sq(near, 64), 12).save(path, sizes=[(16, 16), (32, 32), (48, 48)])
 
     # share image: the painting with the crest in its open sky
     W, H = 1200, 630

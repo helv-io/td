@@ -1,6 +1,6 @@
 // What the game sounds like: which music cue belongs to each screen and
 // battle, and which sound effect answers each event on the field. Pure
-// choices, with no audio in them. audio.js plays the result.
+// choices, with no audio in them. audio3.js plays the result.
 import { ROSTER_FOES } from "./roster.js";
 import { STAGES } from "./campdefs.js";
 import { EV, FOE, ABILITY, CARAVAN } from "./wire3.js";

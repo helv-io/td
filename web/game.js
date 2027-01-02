@@ -10,7 +10,7 @@ import { noteSaved } from "./progress3.js";
 import { startSync, setting, setSetting } from "./sync3.js";
 import { runFromQuery, newSeed, runUrl, locked, buildRunUi, resetRunUi, hideRunUi, runCue, nextCue, paintRunUi, recordRun } from "./run3.js";
 import { ui3Ready, towers3 as TOWERS, DOCK_ORDER, towerName, stats3, buildDock, buildInspect, paintInspect3, paintPreview3, resetPreview3, foeTip, fillBook3 } from "./ui3.js";
-import * as audio from "./audio.js";
+import * as audio from "./audio3.js";
 import { BattleEar, cueOf, ambienceOf, REGION_CUES } from "./sound3.js";
 
 const $ = (id) => document.getElementById(id);

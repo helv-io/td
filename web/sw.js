@@ -9,12 +9,11 @@ const PRECACHE = [
   "/account3.js",
   "/anim3.js",
   "/art3.js",
-  "/audio.js",
+  "/audio3.js",
   "/battle3.js",
   "/board.js",
   "/camp3.js",
   "/campdefs.js",
-  "/favicon.ico",
   "/field3.js",
   "/game.js",
   "/gl2d.js",
@@ -37,6 +36,7 @@ const PRECACHE = [
   "/terms.html",
   "/ui3.js",
   "/wire3.js",
+  "/assets/audio/fx/sfx.json",
   "/assets/audio/music/music.json",
   "/assets/v3/atlas.json",
   "/assets/v3/atlas.webp",
@@ -84,10 +84,11 @@ const PRECACHE = [
   "/assets/v3/title-tall.webp",
   "/assets/v3/title.webp",
   "/fonts/grenze.woff2",
-  "/icons/apple-touch-icon.png",
-  "/icons/icon-192.png",
-  "/icons/icon-512-maskable.png",
-  "/icons/icon-512.png",
+  "/icons/v3/apple-touch-icon.png",
+  "/icons/v3/favicon.ico",
+  "/icons/v3/icon-192.png",
+  "/icons/v3/icon-512-maskable.png",
+  "/icons/v3/icon-512.png",
   "/ui/v3/booncard.webp",
   "/ui/v3/boons/anvil.webp",
   "/ui/v3/boons/arrows.webp",
@@ -187,14 +188,23 @@ const PRECACHE = [
   "/ui/v3/weather-rain.webp",
 ];
 
+// v2 hid its update button behind the title screen, so players on v2 are
+// moved over at once.
+const fromV2 = async () => (await caches.keys()).some((k) => k.startsWith("td-cache-td-v2"));
+
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRECACHE.map((u) => new Request(u, { cache: "no-cache" })))));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRECACHE.map((u) => new Request(u, { cache: "no-cache" }))))
+    .then(async () => { if (await fromV2()) await self.skipWaiting(); }));
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== AUDIO).map((k) => caches.delete(k)))).then(() => self.clients.claim())
-  );
+  event.waitUntil((async () => {
+    const old = await fromV2();
+    await Promise.all((await caches.keys()).filter((k) => k !== CACHE && k !== AUDIO).map((k) => caches.delete(k)));
+    await self.clients.claim();
+    // not awaited: the navigation waits for activation to finish
+    if (old) for (const c of await self.clients.matchAll({ type: "window" })) c.navigate(c.url).catch(() => {});
+  })());
 });
 
 const isAudio = (url) => url.pathname.startsWith("/assets/audio/") && /\.(ogg|m4a)$/.test(url.pathname);

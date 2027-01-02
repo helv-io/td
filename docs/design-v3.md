@@ -13,7 +13,7 @@ TD v3 turns the game into a hand-painted medieval fantasy tower defense. This do
 | 5 | Sign in with Google, the progress store in the container, and sync across devices |
 | 6 | Audio, UI polish, removal of the v2 rules and renderer, v3.0.0 release |
 
-All six milestones are done. Each report closed with desktop and phone screenshots. Milestone 3 shows every map, generated maps, and a boon pick. Milestone 4 shows mode select, the overworld, a stage intro, the upgrade screen, an unlock reveal, and a Legendary battle. Milestone 5 shows the signed-out, sign-in, and synced states. Milestone 6 shows the title, settings, Quick Play, and the battle menu.
+All six milestones are done. Milestone 6 also added `/privacy` and `/terms` and the option to delete an account's data.
 
 ## What the best games do well
 
@@ -452,7 +452,7 @@ Generate every cue as instrumental music with no vocals. Lengths are for the gen
 
 ### Sound effects
 
-Nearly a hundred effects, most with several takes, are layered from CC0 recordings and synthesis and packed into one sprite sheet per format. Every tower family and specialization has its own firing and impact sound, arrows clank off plate, and each monster falls in its own way. Horns and war drums call waves, and a dragon's inhale warns of its attack. Quiet ambience for each land, rain, and gale sits under the music.
+97 effects in 170 takes are layered from CC0 recordings: real bows, swords, anvils, fire, and creatures, with horns, harp, and war drums from orchestral sample libraries. Synthesis only adds low thumps, air, and shimmer. Tonal cues share one key family. `tools/audio/build_sfx.py` masters each take to one loudness and packs them into a single sprite per format, under 2 MB. Every tower family and specialization has its own firing and impact sound, arrows clank off plate, and each monster falls in its own way. Horns and war drums call waves, and a dragon's inhale warns of its attack. Quiet ambience for each land, rain, and gale sits under the music.
 
 Combat sounds come from the same events the renderer draws, panned across the view. The engine limits how often and how many times one sound plays, thins crowds, and keeps room for important sounds.
 
@@ -490,7 +490,7 @@ Storybook gouache with chunky, slightly exaggerated proportions, seen from a ste
 8. `balance.blood` holds the commander that plays maps headlessly. `sweep.blood` measures win rates with `blood run --release main`.
 9. `tools/campdefs.py` and the measured tuning in `tools/camptune.json` compile to `camp_defs.blood` and `web/campdefs.js`. `campaign.blood` runs campaign battles, `career.blood` simulates careers, `web/camp3.js` draws the menus, and `web/progress3.js` stores progress. `tools/art/menu.py` prepares the menu art.
 10. `server/` verifies Google sign-ins and stores progress. `web/merge3.js` holds the merge rules for both sides, `web/sync3.js` syncs in the background, and `web/account3.js` draws the account dialog.
-11. `web/game.js` runs the frame loop and input, `web/menu3.js` builds the remaining menus, `web/sound3.js` chooses sounds, and `web/audio.js` plays them. `tools/art/brand.py` prepares the title art, logo, icons, and share image.
+11. `web/game.js` runs the frame loop and input, `web/menu3.js` builds the remaining menus, `web/sound3.js` chooses sounds, and `web/audio3.js` plays them. `tools/audio/build_sfx.py` builds the sound effects and `tools/audio/import_music.py` installs music. `tools/art/brand.py` prepares the title art, logo, icons, and share image.
 
 ## Sources
 

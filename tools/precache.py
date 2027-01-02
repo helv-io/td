@@ -10,7 +10,7 @@ import os, re
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "web")
-SKIP = {"/sw.js", "/assets/share.jpg", "/fonts/OFL-grenze.txt"}
+SKIP = {"/sw.js", "/favicon.ico", "/assets/share.jpg", "/fonts/OFL-grenze.txt"}
 PAGES = {"/index.html": "/"}
 
 

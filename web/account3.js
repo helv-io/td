@@ -137,7 +137,7 @@ function ledger() {
   </ul>`;
 }
 
-const legal = `<p class="c-legal"><a href="/privacy" target="_blank">Privacy</a><a href="/terms" target="_blank">Terms</a></p>`;
+const legal = `<p class="c-legal"><a href="/privacy" target="_blank" rel="opener">Privacy</a><a href="/terms" target="_blank" rel="opener">Terms</a></p>`;
 
 function guestTop() {
   const perk = (icon, head, text) => `<li>${img(icon)}<span><b>${head}</b>${text}</span></li>`;
@@ -178,7 +178,7 @@ function userFoot(a) {
   if (a.status === "expired") return `${err}<button type="button" class="acct-link" data-act="acct-out">Sign out of this device</button>`;
   const main = a.status === "outdated" ? button("acct-reload", "Reload", "blue c-go") : button("close", "Done", "blue c-go");
   return `${err}<div class="c-row acct-acts">${button("acct-out", "Sign out", "wood")}${a.status === "outdated" ? "" : button("acct-sync", `${img(ic("dove"))}Sync now`, "wood")}${main}</div>
-    <p class="c-legal"><a href="/privacy" target="_blank">Privacy</a><a href="/terms" target="_blank">Terms</a><button type="button" data-act="acct-erase">Delete my data</button></p>`;
+    <p class="c-legal"><a href="/privacy" target="_blank" rel="opener">Privacy</a><a href="/terms" target="_blank" rel="opener">Terms</a><button type="button" data-act="acct-erase">Delete my data</button></p>`;
 }
 
 function drawGoogle(a) {

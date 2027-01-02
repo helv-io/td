@@ -4,8 +4,9 @@ import { CUES, resolveCue } from "./sound3.js";
 
 const FX = "/assets/audio/fx/", MUSIC = "/assets/audio/music/music.json";
 const MAX_VOICES = 28;
+const KEPT = matchMedia("(pointer: coarse)").matches ? 2 : 3;
 // Loudness of each bus with its slider at the top.
-const MUSIC_TOP = 0.85, SFX_TOP = 1.0;
+const MUSIC_TOP = 0.85, SFX_TOP = 1.3;
 // How far the loop steps back under a stinger and under a big moment.
 const UNDER_STING = 0.3, UNDER_HIT = 0.6;
 
@@ -42,7 +43,13 @@ function bytes(url) {
   return fetched.get(url);
 }
 const json = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(url); return r.json(); });
-const decode = (data) => new Promise((ok, no) => { const p = ctx.decodeAudioData(data.slice(0), ok, no); p?.catch?.(no); });
+// Before the first tap an offline context decodes, so sound is ready for it.
+let early = null;
+function decode(data) {
+  const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const c = ctx || (early ||= new OC(1, 1, 48000));
+  return new Promise((ok, no) => { const p = c.decodeAudioData(data.slice(0), ok, no); p?.catch?.(no); });
+}
 
 // Decodes `base` in the format this browser prefers, or in the other one.
 async function load(base, v = "") {
@@ -58,10 +65,10 @@ let bankInfo = null, musicInfo = null;
 const getBank = () => (bankInfo ||= json(`${FX}sfx.json`).catch((e) => { bankInfo = null; throw e; }));
 const getMusic = () => (musicInfo ||= json(MUSIC).catch((e) => { musicInfo = null; throw e; }));
 
-// Fetches what the first tap will need, so that it sounds at once.
+// Prepares what the first tap will need, so that it sounds at once.
 export function warmAudio() {
   if (!vol.on) return;
-  getBank().then((b) => bytes(`${FX}sfx.${audioExt()}${b.v ? `?v=${b.v}` : ""}`)).catch(() => {});
+  if (vol.effects) loadBank();
   getMusic().then((m) => { const s = resolveCue(want || "menu", m); if (s?.url) bytes(trackUrl(s)); }).catch(() => {});
 }
 const trackUrl = (s) => `${s.url}.${audioExt()}${s.v ? `?v=${s.v}` : ""}`;
@@ -136,7 +143,10 @@ function loadBank() {
     const buf = await load(`${FX}sfx`, info.v);
     bank = { info, buf, shift: shiftOf(buf, info.sync ?? 0.1) };
     flush();
-  }).catch(() => { waiting = []; setTimeout(() => { bankLoad = null; }, 10000); });
+  }).catch(() => {
+    if (!ctx) { bankLoad = null; return; }
+    waiting = []; setTimeout(() => { bankLoad = null; }, 10000);
+  });
   return bankLoad;
 }
 
@@ -144,7 +154,7 @@ function flush() {
   if (!bank || ctx.state !== "running") return;
   const t = performance.now(), w = waiting;
   waiting = [];
-  for (const { name, o, at } of w) if (t - at < 700) sfx(name, o);
+  for (const { name, o, at } of w) if (t - at < 1000) sfx(name, o);
 }
 
 // Plays one effect. o: { vol, pan, rate, delay }.
@@ -241,7 +251,7 @@ function track(s) {
   tracks.set(s.key, p);
   // two minutes of decoded music take some 45 MB, so few are kept
   const loops = [...tracks.keys()].filter((k) => !isSting(k));
-  while (loops.length > 3) { const k = loops.find((k) => k !== now?.key && k !== s.key); loops.splice(loops.indexOf(k), 1); tracks.delete(k); }
+  while (loops.length > KEPT) { const k = loops.find((k) => k !== now?.key && k !== s.key); loops.splice(loops.indexOf(k), 1); tracks.delete(k); }
   return p;
 }
 const stings = new Set();
@@ -344,15 +354,12 @@ export async function stinger(name) {
   let s = null;
   try { s = resolveCue(name, await getMusic()); } catch { /* fall through */ }
   if (turn !== stingTurn) return;
-  if (!s?.url) {
-    const fx = s?.sfx || CUES[name]?.sfx;
-    if (fx && sfx(fx)) duck(UNDER_STING, 2.5);
-    return;
-  }
-  if (!vol.music) return;
+  // with no track, or with the music off, an effect stands in
+  const standIn = () => { const fx = s?.sfx || CUES[name]?.sfx; if (fx && sfx(fx)) duck(UNDER_STING, 2.5); };
+  if (!s?.url || !vol.music) { standIn(); return; }
   stings.add(s.key);
   let buf;
-  try { buf = await track(s); } catch { return; }
+  try { buf = await track(s); } catch { if (turn === stingTurn) standIn(); return; }
   if (turn !== stingTurn || performance.now() - asked > 4000) return;
   const src = ctx.createBufferSource(), g = ctx.createGain();
   src.buffer = buf; g.gain.value = s.gain;

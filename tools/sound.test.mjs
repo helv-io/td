@@ -108,6 +108,11 @@ test("a battle is heard from start to end", { skip: !existsSync(wasmPath) && "we
   const r = game(GEN_MAP, 2, 62);
   assert.ok(r.world.layout.gen && r.hud.run && !r.hud.quest);
   assert.equal(cueOf(r.hud), "run");
+  r.act(25, 3); r.step();
+  assert.equal(ambienceOf(r.hud, r.world.layout), "amb_rain");
+  r.act(22, 4); r.act(5); r.step();
+  assert.equal(cueOf(r.hud), "boss");
+  assert.ok(r.heard.boss);
   r.end();
 
   const q = game(questId(0));
@@ -115,4 +120,24 @@ test("a battle is heard from start to end", { skip: !existsSync(wasmPath) && "we
   assert.equal(q.hud.quest.stage, 0);
   assert.equal(cueOf(q.hud), "greenvale");
   q.end();
+
+  const l = game(questId(STAGES.length, 3));
+  l.act(ACT.CLEARED, STAGES.length); l.act(5); l.step();
+  assert.equal(cueOf(l.hud), "legendary");
+  l.end();
+});
+
+test("the sound bank holds every effect", () => {
+  const bank = JSON.parse(readFileSync(new URL("../web/assets/audio/fx/sfx.json", import.meta.url)));
+  assert.deepEqual(Object.keys(bank.cues).sort(), [...EFFECTS].sort());
+  assert.deepEqual(Object.keys(bank.loops).sort(), [...LOOPS].sort());
+  const clips = [];
+  for (const [n, c] of Object.entries(bank.cues)) {
+    assert.ok(c.clips.length && c.gain > 0 && c.gain <= 1 && c.max >= 1 && c.prio >= 0 && c.prio <= 3, n);
+    clips.push(...c.clips);
+  }
+  clips.sort((a, b) => a[0] - b[0]);
+  clips.forEach(([at, len], i) => assert.ok(len > 0 && at > (i ? clips[i - 1][0] + clips[i - 1][1] : bank.sync + 0.15)));
+  // three victory stars ring 0.26 s apart
+  assert.ok(bank.cues.star.max >= 3 && bank.cues.star.gap < 0.26);
 });

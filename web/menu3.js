@@ -30,7 +30,7 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 // `ui` lends the shared pieces and the dialog host of camp3.js.
 export function buildMenus(ui) {
   const { H, ic, img, stars, round, button, ribbon, closeBtn, onAct, screens } = ui;
-  const legal = `<p class="c-legal"><span>v${VERSION}</span><a href="/privacy" target="_blank">Privacy</a><a href="/terms" target="_blank">Terms</a></p>`;
+  const legal = `<p class="c-legal"><span>v${VERSION}</span><a href="/privacy" target="_blank" rel="opener">Privacy</a><a href="/terms" target="_blank" rel="opener">Terms</a></p>`;
   const seg = (act, cur, opts, label) => `<div class="c-seg" role="group" aria-label="${label}">${opts.map(([v, name]) => `<button type="button" data-act="${act}" data-v="${v}" class="${v === cur ? "on" : ""}" aria-pressed="${v === cur}">${name}</button>`).join("")}</div>`;
   const toggle = (name, icon, label, sub, on = setting(name), off = false) => `<button type="button" class="c-switch${on ? " on" : ""}" id="opt-${name}" role="switch" aria-checked="${on}" data-act="flip" data-v="${name}"${off ? ' aria-disabled="true"' : ""}>
     ${img(icon)}<span class="c-switch-copy"><b>${label}</b>${sub ? `<small>${sub}</small>` : ""}</span><i aria-hidden="true"></i></button>`;

@@ -65,7 +65,7 @@ Tower and monster stats and each map's waves live in `tools/gen_roster.py`. Prop
 | `sweep.blood` | Win rate sweep: `blood run --release main`, or `blood run --release main -- runs 12` for endless runs |
 | `web/game.js` | Frame loop, input, and the battle HUD |
 | `web/menu3.js` | Settings, Quick Play, the battle menu, and end screens |
-| `web/sound3.js`, `web/audio.js` | Which music and sounds play where, and the Web Audio engine |
+| `web/sound3.js`, `web/audio3.js` | Which music and sounds play where, and the Web Audio engine |
 | `web/camp3.js` | Mode select, overworld, stage intros, Armory, and unlock reveals |
 | `web/progress3.js` | Campaign progress storage |
 | `web/merge3.js` | Rules for merging two copies of a player's progress, shared with the server |
@@ -83,7 +83,7 @@ blood run --release main -- perks 500 91             # worth of each upgrade at 
 blood run --release main -- career 16 250            # pacing over 16 careers of up to 250 plays
 ```
 
-Painted map layouts live in `tools/art/layouts/`. After editing one, run `python3 tools/art/gen_layout.py`. `tools/art/kit.py` builds the kit for generated maps and `tools/art/menu.py` prepares the campaign menu art, and `tools/art/brand.py` the title art, logo, and app icons. The other scripts in `tools/art/` prepare art offline and need numpy, scipy, pillow, and opencv.
+Painted map layouts live in `tools/art/layouts/`. After editing one, run `python3 tools/art/gen_layout.py`. `tools/art/kit.py` builds the kit for generated maps, `tools/art/menu.py` prepares the campaign menu art, and `tools/art/brand.py` prepares the title art, logo, and app icons. The other scripts in `tools/art/` prepare art offline and need numpy, scipy, pillow, and opencv.
 
 After adding or removing files under `web/`, run `python3 tools/precache.py` to refresh the offline list in `web/sw.js`. For a release, raise the version in `package.blood`, `web/menu3.js`, and `web/sw.js`.
 
@@ -96,6 +96,15 @@ python3 tools/audio/import_music.py path/to/music
 ```
 
 It needs ffmpeg. Loops should already be cut to loop. A cue without a file borrows a neighboring cue or a v2 track. The cue table is in `docs/design-v3.md`.
+
+Sound effects and ambience ship ready made in `web/assets/audio/fx/`. To rebuild them from their CC0 sources, with numpy, scipy, and ffmpeg installed:
+
+```sh
+python3 tools/audio/build_sfx.py --cache ~/.cache/td-sfx
+python3 tools/audio/build_sfx.py --only bow,wave --wav out   # try single effects
+```
+
+Each effect is defined in one of the `tools/audio/sfx_cues_*.py` files.
 
 ## Google sign-in and sync
 
