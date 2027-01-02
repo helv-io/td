@@ -1989,6 +1989,7 @@ body.v3 .book3 .entry img.book-lock { position: absolute; top: 22px; width: 30px
 
 .acct { padding-top: calc(44px + var(--safe-top)); }
 .acct-panel { display: grid; grid-template-columns: 290px 450px; gap: 24px; padding: 34px 14px 10px; max-width: 100%; }
+.acct-panel { background: #fae9bc padding-box; }
 .acct-panel .stage-head .c-ribbon { width: 380px; }
 .acct-art { position: relative; min-height: 400px; margin: 4px; border-radius: 8px; overflow: hidden; box-shadow: 0 0 0 3px #b98a3e, 0 0 0 5px #5a3a1c, 0 6px 12px rgba(60,30,10,.5); }
 .camp .acct-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 45% 50%; }
@@ -2025,6 +2026,13 @@ body.v3 .book3 .entry img.book-lock { position: absolute; top: 22px; width: 30px
 .acct-state.bad { --tone: #7a1a12; --edge: #e0a070; }
 .acct-state > img { width: 38px; height: 38px; flex: none; filter: drop-shadow(0 2px 2px rgba(0,0,0,.5)); }
 .acct-state > span { text-wrap: pretty; }
+@media (min-aspect-ratio: 11/10) and (min-height: 521px) {
+  .acct-panel:not(.in) .acct-art { min-height: 370px; }
+  .acct-panel:not(.in) .acct-perks li { padding: 12px; }
+}
+.acct-panel:not(.in) .acct-body { justify-content: center; }
+.acct-panel:not(.in) .acct-google { margin-top: 6px; }
+.acct-panel:not(.in) .acct-foot { margin-top: 0; }
 .acct-panel.lapsed .acct-ledger { display: none; }
 .acct-panel.lapsed .acct-art { min-height: 300px; }
 .acct-panel.lapsed .acct-body { justify-content: center; }
